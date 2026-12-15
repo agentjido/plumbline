@@ -1,89 +1,189 @@
 # Plumbline
 
-Plumbline brings the quality practices of [Jido](https://github.com/agentjido/jido)
-and [ReqLLM](https://github.com/agentjido/req_llm) into one highly opinionated
-Mix task for Elixir packages.
-It runs the checks you would usually assemble in a `mix quality` or
-`mix precommit` alias, detects optional tools and reports which checks passed.
-Developers get a readable summary. Coding agents can request the same
-results in a compact format that uses less context.
+**One opinionated quality check for Elixir packages.** Plumbline turns the
+checks you would put in a `mix quality` or `mix precommit` alias into a
+report that tells you what passed, what failed and what to fix first.
 
-## Install from GitHub
+The rules come from work on [Jido](https://github.com/agentjido/jido) and
+[ReqLLM](https://github.com/agentjido/req_llm). Maintainers get a console
+report. Coding agents get the same findings as JSON. You decide what to
+change and what to enforce in CI.
 
-Use Elixir 1.20 or later. Add the GitHub tag to `deps/0` in `mix.exs`.
-The dependency is available only in development and test. Keep the resolved
-revision in `mix.lock`. This release is available through GitHub only.
-
-```elixir
-{:plumbline, github: "agentjido/plumbline", tag: "v0.5.0", only: [:dev, :test], runtime: false}
-```
-
-For local development with sibling checkouts, use
-`{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}` instead.
+[Install from GitHub](#install-from-github) · [Quality steps](#quality-steps) ·
+[Protect a public API](#mark-a-public-api) · [Configure checks](#override-defaults)
 
 ## Check a package
 
+Run this in the project root, including when you have uncommitted edits.
+
 ```sh
-mix deps.get
 mix plumbline
 ```
 
-The default command runs the checks on the current folder, including local edits.
-It prints tool output and a summary. It reports findings without failing the
-shell for quality gaps. Use `mix plumbline.ci` to enforce the result.
-Neither command repairs the code. No Git history or previous report is required.
+Suppose every test passes, but a parser still has untested error paths.
+Here is an abbreviated example of the output from v0.5.0.
 
-| Command | Action |
-| --- | --- |
-| `mix plumbline --agent` | Run a fresh assessment and return compact JSON. |
-| `mix plumbline --report` | Read the last matching assessment. Add `--agent` for JSON. |
-| `mix plumbline.climb` | List up to five repairs from the matching result. |
-| `mix plumbline --only coverage` | Run the ordinary suite with line diagnostics. |
-| `mix plumbline.ci` | Run all checks again and exit 1 on required failures. |
-| `mix plumbline --help` | Show commands and supported focused checks. |
+```console
+Plumbline · compile
+Plumbline · format
+Plumbline · deps.unlock
+Plumbline · xref
+No cycles found
+Plumbline · credo
+Plumbline · coverage · minimum 90%
+Result: 42 passed
+Plumbline · coverage failed (check exit 3)
+Plumbline · doctor
+Doctor validation has passed!
+Plumbline · dialyzer
+Total errors: 0, Skipped: 0, Unnecessary Skips: 0
 
-Run the default command again after edits. Use `--report` after CI to avoid
-repeating the suite. The [design draft](docs/design-draft.md) describes future
-options, including profiles and local step ordering.
+example 1.2.0 · Plumbline 0.5.0 · dev
+CI         FAIL · no lock · all enabled checks required
+Protected  none
+Measured   Readable · 86.0% coverage
+Failed     coverage
+Next       Tested · Raise coverage from 86.0% to at least 90%.
+  Build         met
+  Readable      met
+  Tested        Raise coverage from 86.0% to at least 90%.
+  Documented    checks passed · reach Tested first
+  Type checked  checks passed · reach Tested first
+```
 
-## Quality standards
+The package reached **Readable**. Doctor and Dialyzer passed, but the next
+level is **Tested**. Closing the coverage gap would also unlock the two
+higher levels if the other results stay green.
 
-The measured standard is the highest consecutive level that passes.
+## Inspect the gaps
 
-| Level | Checks |
-| --- | --- |
-| Build | Compile without warnings, verify formatting, check unused lock entries and check compile cycles. |
-| Readable | Pass strict Credo and enabled rule packs. |
-| Tested | Pass the ordinary ExUnit suite and meet the line coverage threshold (90% by default). |
-| Documented | Pass Doctor and any enabled package rules or inventory checks. |
-| Type checked | Pass Dialyzer and check for unused filters. |
+### Human view
 
-The current runner combines ordinary tests with coverage and can run API
-checks after a test failure. Coverage and the six independent steps support focused runs.
-Without a lock, all enabled checks are required. Existing users can still
-[review the current lock and API options](#current-command-reference).
+```console
+$ mix plumbline.climb --limit 1
+Protected  none
+Measured   Readable · 86.0% coverage
+Available  Readable · mix plumbline.climb --propose
 
-### Inspect uncovered lines
+Next repairs (1 of 1)
+  1. Tested · Raise coverage from 86.0% to at least 90%.
+
+$ mix plumbline --only coverage
+Coverage fail · 43/50 (86.0%) · target 90.0% · 2 more lines needed
+lib/parser.ex  5 missed  42-45,61
+lib/options.ex  2 missed  18-19
+```
+
+Seven lines were missed. Covering two more of the 50 executable lines
+would reach 90%. Start at `lib/parser.ex:42`. If that branch handles a missing
+delimiter, add a test that asserts the error the caller should receive.
+Run the focused check again, then run `mix plumbline` for the whole package.
+
+### Agent view
+
+Use `mix plumbline --agent` for a fresh assessment. To save a test run, use
+`mix plumbline --report --agent` when the last assessment still matches.
+Ask for details on the failed step. Here is the same coverage example with
+the JSON formatted for reading.
 
 ```sh
-mix plumbline --only coverage
 mix plumbline --only coverage --agent
 ```
 
-Both commands run the ordinary suite with native Mix coverage in the test
-environment. They use the same threshold and module exclusions as Plumbline
-CI. The focused run leaves the full CI result unchanged.
+```json
+{
+  "step": "coverage",
+  "status": "fail",
+  "covered": 43,
+  "total": 50,
+  "percent": 86.0,
+  "threshold": 90.0,
+  "gap": 2,
+  "files": [
+    {"path": "lib/parser.ex", "missed": 5, "lines": "42-45,61"},
+    {"path": "lib/options.ex", "missed": 2, "lines": "18-19"}
+  ]
+}
+```
 
-The agent receives JSON with the number of covered lines, total lines,
-percentage, threshold and gap. The gap is the number of additional lines
-needed at the current total. Each file has a path, a count of missed lines
-and inclusive line ranges. Files with the most missed lines come first.
-Look for an untested behavior in those ranges. Add an assertion and rerun.
-A failed suite returns a nonzero exit code even if coverage meets the target.
+A focused failure returns a nonzero exit code. Read the JSON on stdout
+even when the command fails. Plumbline leaves the repair to the agent or
+maintainer. It needs no Git history or previous report to assess a folder.
 
-ExCoveralls is optional for projects that need its export format. Its line
-filters can change the percentage. Plumbline uses only the native result
-for the ladder. Keep reporting dependencies in the test environment.
+### Command reference
+
+```console
+$ mix plumbline --help
+Run all enabled checks in the current folder. Use mix plumbline.ci to enforce the result.
+Use --report to read the last matching assessment without running checks.
+
+mix plumbline [--agent]                Run a fresh assessment
+mix plumbline --report [--agent]       Read local evidence
+mix plumbline --only STEP [--agent]    Run a focused check
+mix plumbline.ci                       Fail on required findings
+mix plumbline.climb                    List repairs from local evidence
+
+Steps: coverage api examples usage_rules components obligations performance
+```
+
+The default command reports quality failures without failing the shell.
+Use `mix plumbline.ci` in a workflow or Git hook to enforce required checks.
+Run `mix plumbline --report` after CI to read its result without repeating it.
+
+## Quality steps
+
+The ladder has five cumulative levels. Each row below gives a configuration
+key and the condition for passing that check. A later check can pass even
+when an earlier level blocks progress.
+
+| Level | Step | When it runs | What does a pass mean? |
+| --- | --- | --- | --- |
+| Build | `:compile` | Default | `mix compile --warnings-as-errors` succeeds. |
+| Build | `:format` | Formatter configured | `mix format --check-formatted` finds no differences. |
+| Build | `:unused_deps` | Lockfile present | `mix deps.unlock --check-unused` finds no unused entries. |
+| Build | `:xref` | Default | The compile-connected dependency graph has no cycles. |
+| Readable | `:credo` | Default | `mix credo --strict` passes, as does the extra pass when rule packs are present. |
+| Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native line coverage meets the threshold, 90% by default. |
+| Documented | `:doctor` | Default | The standard policy requires complete module docs, function docs, specs and struct types. |
+| Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples pass the [package rules](docs/quality-ladder.md#package-structure-rules). |
+| Documented | `:inventory` | Opt in | The project contains the [declared files and records](docs/quality-ladder.md#component-and-usage-rules). |
+| Type checked | `:dialyzer` | Default | Dialyzer reports no type warnings or unused filters. |
+
+### Independent steps
+
+These checks can fail CI at any level. Run one with `mix plumbline --only STEP`.
+Use the name without the leading colon. A focused run leaves the full report unchanged.
+
+| Step | What does a pass mean? |
+| --- | --- |
+| `:api` | Reviewed declarations match the compiled public API. Contracts in `test/plumbline/` activate this check. |
+| `:examples` | Each numbered lesson has a passing test tagged `:example`. |
+| `:usage_rules` | The usage rules have a title and populated section, and the package lists the file for distribution. |
+| `:components` | Required components have unique entries, ownership text and local documentation pages. |
+| `:obligations` | Each required obligation exists and has a passing test tagged with its ID. |
+| `:performance` | Separate load and benchmark tests run and pass their assertions. |
+
+Ordinary tests run with coverage. The API check can still run if an ordinary
+test fails. Without a lock, every enabled check is required.
+
+Native Mix supplies the coverage result. ExCoveralls is optional for projects
+that need its export format. Its line filters can change the percentage.
+Plumbline counts coverage once.
+
+### Optional Credo rules
+
+A direct dependency activates its selected rules in the current Mix
+environment. Plumbline runs these rules together as `credo.extra`.
+Each enabled pack must have zero findings. See the [rule catalog](docs/credo.md).
+
+| Dependency and configuration key | Selected rules |
+| --- | ---: |
+| `:credo_contrib` | 3 |
+| `:credo_naming` | 1 |
+| `:ex_slop` | 10 |
+| `:jump_credo_checks` | 5 |
+| `:lex_credo` | 4 |
+| `:oeditus_credo` | 5 |
 
 ### Check optional tools
 
@@ -102,11 +202,31 @@ StreamData properties run in the ordinary test suite. To use Benchee, call it
 in a test tagged `:bench` under `test/perf` and assert a measurement limit.
 Enable `:performance` and include a separate test tagged `:load`.
 
+## Install from GitHub
+
+Use Elixir 1.20 or later. Add the GitHub tag to `deps/0` in `mix.exs`.
+The dependency is available only in development and test. Keep the resolved
+revision in `mix.lock`. This release is available through GitHub only.
+
+```elixir
+{:plumbline, github: "agentjido/plumbline", tag: "v0.5.0", only: [:dev, :test], runtime: false}
+```
+
+Run `mix deps.get` after editing `mix.exs`.
+
+For local development with sibling checkouts, use
+`{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}` instead.
+
+The [design draft](docs/design-draft.md) preserves the proposed interface,
+including profiles and local step ordering. Those options are not in v0.5.0.
+
+## Configure a package
+
 ### Run six independent steps
 
 After the five cumulative standards, Plumbline reports six independent
 results. Each enabled step must pass. Add this selection to `.plumbline.exs`
-to reproduce Tune's setup. Replace the module names and obligation IDs for
+to select the same six steps as Tune. Replace the module names and obligation IDs for
 another project.
 
 ```elixir
@@ -208,7 +328,11 @@ request approval for the change. Never regenerate the test to clear a failure.
 
 For `README.md` in ReqLLM, after adopting the contract:
 
-> The public API is defined by our [compatibility policy](guides/compatibility.md) and checked by [module contracts](test/plumbline/) and [behavior tests](test/contracts/).
+```markdown
+The public API is defined by our [compatibility policy](guides/compatibility.md)
+and checked by [module contracts](test/plumbline/) and
+[behavior tests](test/contracts/).
+```
 
 For `AGENTS.md`:
 
