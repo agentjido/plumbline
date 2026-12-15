@@ -1,0 +1,172 @@
+defmodule Mix.Tasks.Plumbline.ClimbTest do
+  use ExUnit.Case
+  import ExUnit.CaptureIO
+
+  alias Mix.Tasks.Plumbline.Climb
+  alias Plumbline.Evidence
+  alias Plumbline.Plan
+  alias Plumbline.Runner
+
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: dir} do
+    previous = File.cwd!()
+    File.cd!(dir)
+    on_exit(fn -> File.cd!(previous) end)
+    File.touch!(".formatter.exs")
+    File.touch!("mix.lock")
+    :ok
+  end
+
+  test "five suggestions by default, in ladder order, with smaller and larger limits" do
+    record(~w(dialyzer doctor coverage credo xref deps.unlock format compile))
+    saved = File.read!("cover/plumbline-run.json")
+    all = climb(["--limit", "20"])
+    assert length(all) == 8
+
+    assert Enum.map(all, &hd(String.split(&1, " · "))) ==
+             ~w(Build Build Build Build Readable Tested Documented) ++ ["Type checked"]
+
+    assert hd(all) =~ "compile --warnings-as-errors"
+    assert hd(all) == Plumbline.report().next
+    assert climb([]) == Enum.take(all, 5)
+    assert Plumbline.climb() <> "\n" == capture_io(fn -> Climb.run([]) end)
+    assert climb(["--limit", "1"]) == [hd(all)]
+    assert climb(["--limit", "7"]) == Enum.take(all, 7)
+    assert File.read!("cover/plumbline-run.json") == saved
+    refute File.exists?("cover/plumbline.lock.next")
+  end
+
+  test "a failed API and distinct standalone checks precede ladder work" do
+    File.mkdir_p!("test/plumbline")
+    File.write!("test/plumbline/sample_test.exs", "use Plumbline.APICase")
+    record(~w(credo lint lint api custom))
+    [api, lint, custom, credo] = climb([])
+    assert api =~ "Review the API diff"
+    assert lint =~ "Fix lint"
+    assert custom =~ "Fix custom"
+    assert credo =~ "Readable"
+  end
+
+  test "available protection does not consume a repair slot" do
+    File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
+    record(~w(doctor dialyzer), ["Fix module A.", "Fix module A.", "Fix module B."])
+    [a, b, types] = climb(["--limit", "100"])
+    assert Plumbline.climb() =~ "Available  Tested · 95% coverage · mix plumbline.climb --propose"
+    assert a == "Documented · Fix module A."
+    assert b == "Documented · Fix module B."
+    assert types =~ "Type checked"
+    assert climb(["--limit", "2"]) == [a, b]
+    File.touch!(".doctor.exs")
+    assert climb([]) == ["Run mix plumbline.ci to measure this revision."]
+    record(~w(doctor), ["Fix module A."])
+    assert ["Documented · Use the standard Doctor policy to verify documentation."] = climb([])
+  end
+
+  test "the preview offers five repairs even when a stronger standard is available" do
+    lock = "plumbline 1\nthrough build\n"
+    File.write!("plumbline.lock", lock)
+    record(["doctor"], Enum.map(1..6, &"Fix module #{&1}."))
+    assert length(climb([])) == 5
+    assert Plumbline.climb() =~ "Available  Tested"
+    assert Plumbline.climb(limit: 2) =~ "Next repairs (2 of 6)"
+    refute File.exists?("cover/plumbline.lock.next")
+    capture_io(fn -> Climb.run(["--propose"]) end)
+    assert File.read!("cover/plumbline.lock.next") == "plumbline 1\nthrough tested\ncoverage 95\n"
+    assert File.read!("plumbline.lock") == lock
+  end
+
+  test "fresh evidence includes Doctor findings and keeps the report concise" do
+    config = %Doctor.Config{min_module_doc_coverage: 100, min_module_spec_coverage: 100}
+    large = %{row("Large", 3) | has_struct_type_spec: false, has_module_doc: false}
+    rows = [row("Small", 1), large, row("Good", 0)]
+
+    capture_io(fn ->
+      Runner.run(Plan.current(), fn
+        "mix", ["doctor" | _], opts ->
+          id = Map.new(opts[:env])["PLUMBLINE_DOCTOR_RUN"]
+          previous = System.get_env("PLUMBLINE_DOCTOR_RUN")
+          System.put_env("PLUMBLINE_DOCTOR_RUN", id)
+
+          try do
+            Plumbline.DoctorReporter.generate_report(rows, config)
+          after
+            if previous,
+              do: System.put_env("PLUMBLINE_DOCTOR_RUN", previous),
+              else: System.delete_env("PLUMBLINE_DOCTOR_RUN")
+          end
+
+          {"", 1}
+
+        "mix", _, _ ->
+          {"| 95.00% | Total |", 0}
+      end)
+    end)
+
+    assert [large, small] = climb([])
+    assert large =~ "Large (lib/Large.ex) · Add 3 @doc entries, 1 @moduledoc entry, a struct type"
+    assert small =~ "Small (lib/Small.ex) · Add 1 @doc"
+    assert Plumbline.report().next == large
+    assert Path.wildcard("cover/.plumbline-doctor-*.json") == []
+    record([])
+    assert [] == climb([])
+    assert Plumbline.climb() =~ "No repairs needed."
+    assert Plumbline.climb() =~ "mix plumbline.climb --propose"
+  end
+
+  test "a Doctor failure without module details gives a single repair" do
+    File.mkdir_p!("cover")
+    key = Evidence.fingerprint(Plan.current())
+    data = %{key: key, failures: ["doctor"], coverage: 96.0}
+    File.write!("cover/plumbline-run.json", JSON.encode!(data))
+    assert [only] = climb([])
+    assert only =~ "listed by doctor"
+  end
+
+  test "a missing, invalid, duplicate or unknown option fails before reading the project" do
+    File.write!(".plumbline.exs", "raise :should_not_load")
+
+    for args <- [
+          ["--limit"],
+          ["--limit", "0"],
+          ["--limit", "-2"],
+          ["--limit", "2.5"],
+          ["--limit", "two"],
+          ["--limit", "2x"],
+          ["--limit", "2", "--limit", "3"],
+          ["--limit", "2", "--propose"],
+          ["--propose", "--limit", "2"],
+          ["--other", "1"],
+          ["4"]
+        ] do
+      assert_raise Mix.Error, ~r/--limit N.*positive integer.*default 5/, fn ->
+        Climb.run(args)
+      end
+    end
+  end
+
+  defp climb(args) do
+    output = capture_io(fn -> Climb.run(args) end)
+    for [_, repair] <- Regex.scan(~r/^  \d+\. (.+)$/m, output), do: repair
+  end
+
+  defp record(failures, details \\ []) do
+    Evidence.save(Evidence.fingerprint(Plan.current()), failures, 95.0, details)
+  end
+
+  defp row(name, docs) do
+    %Doctor.ModuleReport{
+      module: name,
+      file: "lib/#{name}.ex",
+      functions: 3,
+      doc_coverage: Decimal.new(if(docs == 0, do: 100, else: 0)),
+      spec_coverage: Decimal.new(100),
+      missed_docs: docs,
+      missed_specs: 0,
+      has_module_doc: true,
+      is_protocol_implementation: false,
+      has_struct_type_spec: :not_struct,
+      properties: []
+    }
+  end
+end

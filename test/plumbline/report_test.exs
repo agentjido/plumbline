@@ -1,0 +1,147 @@
+defmodule Plumbline.ReportTest do
+  use ExUnit.Case
+  import ExUnit.CaptureIO
+  alias Mix.Tasks.Plumbline, as: ReportTask
+  alias Plumbline.Plan
+
+  @moduletag :tmp_dir
+
+  test "shows the baseline without running it", %{tmp_dir: dir} do
+    report = report(dir)
+    assert report =~ "Plumbline #{Mix.Project.config()[:version]}"
+    assert report =~ "CI refs    none found"
+    assert report =~ "API tests  0 · none · mix plumbline.api.generate MyModule"
+    assert report =~ "no compile-connected cycles"
+    assert report =~ ~r/off +format +no \.formatter.exs/
+    assert report =~ ~r/on +ex_slop +10 Credo rules · direct dependency/
+    assert report =~ ~r/on +compile +no compiler warnings/
+    refute report =~ "project formatter and plugins"
+    assert report =~ "strict"
+    assert report =~ "100% module docs"
+    assert report =~ "list unused filters"
+    refute report =~ "passed"
+  end
+
+  test "a package without extra dependencies uses the baseline", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule BarePackage.MixProject do
+      use Mix.Project
+      def project, do: [app: :bare_package, version: "0.1.0", deps: []]
+    end
+    """)
+
+    Mix.Project.in_project(:bare_package, dir, fn _ ->
+      output = capture_io(fn -> ReportTask.run(["--report"]) end)
+      assert output =~ ~r/off +ex_slop +no direct dependency/
+      assert Plumbline.credo_rules() == []
+      assert {~w(credo --strict), "strict"} in Plumbline.checks()
+    end)
+  end
+
+  test "reports overrides and workflow references without evaluating tool configs", %{
+    tmp_dir: dir
+  } do
+    File.write!(Path.join(dir, ".doctor.exs"), "raise :unexpected")
+    File.touch!(Path.join(dir, ".credo.exs"))
+    workflows = Path.join(dir, ".github/workflows")
+    File.mkdir_p!(workflows)
+    File.write!(Path.join(workflows, "check.yaml"), "- run: mix plumbline.ci")
+
+    File.write!(
+      Path.join(workflows, "skip.yml"),
+      "# mix plumbline.ci\n- run: mix plumbline.ci.extra"
+    )
+
+    report = report(dir)
+    assert report =~ "check.yaml"
+    refute report =~ "skip.yml"
+    assert report =~ ".credo.exs"
+    assert report =~ "project override (.doctor.exs)"
+    refute report =~ "100%"
+  end
+
+  test "files activate checks without registration", %{tmp_dir: dir} do
+    File.touch!(Path.join(dir, ".formatter.exs"))
+    File.touch!(Path.join(dir, "mix.lock"))
+    output = report(dir)
+    assert output =~ ~r/on +format +project formatter and plugins · \.formatter.exs/
+    assert output =~ ~r/on +unused_deps +no unused lock entries · mix.lock/
+  end
+
+  test "the report and CI apply the same overrides", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, ".plumbline.exs"), """
+    [compile: false, format: true, xref: [max_cycles: 2], credo: [strict: false]]
+    """)
+
+    output = report(dir)
+    assert output =~ ~r/off +compile +\.plumbline.exs/
+    assert output =~ ~r/on +format .*\.plumbline.exs/
+    assert output =~ "cycles <= 2"
+    assert output =~ "project defaults"
+
+    File.cd!(dir, fn ->
+      assert [] ==
+               Plumbline.review(fn args ->
+                 send(self(), {:ran, args})
+                 0
+               end)
+    end)
+
+    assert_received {:ran, ~w(format --check-formatted)}
+
+    assert_received {:ran,
+                     ~w(xref graph --format cycles --label compile-connected --fail-above 2)}
+
+    assert_received {:ran, ["credo"]}
+    refute_received {:ran, ["compile" | _]}
+  end
+
+  test "Credo overrides can filter a pack or disable all rules", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.write!(".plumbline.exs", """
+      [ex_slop: [enabled: true, exclude: [ExSlop.Check.Refactor.IdentityMap]]]
+      """)
+
+      assert {:ex_slop, _, {:credo, :ex_slop, rules}} = List.keyfind(Plan.current(), :ex_slop, 0)
+      assert length(rules) == 9
+      refute ExSlop.Check.Refactor.IdentityMap in rules
+
+      File.write!(".plumbline.exs", "[credo: false, ex_slop: true]")
+      assert {:ex_slop, "credo disabled", nil} in Plan.current()
+      refute Enum.any?(Plumbline.checks(), fn {args, _} -> hd(args) == "credo" end)
+    end)
+  end
+
+  test "unknown overrides and invalid thresholds fail clearly", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.write!(".plumbline.exs", "[credoo: false]")
+      assert_raise Mix.Error, ~r/credoo/, &Plan.current/0
+      File.write!(".plumbline.exs", "[xref: [max_cycles: -1]]")
+      assert_raise Mix.Error, ~r/max_cycles/, &Plan.current/0
+    end)
+  end
+
+  test "default and agent runs reassess while --report only reads", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.write!(".plumbline.exs", """
+      [format: true, compile: false, unused_deps: false, xref: false,
+       credo: false, coverage: false, doctor: false, dialyzer: false]
+      """)
+
+      File.write!(".formatter.exs", ~s([inputs: ["lib/*.ex"]]))
+      File.mkdir_p!("lib")
+      File.write!("lib/sample.ex", "x=1")
+      assert capture_io(fn -> ReportTask.run([]) end) =~ "Failed     format"
+      File.write!("lib/sample.ex", "x = 1\n")
+      assert capture_io(fn -> ReportTask.run(["--report"]) end) =~ "unverified"
+      json = capture_io(fn -> ReportTask.run(["--agent"]) end)
+      assert %{"state" => "measured", "failures" => []} = JSON.decode!(json)
+      assert capture_io(fn -> ReportTask.run(["--report", "--agent"]) end) == json
+      assert capture_io(fn -> ReportTask.run(["--help"]) end) =~ "--report"
+    end)
+  end
+
+  defp report(dir) do
+    File.cd!(dir, fn -> capture_io(fn -> ReportTask.run(["--report"]) end) end)
+  end
+end

@@ -1,0 +1,324 @@
+# Climbing the quality ladder
+
+Use this note when adding a Plumbline layer. It preserves the design ideas from
+Elixir QA and relates
+them to the [Jido package quality standards](https://jido.run/docs/contributors/package-quality-standards).
+The [README](../README.md) describes what a developer can run today.
+
+## What a developer should learn
+
+1. Which guarantees does this package have, and what evidence supports them?
+2. What important behavior still has no check?
+3. Which change closes the first gap, and how can the developer verify it?
+
+Plumbline owns the versioned standard, the order of improvements, and the comparison
+with accepted results. Each plugin supplies a check. The Elixir skill can help an agent
+choose and implement a remedy. A developer can use the package without the skill.
+
+## Ordered standards
+
+[Plumbline.Standards](../lib/plumbline/standards.ex) defines the sequence.
+The position of an entry determines the order of work. Its name identifies
+it in a lock. Appending a new standard leaves existing requirements in place.
+Inserting one before a protected standard adds a requirement on upgrade.
+Review that change when you change the package version.
+
+Plumbline is the first consumer. Install it in an empty Mix project as a second check.
+Use LLMDB for the next package trial after the self-check works.
+
+| Standard | Evidence | What to try next |
+| --- | --- | --- |
+| Build | Formatting, compilation without warnings, no compile-connected cycles, no unused lock entries where applicable | Exercise supported Elixir and OTP pairs. |
+| Readable | Strict Credo plus detected rule packs | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
+| Tested | The coverage suite passes and Mix line coverage reaches at least 90% | Keep property checks and replay cases beside examples. Use `mix plumbline --only coverage --agent` for missed lines. Reserve ExCoveralls for optional exports. |
+| Documented | Doctor checks module docs, public function docs, specs and struct types | Build docs with warnings as errors. Compile examples and check links. |
+| Type checked | Dialyzer passes | Track new and stale suppressions separately. A moved source line alone should not create a new warning. |
+
+## Decide what to protect
+
+The preview shows three facts before it lists repairs.
+
+1. **Protected** shows the standard, coverage floor and API protection the
+   maintainer approved. A regression fails CI.
+2. **Measured** shows the last standard met in sequence. CI runs every
+   enabled check. Higher checks are advisory when a lock exists.
+3. **Available** shows what `mix plumbline.climb --propose` can prepare.
+   Pass a name to take a smaller step.
+
+`mix plumbline.climb` lists up to five distinct repairs. The proposal
+does not use a repair slot. Use `--limit N` to select a different batch.
+
+Without a lock, every enabled check is required. A package can propose the
+standard it reached even when a later check fails. API tests and standalone
+plugins remain required after adoption. The lock takes effect only after
+maintainer review. A higher measurement never changes it automatically.
+
+## A local climb
+
+This trial used a temporary Mix package with two functions, one API contract
+and all baseline checks enabled. The table uses the current standard names.
+Each row shows a fresh `mix plumbline.ci` run.
+Read the result and first action with `mix plumbline --report`. Run
+`mix plumbline.climb` for up to five distinct actions. Pass `--limit N`
+to request a smaller or larger batch. Rerun CI to measure the next round.
+
+| Protected | Measured | CI exit | Observation |
+| --- | --- | --- | --- |
+| None | Build | 1 | Credo flagged `IO.inspect/1`. Coverage was 50%. Doctor found two missing function docs. |
+| Build + API | Build | 0 | Same code. All three findings became advisory. |
+| Build + API | Readable | 0 | Removing the debug call made Readable ready for review. |
+| Readable + API | Build | 1 | Restoring the debug call broke the accepted standard. |
+| Readable + API | Tested | 0 | Removing the call and testing both functions raised coverage to 100%. |
+| Tested + API | Readable | 1 | Removing the second assertion dropped coverage to 50%. |
+| Tested + API | Type checked | 0 | Restoring the test and adding both docs met Documented. Dialyzer already passed. |
+| Documented + API | Tested | 1 | Removing the docs now blocked CI. |
+| Type checked + API | Documented | 1 | An incorrect private function spec failed Dialyzer. The public API still passed. |
+| Type checked + API | Type checked | 0 | The clean package met every accepted requirement. |
+
+Each proposal preserved the same API digest. The proposal for `tested` added
+the measured coverage floor. A package that meets `type_checked` can use
+`mix plumbline.climb --propose documented` to request a smaller step.
+
+## Proposed improvements within a standard
+
+The current lock protects cumulative standards, a coverage floor in whole percentage
+points from Tested, and the selected API tests. A package that fixes 70 of 72 Credo
+findings still measures Build. Both remaining findings are advisory.
+
+For a future trial, let a maintainer accept the two outstanding findings
+by rule, module and source expression. A moved line should still match.
+Removing one finding and introducing another should fail that comparison.
+Once the set is empty, propose Readable and retire the temporary list. Keep this
+separate from the Readable standard of zero findings.
+
+## API protection at every standard
+
+`mix plumbline.api.generate MyModule` creates an ExUnit contract in
+`test/plumbline`. Plumbline uses it for its entry module, plugin behaviour and
+API test macros.
+The test compares declarations from the compiled module. A changed return
+type produces a removed signature and an added signature. For an intentional
+change, review the test diff with the source change.
+
+CI runs the API cases separately in the test environment. The check runs
+even when coverage is off. From Build, `mix plumbline.climb --propose` can propose a
+digest of the API test paths and contents. A maintainer approves the lock.
+Use an independently supplied base lock in CI.
+See [Capture a public API](../README.md#capture-a-public-api).
+
+Two failures have distinct remedies.
+
+- `api` means the contract check failed. Inspect the declaration diff and the
+  ExUnit output. In the trial, changing the return type of `double/1` from
+  `integer()` to `number()` failed CI at Build with coverage off and at Type checked with 100% coverage.
+- `api.lock` means the set of contract files or their contents changed.
+  Restore the approved tests or request review. Deleting the test failed CI
+  at Build. Restoring the original test and code cleared the failure.
+
+Both failures block lock proposals. The ladder still reports the standard
+supported by its own checks. The API check covers the selected modules.
+Deciding which modules belong to the public surface remains a maintainer decision.
+
+## Proposed layers
+
+The following ideas need trials before adoption.
+
+| Layer | Evidence to collect | Regression to detect |
+| --- | --- | --- |
+| API scope | Compare the agreed public modules and value types with the identities of the contracts that ran. | Detect a missing module or untested declaration even if the file count stays the same. |
+| Architecture | Use Reach to record component ownership, permitted dependencies, process and effect boundaries. Keep xref as the fast cycle check. | Report a forbidden edge with caller and callee. Detect a removed restriction even when no edge currently violates it. |
+| Contracts | Reuse Covenant component IDs, obligations, decision records, tests and coverage. Require passing tagged tests for all active obligations of covered components. | Flag a deleted, retired or rewritten obligation, a new exception, or a lost binding. Review genuine renames. A smaller set can still have 100% coverage. |
+
+For a Jido component, select its public API, Reach layer and Covenant records together.
+A component can own internal modules. Ownership alone never makes all their exports
+public. For a library with one public module, start by protecting that module and the
+public value types callers rely on.
+
+## Additional evidence for higher assurance
+
+Choose these checks when they address a concrete failure. A library can need release
+checks at any standard. Keep investigation and experimental tools out of the default gate.
+
+| Area | Trial | Evidence worth keeping |
+| --- | --- | --- |
+| Properties | Start with StreamData. Compare Hegel for reduction and replay. Evaluate PropCheck for stateful or concurrent behavior. | Property name, seed, case count, smallest failing input and replay command. Add the reduced case to regression tests. |
+| Output fuzzing | Split ReqLLM streams across arbitrary boundaries, UTF-8 bytes and tool arguments. Repeat terminal events. Vary unknown fields, malformed JSON and truncated data. | Compare normalized buffered and streamed output. Check for one completion, preserved fields and a defined error or partial result. |
+| Recovery | Generate Jido histories of start, signal, interruption, restart, restore and replay. Test state against a reference model. Consider external system fault testing separately. | Minimized sequence, observed state, expected state, seed and recovery trace. |
+| Mutation | Use Covenant to insert one deliberate defect and identify the obligation that catches it. | Changed expression, detecting tests and reviewed reason for any survivor. A passing test alone cannot establish sensitivity to a defect. |
+| Performance | Use Benchee for a specific hot path with fixed inputs and controlled runtime versions. | Repeated measurements, variance and an agreed regression limit. |
+| Verification | Compare Burnish in `:same` mode in a review job. Investigate Lynx and Lean for small state transitions, retries, scheduling, normalization or serialization. | State the property, assumptions and proof scope. Separate proof, property test and syntax check results. Never treat a proposed rewrite as approval to edit. |
+
+## When to run a check
+
+| When | Work |
+| --- | --- |
+| Local change | Give fast feedback on compilation, formatting, static review, affected tests and component boundaries. |
+| Pull request | Run the active standard, bounded generated tests, contract tests, docs, dependency audit and package build on supported runtimes. |
+| Scheduled run | Expand fuzzing, mutation, shuffled ordering, concurrency, recovery and performance campaigns. Retain reproducible failures. |
+| Release | Inspect archive contents. Install the built archive in a clean consumer. Exercise the minimum runtime, public API, examples, migrations and upgrades. Run live integrations only with explicit authority. |
+
+The QA thread proposed Essential, Production, Library and High assurance profiles.
+Use them as a checklist for selecting relevant evidence. Preserve one ordered ladder.
+Keep installation simple. Review [VibeKit](https://github.com/elixir-vibe/vibe_kit)
+and Igniter before introducing setup automation. Study [ExAST](https://github.com/elixir-vibe/ex_ast)
+for structural comparisons, [ProgramFacts](https://github.com/elixir-vibe/program_facts)
+for analysis fixtures and [Theoria](https://github.com/elixir-vibe/theoria) for proof research.
+
+## How to admit a new layer
+
+1. Pick one real defect in Plumbline or an isolated consumer. Record the cost and
+   evidence from the unchanged package. Introduce the defect in the fixture and
+   show the check catches it. Repair it and rerun.
+2. Define the unit, scope, expected direction and stable identity. For example,
+   dropping one old warning cannot pay for a different new warning. Separate a
+   new standard version from a code regression.
+3. Give the developer one actionable result with a reproduction command. In a
+   future machine-readable report, include the revision, tool versions, check
+   configuration, run status, findings, comparison with the approved base and
+   missing evidence. Keep advisory findings visible.
+4. Protect changes to the standard and its comparison inputs independently in CI.
+   Require review for a weaker threshold, new exclusion, disabled check or changed
+   contract. A passing feature branch cannot approve its own replacement baseline.
+5. Document adoption, the cost of running it and how to recover from a false positive.
+   Promote a check to required only after its evidence is repeatable.
+
+## Research trail
+
+The Elixir QA thread
+recorded five Jido trials covering discovery, enforcement, deliberate defects,
+generated cases and verification. The historical run reported 787 advisory Credo
+findings and 246 Reach smells alongside passing configured checks. This is why
+the report must expose advisory results separately. These counts describe that run.
+
+- [Reach](https://github.com/elixir-vibe/reach), [Covenant](https://github.com/tools4imps/covenant), [ExDNA](https://github.com/elixir-vibe/ex_dna)
+- [StreamData](https://github.com/whatyouhide/stream_data), [Hegel](https://hex.pm/packages/hegel_elixir), [PropCheck](https://github.com/alfert/propcheck)
+- [Burnish design and limits](https://github.com/QuinnWilton/burnish/blob/main/docs/how-it-works.md), [Lynx](https://github.com/josevalim/lynx)
+
+## Package structure rules
+
+Run `mix plumbline.package_rules` in a compiled Mix project. The task compiles
+the project when necessary. It prints sorted findings and fails on any gap.
+Enable it in the existing ladder with `[package_rules: true]` in
+`.plumbline.exs`. It belongs to **Documented**, immediately after Doctor.
+This is an opt-in policy for projects that publish the contents of `guides/`.
+The default assessment of existing projects stays unchanged.
+
+| Finding | Condition for a pass |
+| --- | --- |
+| `groups_for_modules` | Every non-hidden Elixir module in the project's compile directory that passes the docs filter matches a configured group. Match by module, string, regular expression or metadata predicate in declaration order. |
+| `extra_missing` | Every path in the resolved ExDoc extras is a regular file. |
+| `guide_unlisted` | Each Markdown or Livebook file in `guides/` occurs in the extras. |
+| `groups_for_extras` | Each listed guide matches a group by path or regular expression. |
+| `example_index` | If the examples tree contains scripts or Livebooks, it has a README. |
+| `example_in_lib` | No script or Livebook is under an examples directory in `lib/`. |
+| `lesson_prefix` | The first two digits of a numbered lesson match its chapter. |
+| `lesson_readme` and `lesson_command` | Each numbered lesson has a README that mentions a Mix test command. |
+| `lesson_test` | A test file exists under the lesson or its mirror under `test/examples/`. |
+
+Numbered lessons follow `examples/NN_chapter/NN_MM_lesson/`. This check
+does not execute examples, verify links, inspect rendered ExDoc pages or
+prove a test was selected. Projects that keep drafts under guides should
+review the inventory before enabling it. The compiled module inventory can
+differ from ExDoc's rendered inventory, especially for generated modules.
+
+## Component and usage rules
+
+Enable the `:inventory` step under **Documented** in `.plumbline.exs`.
+Select only the requirements that apply to the package. This example uses
+two fixed Jido components.
+
+```elixir
+[
+  inventory: [
+    enabled: true,
+    components: ["Jido.Id", "Jido.Agent"],
+    covenants: ["Jido.Id", "Jido.Agent"],
+    usage_rules: true,
+    load: true,
+    bench: true
+  ]
+]
+```
+
+Run `mix plumbline.inventory` for the findings. The same settings apply
+to `mix plumbline.ci`. Plumbline reads the current folder. The lists set
+minimum requirements. New components are allowed. Removal or renaming of a
+required component fails the check even if its page still exists.
+
+| Input | What must be present |
+| --- | --- |
+| `components` | A table in `components.md` with each required name. Each linked first cell must have a unique name, a local nonempty Markdown page and a nonempty second cell. |
+| `covenants` | For each named module, a file under `test/contracts/**/*.obligations.md` with the module in the opening `modules:` list, a level-three heading and a populated `- **must:**` line. |
+| `usage_rules` | A root `usage-rules.md` with a title and at least one level-two section with text. If Mix declares `package[:files]`, a path or glob must include the file. |
+| `load` | A literal `:load` tag on `@tag`, `@describetag` or `@moduletag` in `test/perf/**/*_test.exs`. |
+| `bench` | The same tag check for `:bench` or a nonempty Elixir script that parses in `test/bench/**/*_bench.exs`. |
+
+With inventory enabled, Plumbline also checks existing `components.md` and
+`usage-rules.md` files. Set explicit requirements to detect file deletion.
+An empty inventory fails. Use this row format in `components.md`.
+
+```markdown
+| Component | Owns |
+| --- | --- |
+| [`Jido.Id`](docs/components/id.md) | Identifier creation and validation. |
+```
+
+Write `usage-rules.md` for agents that use the package. Show the public
+entry point, a working call and how to handle errors. Keep contributor
+instructions in `AGENTS.md`. The check reads the file and the explicit
+Mix file list. It does not inspect the final archive or judge the advice.
+
+These are static checks. They do not prove that obligations have passing
+tests, that the tags select runnable tests or that performance meets a limit.
+Run the project's contract, load and benchmark suites for that evidence.
+
+## Independent steps
+
+The [step registry](../lib/plumbline/standards.ex) orders these results after
+the five cumulative standards. Each enabled step has its own CI verdict.
+A failure blocks CI even with an older lock. It leaves the measured
+cumulative standard intact. Use [Tune's example](../README.md#run-six-independent-steps)
+to configure the checks independently. The older `inventory` check remains
+available. A static inventory pass cannot satisfy an execution step.
+
+| Key | Required evidence | Where to investigate |
+| --- | --- | --- |
+| `api` | Every discovered contract file has a passing API test. Every configured module has a passing `public_api` test. | Review the expected declarations under `test/plumbline` against the compiled module. Check changes with the maintainer. |
+| `examples` | At least one numbered lesson exists. Every `examples/NN_chapter/NN_MM_lesson` has a passing test tagged `:example` in the lesson or its mirror under `test/examples/`. | Check the reported directory and the example tag. The set comes from the current tree. |
+| `usage_rules` | The root `usage-rules.md` has a title and a populated second-level section. An explicit Mix package file entry or glob includes the file. | Check `mix.exs` and the Markdown. This checks source configuration only. It does not execute Markdown or inspect the packaged archive. |
+| `components` | The root `components.md` has linked table rows. Required names exist. Each linked name is unique and has a nonempty second cell and a local nonempty Markdown page. | Restore the missing row, ownership text or linked page. |
+| `obligations` | Each `test/contracts/**/*.obligations.md` opens with a `modules:` list between `---` lines and has an ID. Each level-three heading starts with a unique ID and its section has a populated `- **must:**` line. Every required ID exists. Each ID has a passing test under `test/contracts` tagged with the same string. | Pair `### tune.I1` with `@tag obligation: "tune.I1"`. These are ExUnit conventions. No Covenant runtime is required. |
+| `performance` | Separate passing ExUnit tests under `test/perf` carry `:load` and `:bench`. A single test with both tags cannot satisfy either requirement. | Keep the workload, correctness assertions and timing limits in the package tests. Plumbline verifies the results. It cannot judge whether a limit is useful. |
+
+For the four execution steps, Plumbline runs a test process with seed 0.
+A failed or skipped selected test, missing evidence or nonzero exit fails
+the step. Use local fixtures. The performance step runs the two tagged
+suites even when the normal test helper excludes them. Keep timing checks
+off on hosts that cannot provide repeatable measurements.
+
+Explicitly enable `api` and list required modules to detect deleted contracts.
+Existing API files still activate the original mandatory API check when
+no explicit API policy is enabled. The other steps default to off.
+
+`mix plumbline --report --agent` reports the state of the saved assessment, the first
+repair and six ordered rows with status and rerun command. Off and unverified
+are distinct from pass. Run `mix plumbline --only obligations --agent` for
+current findings. The JSON line includes a step ID, verdict, selected test
+count, sorted findings and a repair hint on failure. Static checks have zero
+tests. A focused failure returns a nonzero exit code. Run full CI after edits.
+
+## Optional checks in the current runner
+
+Direct dependencies enable ExDNA, Covenant and Reach in this order. Each is
+a separate blocking check. The [commands](../README.md#check-optional-tools)
+also appear in the repair suggestions. These checks do not raise the measured
+standard. They test the current folder and do not compare it with a prior run.
+
+Use Covenant to check its own contract format and test bindings. Use the
+independent obligations step to require specific IDs even if a file disappears.
+Use both when the package promises to keep those IDs. The default Covenant
+report under `test/contracts/coverage.json` is generated output. Changes to
+contract sources, `.ex_dna.exs` and `.reach.exs` invalidate local evidence.
+
+StreamData and Benchee supply measurements through tests. The dependency
+declaration alone gives no evidence of tested properties or performance.

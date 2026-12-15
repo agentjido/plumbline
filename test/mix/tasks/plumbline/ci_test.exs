@@ -1,0 +1,247 @@
+defmodule Mix.Tasks.Plumbline.CiTest do
+  use ExUnit.Case
+  import ExUnit.CaptureIO
+
+  alias Mix.Tasks.Plumbline.Ci
+  alias Plumbline.Plan
+  alias Plumbline.Plugins.Coverage
+
+  @moduletag :tmp_dir
+
+  test "the shell gets 0 or 1 from CI, and the report never reruns checks", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule HookProbe.MixProject do
+      use Mix.Project
+
+      def project, do: [app: :hook_probe, version: "0.1.0", aliases: [compile: &probe/1]]
+
+      defp probe(_args) do
+        IO.puts("Running compile probe")
+        if File.exists?("fail"), do: Mix.raise("probe diagnostic", exit_status: 7)
+      end
+    end
+    """)
+
+    File.write!(Path.join(dir, ".plumbline.exs"), """
+    [xref: false, credo: false, doctor: false, dialyzer: false, coverage: false]
+    """)
+
+    File.write!(Path.join(dir, ".formatter.exs"), ~s([inputs: ["sample.exs"]]))
+    File.write!(Path.join(dir, "sample.exs"), "x = 1\n")
+    assert {success, 0} = mix(dir, "plumbline.ci")
+    assert success =~ "Plumbline passed all checks."
+    refute success =~ "plumbline.climb"
+
+    File.write!(Path.join(dir, "sample.exs"), "x=1\n")
+    File.touch!(Path.join(dir, "fail"))
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "sample.exs"
+    assert failure =~ "probe diagnostic"
+    assert failure =~ "compile failed (check exit 7)"
+    assert failure =~ "Plumbline failed checks: compile, format"
+
+    assert {fresh, 0} = mix(dir, "plumbline")
+    assert fresh =~ "Running compile probe"
+    assert fresh =~ ~r/Failed +compile, format/
+    assert {json, 0} = mix(dir, ["plumbline", "--agent"])
+    assert %{"failures" => ["compile", "format"]} = JSON.decode!(json)
+
+    evidence = Path.join(dir, "cover/plumbline-run.json")
+    recorded = File.read!(evidence)
+    assert {report, 0} = mix(dir, ["plumbline", "--report"])
+    assert report =~ ~r/Failed +compile, format/
+    refute report =~ "Running compile probe"
+    assert File.read!(evidence) == recorded
+  end
+
+  # Load this checkout's compiled tasks in a clean Mix project without fetching packages.
+  defp mix(dir, task) do
+    libs = Path.dirname(Application.app_dir(:plumbline))
+
+    System.cmd("mix", List.wrap(task),
+      cd: dir,
+      env: [{"ERL_LIBS", libs}, {"PLUMBLINE_BASE_LOCK", nil}],
+      stderr_to_stdout: true
+    )
+  end
+
+  test "CI enforces the compiled API at Build without running the coverage suite", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.mkdir_p!(Path.join(dir, "test/plumbline"))
+
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule PublicProbe.MixProject do
+      use Mix.Project
+      def project, do: [app: :public_probe, version: "0.1.0", prune_code_paths: false]
+    end
+    """)
+
+    File.write!(Path.join(dir, ".plumbline.exs"), """
+    [credo: false, doctor: false, dialyzer: false, coverage: false]
+    """)
+
+    File.write!(Path.join(dir, ".formatter.exs"), ~s([inputs: ["lib/*.ex"]]))
+    File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()")
+    source = Path.join(dir, "lib/public_probe.ex")
+
+    body = """
+    defmodule PublicProbe do
+      @spec read() :: integer()
+      def read, do: 1
+    end
+    """
+
+    File.write!(source, body)
+
+    File.write!(Path.join(dir, "test/plumbline/public_probe_test.exs"), """
+    defmodule PublicProbeTest do
+      use Plumbline.APICase
+      public_api PublicProbe do
+        @spec read() :: integer()
+      end
+      test "outside the API check", do: flunk("unrelated test")
+    end
+    """)
+
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert {proposal, 0} = mix(dir, ["plumbline.climb", "--propose"])
+    assert proposal =~ "through build\napi "
+    File.cp!(Path.join(dir, "cover/plumbline.lock.next"), Path.join(dir, "plumbline.lock"))
+    File.write!(source, String.replace(body, "integer()", "number()"))
+
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "Public API changed for PublicProbe"
+    assert failure =~ "failed checks: api"
+    assert {report, 0} = mix(dir, ["plumbline", "--report"])
+    assert report =~ "Measured   Build"
+    assert report =~ "Protected  Build + API"
+    assert report =~ "API tests  1 · protected · failed"
+    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+
+    File.write!(source, body)
+    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
+    test_source = File.read!(path)
+
+    File.write!(
+      path,
+      String.replace(
+        test_source,
+        "public_api PublicProbe",
+        "@tag :skip\n  public_api PublicProbe"
+      )
+    )
+
+    assert {skipped, 1} = mix(dir, "plumbline.ci")
+    assert skipped =~ "Run every public_api test"
+    assert skipped =~ "failed checks: api, api.lock"
+  end
+
+  test "CI runs coverage in test and forwards the selected Credo checks", %{tmp_dir: dir} do
+    plan = Plan.current()
+
+    File.cd!(dir, fn ->
+      output =
+        capture_io(fn ->
+          assert :ok ==
+                   Ci.run_plan(plan, fn "mix", args, opts ->
+                     send(self(), {Plumbline.name(args), opts[:env]})
+                     {"| 90.00% | Total |\n", 0}
+                   end)
+        end)
+
+      assert output =~ "Plumbline passed all checks."
+      assert_received {"coverage", [{"MIX_ENV", "test"}]}
+      assert_received {"api", [{"MIX_ENV", "test"}]}
+      assert_received {"credo.extra", [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
+      assert length(String.split(rules, "\n")) == 28
+      assert Coverage.last_result() == "last CI 90.00%"
+    end)
+  end
+
+  test "a failed threshold fails CI and retains the new measurement", %{tmp_dir: dir} do
+    checks = [{:coverage, "baseline", Coverage.check()}, {:other, "after", {["later"], "other"}}]
+
+    File.cd!(dir, fn ->
+      capture_io(fn ->
+        assert_raise Mix.Error, ~r/failed checks: coverage/, fn ->
+          Ci.run_plan(checks, fn
+            "mix", ["plumbline.coverage", "90"], _ ->
+              {"| 89.99% | Total |\n", 3}
+
+            "mix", ["later"], _ ->
+              send(self(), :ran_later)
+              {"", 0}
+          end)
+        end
+      end)
+
+      assert_received :ran_later
+      assert Coverage.last_result() == "last CI 89.99%"
+    end)
+  end
+
+  test "a protected Build passes with API evidence and advisory findings until Readable is approved",
+       %{
+         tmp_dir: dir
+       } do
+    File.cd!(dir, fn ->
+      File.touch!(".formatter.exs")
+      File.mkdir_p!("test/plumbline")
+      File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
+      digest = Plumbline.report().api.digest
+      plan = Plan.current()
+
+      check = fn "mix", args, _ ->
+        case Plumbline.name(args) do
+          "credo" ->
+            {"", 16}
+
+          "coverage" ->
+            {"| 50.00% | Total |", 3}
+
+          "api" ->
+            send(self(), :checked_api)
+            {"", 0}
+
+          _ ->
+            {"", 0}
+        end
+      end
+
+      File.write!("plumbline.lock", "plumbline 1\nthrough build\napi #{digest}\n")
+      output = capture_io(fn -> assert :ok = Ci.run_plan(plan, check) end)
+      assert_received :checked_api
+      assert output =~ "Advisory above Build · credo, coverage"
+      assert output =~ "passed protected Build + API"
+      refute output =~ "passed all checks"
+      assert Plumbline.climb() =~ "Readable"
+
+      File.write!("plumbline.lock", "plumbline 1\nthrough readable\napi #{digest}\n")
+
+      output =
+        capture_io(fn ->
+          error = assert_raise Mix.Error, fn -> Ci.run_plan(plan, check) end
+          assert error.mix == 1
+          assert error.message =~ "failed checks: credo, standard.lock"
+          refute error.message =~ "coverage"
+        end)
+
+      assert_received :checked_api
+      assert output =~ "Advisory above Readable · coverage"
+    end)
+  end
+
+  test "the CI entry point rejects a project with all checks disabled", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.write!(".plumbline.exs", """
+      [compile: false, xref: false, credo: false, doctor: false, dialyzer: false, coverage: false]
+      """)
+
+      assert_raise Mix.Error, ~r/No Plumbline checks/, fn -> Ci.run([]) end
+    end)
+  end
+
+  test "unexpected flags fail CI" do
+    assert_raise Mix.Error, ~r/Usage/, fn -> Ci.run(["--skip"]) end
+  end
+end
