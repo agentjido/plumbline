@@ -132,75 +132,80 @@ Run `mix plumbline --report` after CI to read its result without repeating it.
 
 ## Quality steps
 
-The ladder has five cumulative levels. Each row below gives a configuration
-key and the condition for passing that check. A later check can pass even
-when an earlier level blocks progress.
+Plumbline v0.5.0 has **25 built-in configuration keys**. Use these atoms in
+`.plumbline.exs`. The table groups them by level and purpose. Several keys
+share a command, so the number of commands depends on the package.
 
-| Level | Step | When it runs | What does a pass mean? |
+The five levels are cumulative. A package must pass every earlier level to
+reach the next one. Independent checks can fail CI at any level. Without a
+lock, all enabled checks are required.
+
+| Level or role | Configuration key | When it runs | What does a pass mean? |
 | --- | --- | --- | --- |
 | Build | `:compile` | Default | `mix compile --warnings-as-errors` succeeds. |
-| Build | `:format` | Formatter configured | `mix format --check-formatted` finds no differences. |
+| Build | `:format` | `.formatter.exs` present | `mix format --check-formatted` finds no differences. |
 | Build | `:unused_deps` | Lockfile present | `mix deps.unlock --check-unused` finds no unused entries. |
 | Build | `:xref` | Default | The compile-connected dependency graph has no cycles. |
-| Readable | `:credo` | Default | `mix credo --strict` passes, as does the extra pass when rule packs are present. |
-| Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native line coverage meets the threshold, 90% by default. |
+| Readable | `:credo` | Default | `mix credo --strict` passes the project rules. Enabled rule packs must also pass. |
+| Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native Mix line coverage meets the threshold, 90% by default. |
 | Documented | `:doctor` | Default | The standard policy requires complete module docs, function docs, specs and struct types. |
-| Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples pass the [package rules](docs/quality-ladder.md#package-structure-rules). |
-| Documented | `:inventory` | Opt in | The project contains the [declared files and records](docs/quality-ladder.md#component-and-usage-rules). |
-| Type checked | `:dialyzer` | Default | Dialyzer reports no type warnings or unused filters. |
+| Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples meet the [package rules](docs/quality-ladder.md#package-structure-rules). |
+| Documented | `:inventory` | Opt in | The selected components, obligations, usage rules and performance suites have the [required records](docs/quality-ladder.md#component-and-usage-rules). |
+| Type checked | `:dialyzer` | Default | `mix dialyzer --list-unused-filters` reports no type warnings or unused filters. |
+| Independent | `:api` | Contracts in `test/plumbline/` or opt in | The compiled public API matches the reviewed declarations. Each required module has a passing contract test. |
+| Independent | `:examples` | Opt in | At least one numbered lesson exists. Every lesson has a passing test tagged `:example`. |
+| Independent | `:usage_rules` | Opt in | `usage-rules.md` has a title and a populated section. The Mix package file list includes it. |
+| Independent | `:components` | Opt in | Each required component has a unique row, ownership text and a local documentation page in the `components.md` inventory. |
+| Independent | `:obligations` | Opt in | Each required ID exists. Every declared obligation has a written requirement and a passing test tagged with its ID. |
+| Independent | `:performance` | Opt in | Separate tests tagged `:load` and `:bench` under `test/perf` pass their assertions. |
+| Readable | `:credo_contrib` | Direct dependency | The 3 selected CredoContrib rules report no findings. |
+| Readable | `:credo_naming` | Direct dependency | The selected naming rule finds no mismatch between module names and filenames. |
+| Readable | `:ex_slop` | Direct dependency | The 10 selected ExSlop rules report no findings. |
+| Readable | `:jump_credo_checks` | Direct dependency | The 5 selected Jump rules report no findings. |
+| Readable | `:lex_credo` | Direct dependency | The 4 selected LexCredo rules report no findings. |
+| Readable | `:oeditus_credo` | Direct dependency | The 5 selected OeditusCredo rules report no findings. |
+| Independent | `:ex_dna` | Direct dependency | `mix ex_dna --max-clones 0` finds no duplicate blocks under the project settings. |
+| Independent | `:covenant` | Direct dependency | `mix covenant.check` verifies the active obligations against the contract tests. |
+| Independent | `:reach` | Direct dependency | `mix reach.check --arch` finds no violations of the configured architecture rules. |
 
 ### Independent steps
 
-These checks can fail CI at any level. Run one with `mix plumbline --only STEP`.
-Use the name without the leading colon. A focused run leaves the full report unchanged.
-
-| Step | What does a pass mean? |
-| --- | --- |
-| `:api` | Reviewed declarations match the compiled public API. Contracts in `test/plumbline/` activate this check. |
-| `:examples` | Each numbered lesson has a passing test tagged `:example`. |
-| `:usage_rules` | The usage rules have a title and populated section, and the package lists the file for distribution. |
-| `:components` | Required components have unique entries, ownership text and local documentation pages. |
-| `:obligations` | Each required obligation exists and has a passing test tagged with its ID. |
-| `:performance` | Separate load and benchmark tests run and pass their assertions. |
-
-Ordinary tests run with coverage. The API check can still run if an ordinary
-test fails. Without a lock, every enabled check is required.
-
-Native Mix supplies the coverage result. ExCoveralls is optional for projects
-that need its export format. Its line filters can change the percentage.
-Plumbline counts coverage once.
+Run `mix plumbline --only STEP` for `coverage`, `api`, `examples`, `usage_rules`,
+`components`, `obligations` or `performance`. Omit the colon. Add `--agent` for
+JSON. A focused run leaves the full report unchanged. For ExDNA, Covenant
+and Reach, use the Mix commands in the table.
 
 ### Optional Credo rules
 
-A direct dependency activates its selected rules in the current Mix
-environment. Plumbline runs these rules together as `credo.extra`.
-Each enabled pack must have zero findings. See the [rule catalog](docs/credo.md).
-
-| Dependency and configuration key | Selected rules |
-| --- | ---: |
-| `:credo_contrib` | 3 |
-| `:credo_naming` | 1 |
-| `:ex_slop` | 10 |
-| `:jump_credo_checks` | 5 |
-| `:lex_credo` | 4 |
-| `:oeditus_credo` | 5 |
+The six packs contribute [28 selected rules](docs/credo.md). Plumbline
+runs the enabled rules together in one strict `credo.extra` pass. The
+regular Credo pass uses the project configuration. Disabling Credo also
+disables the extra pass.
 
 ### Check optional tools
 
-Declare these direct dependencies in the Mix environment that runs Plumbline.
-CI runs each available command separately. Use the same command to investigate
-a failure. Set the key to `false` in `.plumbline.exs` to disable it, or set it
-to `true` to require the command even if the dependency is removed.
+A direct dependency activates its matching key in the current Mix environment.
+Set that key to `false` to disable it or `true` to require it even if the
+dependency is removed. See [how to override defaults](#override-defaults).
 
-| Key | Command | Pass condition |
-| --- | --- | --- |
-| `:ex_dna` | `mix ex_dna --max-clones 0` | ExDNA finds no duplicate blocks under the project settings. |
-| `:covenant` | `mix covenant.check` | Covenant verifies the active obligations against the contract tests. |
-| `:reach` | `mix reach.check --arch` | Reach finds no violations of the configured architecture rules. |
+- **ExUnit and StreamData** run through `:coverage`. StreamData properties
+  count as tests. Installing StreamData alone does not require any properties.
+- **Benchee** can supply measurements to a `:bench` test under `:performance`.
+  The test must assert the limit. A separate `:load` test is required.
+- **ExCoveralls** can export reports for other tools. Native Mix supplies
+  the single coverage result for the ladder.
 
-StreamData properties run in the ordinary test suite. To use Benchee, call it
-in a test tagged `:bench` under `test/perf` and assert a measurement limit.
-Enable `:performance` and include a separate test tagged `:load`.
+### Proposed steps
+
+The [design draft](docs/design-draft.md#quality-steps) also describes checks
+that v0.5.0 does not register. These names cannot be used as configuration keys.
+
+- **Package checks** include Hex audit, Hex package build, OTP release build
+  and ExDoc build.
+- **Additional tools** include PropCheck, Hegel, Burnish and Lynx.
+
+The draft calls compilation `:build`. Use `:compile` in v0.5.0. Build is the
+level that includes compilation, formatting, unused dependencies and cycles.
 
 ## Install from GitHub
 
