@@ -10,7 +10,7 @@ The [original provider](../lib/plumbline/plugins/maintainability.ex) still retur
 
 | Rule and source | Pass criterion | What to review |
 | --- | --- | --- |
-| [`MaxFileLength`](../lib/plumbline/credo/check/refactor/max_file_length.ex) | At most 1,500 physical lines per file in the extra Credo pass. Only a first line that starts with `# @generated` marks generated code. | Check which responsibilities can change independently. Keep the public API stable. |
+| [`MaxFileLength`](../lib/plumbline/credo/max_file_length.ex) | At most 1,500 physical lines per file in the extra Credo pass. Only a first line that starts with `# @generated` marks generated code. | Check which responsibilities can change independently. Keep the public API stable. |
 
 The diagnostic gives the file, first excess line, total, limit and excess.
 A file with several modules gets one finding. Comments, docs and blank lines

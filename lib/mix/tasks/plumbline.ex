@@ -66,7 +66,7 @@ defmodule Mix.Tasks.Plumbline do
       summary(report),
       "Adoption   #{adoption(package, deps)}",
       "CI refs    #{references(aliases)}",
-      "Detected   #{summarize(Catalog.detected(project, deps))}",
+      "Detected   #{summarize(Report.detected(project, deps))}",
       "Checks and settings",
       Enum.map(report.plan, &Report.describe(&1, report))
     ]

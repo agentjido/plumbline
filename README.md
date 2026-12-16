@@ -702,12 +702,12 @@ defmodule MyRepo.Checks.DocLinks do
 end
 ```
 
-- [`Context`](lib/plumbline/plugin/context.ex) supplies the project root, Mix
+- [`Context`](lib/plumbline/contract/context.ex) supplies the project root, Mix
   environment, direct dependency names and project configuration.
 - Return `{:ok, spec}`, `{:disabled, reason}` or `{:error, reason}`. A disabled
   automatic selection displays its reason. Explicitly requiring it makes a
   disabled result a configuration error.
-- [`Spec`](lib/plumbline/plugin/spec.ex) streams output by default. Use
+- [`Spec`](lib/plumbline/contract/spec.ex) streams output by default. Use
   `output: :capture` for parsing. Use `env: [{"MODE", "strict"}, {"DEBUG", nil}]`
   to set or remove variables in the child. The check cannot choose its own
   ID or standard.
@@ -718,9 +718,9 @@ end
   does not store those values. Use `inputs: :unknown` for untracked inputs.
 - Set `result_file: {"MY_RESULT", :required}` or use `:optional`. The runner
   passes a unique path in the named variable, reads the contents and removes
-  the file after the run. [`Execution`](lib/plumbline/plugin/execution.ex)
+  the file after the run. [`Execution`](lib/plumbline/contract/execution.ex)
   contains the exit code, captured output and file contents when present.
-- [`Observation`](lib/plumbline/plugin/observation.ex) accepts numeric metrics
+- [`Observation`](lib/plumbline/contract/observation.ex) accepts numeric metrics
   and findings. Each finding needs a message. It can include a rule, file,
   line and repair. Keep sensitive values out of findings. A decoder cannot
   clear a process failure. An invalid observation, missing required file or

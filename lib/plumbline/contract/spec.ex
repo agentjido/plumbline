@@ -1,3 +1,5 @@
+# Preserve the module name used by existing callers.
+# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
 defmodule Plumbline.Plugin.Spec do
   @moduledoc """
   A validated Mix command. Use `:capture` to pass its output to the decoder.

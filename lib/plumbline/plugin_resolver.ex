@@ -1,3 +1,5 @@
+# Preserve the module name used by existing callers.
+# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
 defmodule Plumbline.Plugin.Resolver do
   @moduledoc "Validate one implementation of Plumbline.Plugin before any child starts."
 

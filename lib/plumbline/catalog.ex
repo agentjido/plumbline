@@ -2,7 +2,7 @@ defmodule Plumbline.Catalog do
   @moduledoc "Built-in providers and activation rules shipped with this version of Plumbline."
 
   alias Plumbline.Credo
-  alias Plumbline.Plugin.{Context, Spec}
+  alias Plumbline.Plugin.Context
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
@@ -35,20 +35,6 @@ defmodule Plumbline.Catalog do
 
   @type contribution :: Credo.pack()
   @type candidate :: {atom(), boolean(), String.t()}
-
-  @inputs ~w(mix.exs mix.lock .*.exs config/**/* lib/**/* priv/**/* test/**/* maintainer/lib/**/* guides/**/* examples/**/* docs/components/**/* *.md)
-
-  @doc "Common project files tracked in addition to each provider's own declarations."
-  @spec inputs() :: [Spec.input()]
-  def inputs, do: Enum.map(@inputs, &{:glob, &1})
-
-  @doc "Keep lock decisions and generated reports out of project fingerprints."
-  @spec generated?(Path.t()) :: boolean()
-  def generated?("cover/" <> _), do: true
-
-  def generated?(path),
-    do:
-      path in ~w(plumbline.lock test/contracts/coverage.json test/contracts/coverage.static.json)
 
   @doc "Identify loaded providers and rule implementations, including local path dependencies."
   @spec revisions(list()) :: [{module(), binary() | nil}]
@@ -114,22 +100,6 @@ defmodule Plumbline.Catalog do
   @doc "Return the optional rule packages in discovery order."
   @spec credo_packages() :: [atom()]
   def credo_packages, do: Keyword.keys(@credo_plugins)
-
-  @doc "Identify project settings and tools for the human report."
-  @spec detected(keyword(), [atom()]) :: [String.t() | atom()]
-  def detected(project, deps) do
-    files =
-      Enum.filter(
-        ~w(.plumbline.exs .formatter.exs .credo.exs config/.credo.exs .doctor.exs),
-        &File.regular?/1
-      )
-
-    settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
-
-    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
-
-    files ++ settings ++ tools
-  end
 
   @doc "Return the available focused checks in help order."
   @spec steps() :: [atom()]

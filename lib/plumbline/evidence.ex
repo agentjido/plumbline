@@ -6,6 +6,7 @@ defmodule Plumbline.Evidence do
   alias Plumbline.Plugin.{Observation, Spec}
   alias Plumbline.Standards
 
+  @inputs ~w(mix.exs mix.lock .*.exs config/**/* lib/**/* priv/**/* test/**/* maintainer/lib/**/* guides/**/* examples/**/* docs/components/**/* *.md)
   @results "cover/plumbline-run.json"
   @version 3
   @package_version Mix.Project.config()[:version]
@@ -22,7 +23,7 @@ defmodule Plumbline.Evidence do
       inputs = declared |> Enum.reject(&(&1 == :project)) |> List.flatten() |> Enum.uniq()
       {env, paths} = Enum.split_with(inputs, &match?({:env, _}, &1))
       values = for {:env, name} <- env, do: {name, System.get_env(name)}
-      files = files(paths ++ Catalog.inputs())
+      files = files(paths)
 
       data =
         {@version, @package_version, Mix.env(), Mix.target(), System.version(),
@@ -33,7 +34,16 @@ defmodule Plumbline.Evidence do
     end
   end
 
-  defp files(inputs) do
+  # Lock decisions and generated reports do not change the inputs to a run.
+  defp generated?("cover/" <> _), do: true
+
+  defp generated?(path),
+    do:
+      path in ~w(plumbline.lock test/contracts/coverage.json test/contracts/coverage.static.json)
+
+  defp files(paths) do
+    inputs = paths ++ Enum.map(@inputs, &{:glob, &1})
+
     paths =
       Enum.flat_map(Enum.uniq(inputs), fn
         {:path, file} -> [file]
@@ -44,7 +54,7 @@ defmodule Plumbline.Evidence do
 
     for file <- unique,
         path = Path.relative_to_cwd(file),
-        not Catalog.generated?(path),
+        not generated?(path),
         File.regular?(path) do
       {path, :crypto.hash(:sha256, File.read!(path))}
     end

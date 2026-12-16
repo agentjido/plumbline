@@ -20,12 +20,30 @@ defmodule Plumbline.EngineBoundaryTest do
             plumbline.inventory line_percent max_cycles --fail-above --strict --config-file
             PLUMBLINE_CREDO_RULES PLUMBLINE_DOCTOR_RUN PLUMBLINE_BASE_LOCK)
 
+  test "the flat source layout keeps the established module names" do
+    for {module, file} <- [
+          {Plumbline.Plugin.Context, "contract/context.ex"},
+          {Plumbline.Plugin.Execution, "contract/execution.ex"},
+          {Plumbline.Plugin.Observation, "contract/observation.ex"},
+          {Plumbline.Plugin.Spec, "contract/spec.ex"},
+          {Plumbline.Plugin.Resolver, "plugin_resolver.ex"},
+          {Plumbline.Credo.Check.Refactor.MaxFileLength, "credo/max_file_length.ex"}
+        ] do
+      source = to_string(module.module_info(:compile)[:source])
+      assert Path.relative_to(source, Path.expand("../../lib/plumbline", __DIR__)) == file
+    end
+  end
+
   test "the engine imports no concrete provider or reporter" do
     for module <- @engine do
       for {dependency, _, _} <- imports(module) do
         refute concrete?(inspect(dependency)), "#{inspect(module)} calls #{inspect(dependency)}"
       end
     end
+  end
+
+  test "the ladder decides the measured level independently of repair text" do
+    refute Enum.any?(imports(Plumbline.Ladder), &match?({Plumbline.Repairs, _, _}, &1))
   end
 
   test "library modules have no circular imports" do

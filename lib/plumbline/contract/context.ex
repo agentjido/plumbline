@@ -1,3 +1,5 @@
+# Preserve the module name used by existing callers.
+# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
 defmodule Plumbline.Plugin.Context do
   @moduledoc "Project facts shared by checks during one planning pass."
 

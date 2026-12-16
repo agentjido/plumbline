@@ -37,23 +37,17 @@ defmodule Plumbline.Report do
 
   def progress(_), do: ""
 
-  @doc "Complete the report with application policy and compatibility fields."
-  @spec complete(map(), API.contracts(), [Observation.result()]) :: t()
-  def complete(assessment, contracts, history) do
-    %{state: state, failures: failures, observations: rows} = assessment
-
-    api = Map.put(contracts, :result, api_result(status(:api, assessment)))
-
+  @doc "Format the verdict and select guidance without changing the assessment."
+  @spec complete(map(), [Observation.result()]) :: t()
+  def complete(assessment, history) do
     {standards, summaries} = Enum.map_reduce(assessment.standards, %{}, &standard/2)
 
     report =
       Map.merge(assessment, %{
         standards: standards,
         summaries: summaries,
-        api: api,
-        failures: protect_api(failures, api, state),
-        coverage: get_in(rows, ["coverage", :metrics, "line_percent"]),
-        practices: practices(assessment)
+        coverage: get_in(assessment.observations, ["coverage", :metrics, "line_percent"]),
+        practices: practices(assessment.practices)
       })
 
     actions = Repairs.suggestions(report)
@@ -69,7 +63,12 @@ defmodule Plumbline.Report do
 
   defp standard({_, _, :unknown} = entry, summaries), do: {entry, summaries}
 
-  defp standard({id, title, groups}, summaries) do
+  defp standard({id, title, problems}, summaries) do
+    groups =
+      for {check, row, fallback, gap} <- problems do
+        {check, Repairs.actions_for(row, fallback, gap)}
+      end
+
     text = Enum.map_join(groups, " ", &summary/1)
     actions = Enum.flat_map(groups, &elem(&1, 1)) |> Enum.uniq()
     {{id, title, actions}, Map.put(summaries, id, text)}
@@ -77,6 +76,22 @@ defmodule Plumbline.Report do
 
   defp summary({"doctor", actions}), do: Doctor.summary(actions)
   defp summary({_, actions}), do: Enum.join(actions, " ")
+
+  @doc "Identify project settings and tools for the human report."
+  @spec detected(keyword(), [atom()]) :: [String.t() | atom()]
+  def detected(project, deps) do
+    files =
+      Enum.filter(
+        ~w(.plumbline.exs .formatter.exs .credo.exs config/.credo.exs .doctor.exs),
+        &File.regular?/1
+      )
+
+    settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
+
+    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
+
+    files ++ settings ++ tools
+  end
 
   @doc "Present the public command or contribution and its selection reason."
   @spec describe(Plan.entry(), t()) :: String.t()
@@ -113,38 +128,16 @@ defmodule Plumbline.Report do
     |> Map.put(:steps, report.practices)
   end
 
-  defp practices(assessment) do
+  defp practices(statuses) do
     for {key, title} <- Standards.practices() do
       %{
         step: to_string(key),
         title: title,
-        status: status(key, assessment),
+        status: Keyword.fetch!(statuses, key),
         run: "mix plumbline --only #{key} --agent"
       }
     end
   end
-
-  defp status(key, assessment) do
-    row = assessment.observations[to_string(key)]
-
-    cond do
-      not match?({_, _, %Plumbline.Plugin.Spec{}}, List.keyfind(assessment.plan, key, 0)) -> :off
-      assessment.state != :measured or is_nil(row) -> :unverified
-      row.exit_code == 0 -> :pass
-      true -> :fail
-    end
-  end
-
-  defp api_result(:pass), do: :passed
-  defp api_result(:fail), do: :failed
-  defp api_result(_), do: :unverified
-
-  defp protect_api(failed, %{status: :changed}, _), do: failed ++ ["api.lock"]
-
-  defp protect_api(failed, %{status: :protected, result: :unverified}, :measured),
-    do: failed ++ ["api"]
-
-  defp protect_api(failed, _, _), do: failed
 
   @doc "Show the next batch of repairs separately from the available protection."
   @spec preview(t(), pos_integer()) :: String.t()

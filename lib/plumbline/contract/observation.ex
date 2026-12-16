@@ -1,3 +1,5 @@
+# Preserve the module name used by existing callers.
+# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
 defmodule Plumbline.Plugin.Observation do
   @moduledoc """
   Measurements and diagnostics for one check. A finding can be a message or

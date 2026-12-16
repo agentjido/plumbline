@@ -25,6 +25,44 @@ defmodule Plumbline.LadderTest do
     :ok
   end
 
+  test "failure IDs and lock decisions survive different repair guidance" do
+    plan = Plan.current()
+    rows = EvidenceHelper.results(plan, ["compile"], 97.0)
+    lock = %{through: :build, floor: nil}
+    contracts = API.contracts(nil)
+
+    verdict = fn findings ->
+      results =
+        Enum.map(rows, fn
+          %{id: "compile"} = row -> %{row | findings: findings}
+          row -> row
+        end)
+
+      report = Ladder.evaluate(plan, {:measured, results}, lock, contracts)
+      assert report.measured == nil
+      assert report.failures == ["compile", "standard.lock"]
+      assert report.advisories == []
+      report.next
+    end
+
+    default = verdict.([])
+    specific = verdict.([%{"message" => "Warning", "repair" => "Fix the warning."}])
+    assert specific =~ "Fix the warning."
+    refute specific == default
+  end
+
+  test "stale results retain API drift but cannot count past failures or passes" do
+    plan = Plan.current()
+    rows = EvidenceHelper.results(plan, ["compile"], 97.0)
+    lock = %{through: :build, floor: nil, api: String.duplicate("A", 64)}
+    report = Ladder.evaluate(plan, {:stale, rows}, lock, API.contracts(lock.api))
+    assert report.measured == nil
+    assert report.failures == ["api.lock"]
+    assert report.observations == %{}
+    assert report.api.result == :unverified
+    assert {:error, _} = Plumbline.Lock.propose(report, true)
+  end
+
   test "a report keeps the executable plan and its policy settings" do
     for {settings, level} <- [
           {"[]", :type_checked},

@@ -1,3 +1,5 @@
+# Preserve the module name used by existing callers.
+# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
 defmodule Plumbline.Credo.Check.Refactor.MaxFileLength do
   @moduledoc "Report one finding when a source file exceeds the physical line limit."
 
