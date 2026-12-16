@@ -101,7 +101,7 @@ defmodule Plumbline.ExecutorTest do
     File.cd!(dir, fn ->
       plan = [
         {Check, "test", item(output: :capture).spec},
-        {:later, "after", {["later"], "later"}}
+        {:later, "after", Spec.command({["later"], "later"})}
       ]
 
       capture_io(:stderr, fn ->

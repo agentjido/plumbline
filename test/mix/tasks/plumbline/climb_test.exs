@@ -4,6 +4,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
 
   alias Mix.Tasks.Plumbline.Climb
   alias Plumbline.Plan
+  alias Plumbline.Plugins
   alias Plumbline.Runner
 
   @moduletag :tmp_dir
@@ -112,7 +113,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
           System.put_env("PLUMBLINE_DOCTOR_RUN", id)
 
           try do
-            Plumbline.DoctorReporter.generate_report(rows, config)
+            Plugins.Doctor.generate_report(rows, config)
           after
             if previous,
               do: System.put_env("PLUMBLINE_DOCTOR_RUN", previous),

@@ -1,5 +1,5 @@
 %Doctor.Config{
-  reporter: Plumbline.DoctorReporter,
+  reporter: Plumbline.Plugins.Doctor,
   min_module_doc_coverage: 100,
   min_module_spec_coverage: 100,
   min_overall_doc_coverage: 100,

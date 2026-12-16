@@ -6,7 +6,7 @@ defmodule Plumbline.ToolTest do
   alias Mix.Tasks.Plumbline, as: ReportTask
 
   alias Plumbline.Evidence
-  alias Plumbline.Ladder
+  alias Plumbline.EvidenceHelper
   alias Plumbline.Plan
 
   @moduletag :tmp_dir
@@ -23,7 +23,7 @@ defmodule Plumbline.ToolTest do
       fail_tools = fn args -> if args in commands, do: 1, else: 0 end
       failures = Plumbline.review(fail_tools)
       assert failures == ~w(ex_dna covenant.check reach.check)
-      assessment = Ladder.assess(Plan.current(), {:measured, failures, 97.0}, nil)
+      assessment = EvidenceHelper.assess(Plan.current(), failures, 97.0)
 
       for args <- commands do
         assert Enum.any?(assessment.suggestions, &String.contains?(&1, Enum.join(args, " ")))

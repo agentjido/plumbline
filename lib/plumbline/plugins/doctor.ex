@@ -1,8 +1,12 @@
 defmodule Plumbline.Plugins.Doctor do
   @moduledoc "Check documentation and typespec coverage with Doctor."
   @behaviour Plumbline.Plugin
+  @behaviour Doctor.Reporter
 
+  alias Doctor.Reporters.Full
   alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+
+  @result_key "PLUMBLINE_DOCTOR_RUN"
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
@@ -15,7 +19,7 @@ defmodule Plumbline.Plugins.Doctor do
      %{
        spec
        | settings: %{standard: not override},
-         result_file: {"PLUMBLINE_DOCTOR_RUN", :optional}
+         result_file: {@result_key, :optional}
      }}
   end
 
@@ -24,14 +28,11 @@ defmodule Plumbline.Plugins.Doctor do
   def decode(_, %{result_file: nil}), do: {:ok, %Observation{}}
 
   def decode(_, %{result_file: data}) do
-    case JSON.decode(data) do
-      {:ok, rows} when is_list(rows) ->
-        if Enum.all?(rows, &(is_binary(&1) and &1 != "")),
-          do: {:ok, %Observation{findings: findings(rows)}},
-          else: {:error, "Invalid Doctor findings."}
-
-      _ ->
-        {:error, "Invalid Doctor findings."}
+    with {:ok, rows} when is_list(rows) <- JSON.decode(data),
+         true <- Enum.all?(rows, &(is_binary(&1) and &1 != "")) do
+      {:ok, %Observation{findings: findings(rows)}}
+    else
+      _ -> {:error, "Invalid Doctor findings."}
     end
   end
 
@@ -59,4 +60,43 @@ defmodule Plumbline.Plugins.Doctor do
 
     {["doctor", "--config-file", doctor, "--raise", "--failed"], policy}
   end
+
+  @impl true
+  @spec generate_report([Doctor.ModuleReport.t()], Doctor.Config.t()) :: :ok
+  def generate_report(modules, config) do
+    Full.generate_report(modules, config)
+
+    path = System.get_env(@result_key, "")
+
+    if Regex.match?(~r"\Acover/\.plumbline-[0-9A-F]{32}\.json\z", path) do
+      findings =
+        modules
+        |> Enum.reject(&Doctor.ReportUtils.module_passed_validation?(&1, config))
+        |> Enum.sort_by(&{-(&1.missed_docs + &1.missed_specs), &1.module})
+        |> Enum.map(&repair/1)
+
+      if findings != [] do
+        File.mkdir_p!("cover")
+        File.write!(path, JSON.encode!(findings), [:exclusive])
+      end
+    end
+
+    :ok
+  end
+
+  defp repair(row) do
+    gaps = [
+      {row.missed_docs, "@doc"},
+      {row.missed_specs, "@spec"},
+      {if(row.has_module_doc || row.is_protocol_implementation, do: 0, else: 1), "@moduledoc"},
+      {if(row.has_struct_type_spec == false, do: 1, else: 0), "struct type"}
+    ]
+
+    missing = for {count, kind} <- gaps, count > 0, do: describe(count, kind)
+    "#{row.module} (#{row.file}) · Add #{Enum.join(missing, ", ")}."
+  end
+
+  defp describe(1, "struct type"), do: "a struct type"
+  defp describe(1, kind), do: "1 #{kind} entry"
+  defp describe(count, kind), do: "#{count} #{kind} entries"
 end

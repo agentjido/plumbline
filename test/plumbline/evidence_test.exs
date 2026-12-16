@@ -96,7 +96,10 @@ defmodule Plumbline.EvidenceTest do
     for legacy <- [
           Map.put(saved, "version", 2),
           Map.delete(saved, "version"),
-          Map.put(saved, "version", 999)
+          Map.put(saved, "version", 999),
+          Map.delete(saved, "key"),
+          Map.update!(saved, "order", &tl/1),
+          Map.update!(saved, "order", &["compile" | &1])
         ] do
       File.write!(path, JSON.encode!(legacy))
       assert Plumbline.report().state == :unmeasured
@@ -177,6 +180,14 @@ defmodule Plumbline.EvidenceTest do
     assert rows["coverage"]["metrics"]["line_percent"] == 96.25
     refute Map.has_key?(saved, "doctor")
     assert Plumbline.report().measured == :type_checked
+
+    incomplete =
+      saved
+      |> update_in(["order"], &List.delete(&1, "compile"))
+      |> update_in(["observations"], &Map.delete(&1, "compile"))
+
+    File.write!(path, JSON.encode!(incomplete))
+    assert {:unmeasured, []} = Evidence.read(plan)
 
     for corrupt <- [
           Map.delete(rows, "compile"),

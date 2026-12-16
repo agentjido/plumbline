@@ -3,7 +3,7 @@ defmodule Plumbline.CredoTest do
 
   alias Plumbline.Credo, as: Pack
   alias Plumbline.Credo.Check.Refactor.MaxFileLength
-  alias Plumbline.Ladder
+  alias Plumbline.EvidenceHelper
   alias Plumbline.Plan
   alias Plumbline.Plugin
 
@@ -87,7 +87,7 @@ defmodule Plumbline.CredoTest do
       lock = %{through: :readable, floor: nil}
 
       assert %{failures: ["credo.extra", "standard.lock"], measured: :build} =
-               Ladder.assess(Plan.current(), {:measured, ["credo.extra"], 94}, lock)
+               EvidenceHelper.assess(Plan.current(), ["credo.extra"], 94, lock)
 
       for key <- [:maintainability, :plumbline_credo] do
         File.write!(".plumbline.exs", "[#{key}: false]")
@@ -95,7 +95,7 @@ defmodule Plumbline.CredoTest do
         assert length(rules) == 28
         refute Keyword.has_key?(rules, MaxFileLength)
         assert {~w(credo --strict), "strict"} in Plumbline.checks()
-        assert Ladder.assess(Plan.current(), {:measured, [], 94}, lock).failures == []
+        assert EvidenceHelper.assess(Plan.current(), [], 94, lock).failures == []
       end
 
       File.write!(".plumbline.exs", "[credo: false]")

@@ -31,7 +31,6 @@ defmodule Plumbline.Runner do
     label = if advisory, do: "#{name} · advisory", else: name
     Mix.shell().info("Plumbline · #{label}#{Report.progress(item)}")
     result = Executor.run(item, command)
-    Report.record(result)
 
     if result.exit_code != 0 do
       verdict = if advisory, do: "advisory", else: "failed"

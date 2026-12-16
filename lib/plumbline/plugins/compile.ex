@@ -4,7 +4,5 @@ defmodule Plumbline.Plugins.Compile do
 
   @impl true
   @spec check() :: Plumbline.Plugin.command()
-  def check do
-    {~w(compile --warnings-as-errors), "no compiler warnings"}
-  end
+  def check, do: {~w(compile --warnings-as-errors), "no compiler warnings"}
 end

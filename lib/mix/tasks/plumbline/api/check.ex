@@ -2,7 +2,7 @@ defmodule Mix.Tasks.Plumbline.Api.Check do
   @moduledoc false
   use Mix.Task
 
-  alias Plumbline.Practices
+  alias Plumbline.Plugins.Practice
 
   @impl true
   @spec run([String.t()]) :: :ok
@@ -13,7 +13,7 @@ defmodule Mix.Tasks.Plumbline.Api.Check do
   def run([_ | _] = paths, command) do
     unless Mix.env() == :test, do: Mix.raise("Run API checks through mix plumbline.ci.")
 
-    case Practices.run_api(paths, [], command) do
+    case Practice.run_api(paths, [], command) do
       %{status: :pass, tests: count} ->
         Mix.shell().info("API contracts passed: #{count}")
 

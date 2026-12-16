@@ -1,6 +1,7 @@
 defmodule Mix.Tasks.Plumbline.Ci do
   use Mix.Task
   alias Plumbline.Plan
+  alias Plumbline.Report
   alias Plumbline.Runner
   alias Plumbline.Standards
 
@@ -33,10 +34,8 @@ defmodule Mix.Tasks.Plumbline.Ci do
     do: Mix.shell().info("Plumbline passed all checks.")
 
   defp verdict(%{failures: []} = report) do
-    api = if report.api.status == :protected, do: " + API", else: ""
-
     Mix.shell().info(
-      "Plumbline passed protected #{Standards.title(report.protected)}#{api}. Measured #{Standards.title(report.measured)}."
+      "Plumbline passed protected #{Report.protection(report)}. Measured #{Standards.title(report.measured)}."
     )
   end
 

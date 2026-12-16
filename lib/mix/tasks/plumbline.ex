@@ -2,8 +2,6 @@ defmodule Mix.Tasks.Plumbline do
   use Mix.Task
   alias Mix.Tasks.Plumbline.Step
   alias Plumbline.Catalog
-  alias Plumbline.Climb
-  alias Plumbline.Plan
   alias Plumbline.Report
   alias Plumbline.Standards
 
@@ -70,7 +68,7 @@ defmodule Mix.Tasks.Plumbline do
       "CI refs    #{references(aliases)}",
       "Detected   #{summarize(Catalog.detected(project, deps))}",
       "Checks and settings",
-      Enum.map(report.plan, &describe(&1, report))
+      Enum.map(report.plan, &Report.describe(&1, report))
     ]
 
     lines |> List.flatten() |> Enum.join("\n") |> Mix.shell().info()
@@ -86,12 +84,11 @@ defmodule Mix.Tasks.Plumbline do
 
     [
       "CI         #{verdict(report)} · #{policy(report)}",
-      "Protected  #{Climb.protected(report)}",
-      "Measured   #{Climb.measured(report)}",
-      failure_summary(report.failures),
-      advisory_summary(report.advisories),
+      Report.levels(report),
+      issues("Failed", report.failures),
+      issues("Advisory", report.advisories),
       api_summary(report.api),
-      Climb.available(report),
+      Report.available(report),
       "Next       #{report.next}",
       rows,
       for(
@@ -108,30 +105,24 @@ defmodule Mix.Tasks.Plumbline do
 
   defp policy(%{protected: nil}), do: "no lock · all enabled checks required"
 
-  defp policy(%{protected: through, api: %{status: status}})
-       when status in [:protected, :changed],
-       do: "#{Standards.title(through)} + API required"
-
-  defp policy(report), do: "#{Standards.title(report.protected)} required"
+  defp policy(report), do: "#{Report.protection(report)} required"
 
   defp api_summary(%{status: :none}),
     do: "API tests  0 · none · mix plumbline.api.generate MyModule"
 
-  defp api_summary(%{status: :changed} = api),
-    do:
-      "API tests  #{api.count} · changed · #{api.result} · restore the approved files or request review"
+  defp api_summary(api) do
+    hint =
+      cond do
+        api.status == :changed -> "restore the approved files or request review"
+        api.result == :failed -> "mix test test/plumbline"
+        true -> "test/plumbline"
+      end
 
-  defp api_summary(%{result: :failed} = api),
-    do: "API tests  #{api.count} · #{api.status} · failed · mix test test/plumbline"
+    "API tests  #{api.count} · #{api.status} · #{api.result} · #{hint}"
+  end
 
-  defp api_summary(api),
-    do: "API tests  #{api.count} · #{api.status} · #{api.result} · test/plumbline"
-
-  defp failure_summary([]), do: []
-  defp failure_summary(failures), do: "Failed     #{Enum.join(failures, ", ")}"
-
-  defp advisory_summary([]), do: []
-  defp advisory_summary(advisories), do: "Advisory   #{Enum.join(advisories, ", ")}"
+  defp issues(_, []), do: []
+  defp issues(label, checks), do: String.pad_trailing(label, 11) <> Enum.join(checks, ", ")
 
   defp result(_, :unknown, _), do: "unverified"
 
@@ -146,15 +137,6 @@ defmodule Mix.Tasks.Plumbline do
 
   defp result(id, _, report), do: Map.fetch!(report.summaries, id)
 
-  defp describe({_, _, nil} = entry, report), do: Report.describe(entry, report)
-
-  defp describe(entry, report) do
-    role =
-      if Standards.advisory?(Plan.id(entry), report.protected), do: "advisory", else: "required"
-
-    "#{Report.describe(entry, report)} · #{role}"
-  end
-
   defp adoption(:plumbline, _), do: "self"
 
   defp adoption(_, deps) do
@@ -165,26 +147,16 @@ defmodule Mix.Tasks.Plumbline do
     names =
       for {name, commands} <- aliases, "plumbline.ci" in List.wrap(commands), do: to_string(name)
 
+    tasks = Enum.map_join(["plumbline.ci" | names], "|", &Regex.escape/1)
+    pattern = ~r/^[^#\n]*\bmix\h+(?:#{tasks})(?=$|[\s#;&|"'])/m
+
     workflows =
-      Path.wildcard(".github/workflows/*.{yml,yaml}")
-      |> Enum.filter(&mentions_task?(&1, ["plumbline.ci" | names]))
+      for file <- Path.wildcard(".github/workflows/*.{yml,yaml}"),
+          {:ok, body} <- [File.read(file)],
+          Regex.match?(pattern, body),
+          do: file
 
     summarize(Enum.map(names, &"mix #{&1} alias") ++ workflows)
-  end
-
-  defp mentions_task?(file, names) do
-    tasks = Enum.map_join(names, "|", &Regex.escape/1)
-    pattern = ~r/\bmix\s+(?:#{tasks})(?=$|[\s;&|"'])/
-
-    case File.read(file) do
-      {:ok, body} ->
-        body
-        |> String.split("\n")
-        |> Enum.any?(&Regex.match?(pattern, hd(String.split(&1, "#", parts: 2))))
-
-      _ ->
-        false
-    end
   end
 
   defp summarize([]), do: "none found"

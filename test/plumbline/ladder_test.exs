@@ -7,9 +7,10 @@ defmodule Plumbline.LadderTest do
   alias Mix.Tasks.Plumbline.Climb
   alias Plumbline.API
   alias Plumbline.Evidence
+  alias Plumbline.EvidenceHelper
   alias Plumbline.Ladder
   alias Plumbline.Plan
-  alias Plumbline.Plugins.Coverage
+  alias Plumbline.Plugin.Spec
   alias Plumbline.Runner
   alias Plumbline.Standards
 
@@ -24,35 +25,67 @@ defmodule Plumbline.LadderTest do
     :ok
   end
 
+  test "a report keeps the executable plan and its policy settings" do
+    for {settings, level} <- [
+          {"[]", :type_checked},
+          {"[xref: [max_cycles: 1]]", nil},
+          {"[credo: [strict: false]]", :build},
+          {"[coverage: [threshold: 99]]", :readable}
+        ] do
+      File.write!(".plumbline.exs", settings)
+      plan = Plan.current()
+      observations = {:measured, EvidenceHelper.results(plan, [], 96.0)}
+      contracts = API.contracts(nil)
+      lock = %{through: :tested, floor: 95}
+      report = Ladder.evaluate(plan, observations, lock, contracts)
+      assert report.measured == level
+      assert Ladder.evaluate(report.plan, observations, lock, contracts) == report
+      assert Plan.executions(report.plan) == Plan.executions(plan)
+    end
+  end
+
   test "identical assessment inputs give the same result when contract files change" do
     plan = Plan.current()
-    measurement = {:measured, [], 95.0}
-    empty = Ladder.assess(plan, measurement, nil)
+    measurement = {:measured, EvidenceHelper.results(plan, [], 95.0)}
+    no_files = API.contracts(nil)
+    empty = Ladder.evaluate(plan, measurement, nil, no_files)
     File.mkdir_p!("test/plumbline")
     path = "test/plumbline/demo_test.exs"
     File.write!(path, "use Plumbline.APICase")
     assert Plumbline.report().api.count == 1
-    assert Ladder.assess(plan, measurement, nil) == empty
+    assert Ladder.evaluate(plan, measurement, nil, no_files) == empty
 
     active = Plan.current()
     lock = %{through: :build, floor: nil, api: API.contracts(nil).digest}
     contracts = API.contracts(lock.api)
-    report = Ladder.assess(active, measurement, lock, [], contracts)
+    active_rows = {:measured, EvidenceHelper.results(active, [], 95.0)}
+    report = Ladder.evaluate(active, active_rows, lock, contracts)
     assert %{api: %{status: :protected, result: :passed}, failures: []} = report
 
-    File.rm!(path)
-    assert Ladder.assess(active, measurement, lock, [], contracts) == report
+    missing = {:measured, Enum.reject(elem(active_rows, 1), &(&1.id == "api"))}
+    incomplete = Ladder.evaluate(active, missing, lock, contracts)
+    assert incomplete.api.result == :unverified
+    assert incomplete.failures == ["api"]
+    assert %{status: :unverified} = Enum.find(incomplete.practices, &(&1.step == "api"))
 
-    assert Ladder.assess(active, measurement, lock, [], API.contracts(lock.api)).failures == [
+    File.rm!(path)
+    assert Ladder.evaluate(active, active_rows, lock, contracts) == report
+
+    assert Ladder.evaluate(active, active_rows, lock, API.contracts(lock.api)).failures == [
              "api.lock"
            ]
 
-    assert Ladder.assess(active, measurement, lock).failures == ["api.lock"]
+    assert EvidenceHelper.assess(active, [], 95.0, lock).failures == ["api.lock"]
   end
 
   test "a standalone plugin that runs Credo cannot become advisory or lower Readable" do
     command = ~w(credo --config-file team.exs)
-    plan = [{TeamChecks, "dependency team", {command, "team rules"}} | Plan.current()]
+
+    plan = [
+      {TeamChecks, "dependency team", Spec.command({command, "team rules"})}
+      | Plan.current()
+    ]
+
     status = fn args -> if args == command, do: 1, else: 0 end
 
     for protected <- [nil, :build] do
@@ -87,6 +120,7 @@ defmodule Plumbline.LadderTest do
           "mix", ["dialyzer" | _], _ ->
             second = Runner.run(plan, fn _, _, _ -> {"| 99.00% | Total |", 0} end)
             assert second.coverage == 99.0
+            assert Plumbline.report().coverage == 99.0
             assert second.failures == []
             {"", 0}
 
@@ -94,7 +128,7 @@ defmodule Plumbline.LadderTest do
             {"", 0}
         end)
 
-      assert Coverage.measurement() == 99.0
+      refute File.exists?("cover/plumbline.txt")
       assert first.coverage == 91.0
       assert first.failures == ["standard.lock"]
       assert first == Plumbline.report()
@@ -121,7 +155,7 @@ defmodule Plumbline.LadderTest do
           assert result.failures == ["coverage"]
           assert result.measured == :readable
           assert result.coverage == nil
-          assert Coverage.measurement() == nil
+          assert File.read!("cover/plumbline.txt") == "100%"
           assert result == Plumbline.report()
         end)
       end)
@@ -301,7 +335,7 @@ defmodule Plumbline.LadderTest do
       for {%{id: id, checks: checks}, previous} <-
             Enum.zip(standards, [nil | Enum.map(standards, & &1.id)]),
           {_, name, _} <- checks do
-        report = Ladder.assess(plan, {:measured, [name], 97.0}, lock)
+        report = EvidenceHelper.assess(plan, [name], 97.0, lock)
         assert report.measured == previous
 
         if id in [protected | required] do
@@ -418,7 +452,7 @@ defmodule Plumbline.LadderTest do
           {"doctor", :tested},
           {"dialyzer", :documented}
         ] do
-      report = Ladder.assess(plan, {:measured, [failed], 96.0}, nil)
+      report = EvidenceHelper.assess(plan, [failed], 96.0)
       assert report.measured == through
       assert report.next =~ failed
     end
@@ -594,7 +628,7 @@ defmodule Plumbline.LadderTest do
   end
 
   defp record(failures, pct) do
-    Plumbline.EvidenceHelper.record(failures, pct)
+    EvidenceHelper.record(failures, pct)
   end
 
   test "the configured limit decides Build independently of the Xref label" do
@@ -608,8 +642,8 @@ defmodule Plumbline.LadderTest do
           entry -> entry
         end)
 
-      assert Ladder.assess(plan, {:measured, [], 98.0}, nil).measured == expected
-      assert Ladder.assess(renamed, {:measured, [], 98.0}, nil).measured == expected
+      assert EvidenceHelper.assess(plan, [], 98.0).measured == expected
+      assert EvidenceHelper.assess(renamed, [], 98.0).measured == expected
     end
   end
 end

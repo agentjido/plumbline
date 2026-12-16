@@ -32,10 +32,7 @@ defmodule Plumbline.API do
 
   @doc "Select the same contract files for the CI check and the lock."
   @spec files() :: [{Path.t(), String.t()}]
-  def files do
-    {files, _errors} = discover()
-    files
-  end
+  def files, do: elem(discover(), 0)
 
   @doc "Keep invalid candidates in the plan and digest so a parse error cannot disable the check."
   @spec discover() :: {[{Path.t(), String.t()}], [String.t()]}
@@ -99,15 +96,11 @@ defmodule Plumbline.API do
   end
 
   defp fields(module) do
-    case module.__info__(:struct) do
-      nil ->
-        []
-
-      keys ->
-        fields =
-          for key <- keys, do: {key.field, if(key.required, do: :required, else: :optional)}
-
-        ["@struct " <> inspect(Enum.sort(fields), limit: :infinity)]
+    if keys = module.__info__(:struct) do
+      fields = for key <- keys, do: {key.field, if(key.required, do: :required, else: :optional)}
+      ["@struct " <> inspect(Enum.sort(fields), limit: :infinity)]
+    else
+      []
     end
   end
 
@@ -174,9 +167,7 @@ defmodule Plumbline.API do
   defp declaration(:function, spec), do: "@spec " <> render(spec)
   defp declaration(:callback, spec), do: "@callback " <> render(spec)
 
-  defp declaration(kind, spec) do
-    "@#{kind} " <> render(drop_caller(spec))
-  end
+  defp declaration(kind, spec), do: "@#{kind} " <> render(drop_caller(spec))
 
   defp render(ast) do
     ast

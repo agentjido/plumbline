@@ -68,31 +68,27 @@ defmodule Plumbline.Evidence do
     end
   end
 
-  @type measurement :: {:measured | :stale | :unmeasured, [Observation.result()]}
+  @type measurement :: {:measured | :stale, [Observation.result()]} | {:unmeasured, []}
 
-  @doc "Use only a complete, validated set of observations for the same inputs."
+  @doc "Read one complete run. Only matching inputs can supply current observations."
   @spec read(Plan.t()) :: measurement()
   def read(plan) do
     with {:ok, text} <- File.read(@results),
-         {:ok, %{"version" => @version, "key" => key, "order" => order, "observations" => rows}}
-         when is_list(order) and is_map(rows) <- JSON.decode(text) do
-      if is_binary(key) and key == fingerprint(plan),
-        do: restore(plan, order, rows),
-        else: {:stale, []}
+         {:ok, %{"version" => @version, "key" => key} = data} when is_binary(key) or is_nil(key) <-
+           JSON.decode(text),
+         [_ | _] = order <- data["order"],
+         rows when is_map(rows) <- data["observations"],
+         ids = Enum.sort(order),
+         true <- ids == Enum.sort(Map.keys(rows)),
+         results = Enum.map(order, &row(&1, rows[&1])),
+         true <- Enum.all?(results, &valid?/1) do
+      cond do
+        is_nil(key) or key != fingerprint(plan) -> {:stale, results}
+        ids == Enum.sort(Enum.map(Plan.executions(plan), & &1.id)) -> {:measured, results}
+        true -> {:unmeasured, []}
+      end
     else
       _ -> {:unmeasured, []}
-    end
-  end
-
-  defp restore(plan, order, rows) do
-    expected = plan |> Plan.executions() |> Enum.map(& &1.id) |> Enum.sort()
-    results = Enum.map(order, &row(&1, rows[&1]))
-
-    if expected != [] and Enum.sort(order) == expected and
-         Enum.sort(Map.keys(rows)) == expected and Enum.all?(results, &valid?/1) do
-      {:measured, results}
-    else
-      {:unmeasured, []}
     end
   end
 

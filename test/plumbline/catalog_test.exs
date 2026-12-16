@@ -36,7 +36,7 @@ defmodule Plumbline.CatalogTest do
                  Keyword.get_values(Catalog.provider(key).__info__(:attributes), :behaviour)
                )
 
-        assert Enum.count(checks, &(&1.id == Plan.id(entry))) == 1
+        assert Enum.count(checks, &(&1.id == Catalog.id(entry))) == 1
       end
 
       assert length(Enum.uniq_by(plan, &Catalog.provider(elem(&1, 0)))) == 21

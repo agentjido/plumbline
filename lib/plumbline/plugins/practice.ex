@@ -1,60 +1,73 @@
 defmodule Plumbline.Plugins.Practice do
-  @moduledoc "Build one independent step from validated package requirements."
+  @moduledoc "Plan independent checks and match their requirements to package files and test results."
   @behaviour Plumbline.Plugin
 
   alias Plumbline.API
-  alias Plumbline.Configuration
   alias Plumbline.Plugin.{Context, Spec}
   alias Plumbline.Plugins.Inventory
+  alias Plumbline.Plugins.PackageRules
   alias Plumbline.Standards
 
+  @test_env [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
+
+  @hints %{
+    api:
+      "Review the public_api diff in test/plumbline. Restore missing contracts or declarations.",
+    examples:
+      "Add a passing @tag :example test under each numbered lesson or its test/examples mirror.",
+    usage_rules:
+      "Add a title and a populated section to usage-rules.md and include it in mix.exs package files.",
+    components:
+      "List each required name once in components.md with ownership text and a local Markdown page.",
+    obligations:
+      "Pair each ### ID and - **must:** statement with a passing @tag obligation: ID test in test/contracts.",
+    performance:
+      "Run separate @tag :load and @tag :bench tests under test/perf. Check their workload and limits."
+  }
+
   @doc "Use configured requirements directly for a focused practice check."
-  @spec focused(String.t(), boolean()) :: :ok
-  def focused(name, agent) do
-    key = Plumbline.Practices.resolve(name)
+  @spec focused(String.t(), boolean(), Plumbline.Plan.t()) :: :ok
+  def focused(name, agent, plan) do
+    key = resolve(name)
 
     required =
-      case List.keyfind(Plumbline.Plan.current(), key, 0) do
+      case List.keyfind(plan, key, 0) do
         {_, _, %Spec{settings: %{required: names}}} -> names
         _ -> []
       end
 
-    Plumbline.Practices.execute(key, required, agent)
+    execute(key, required, agent)
   end
 
   @doc "Plan opt-in practices. The presence of contract files always activates API checks."
-  @spec entries(keyword(), Context.t()) :: [{atom(), String.t(), Spec.t()}]
-  def entries(overrides, context) do
-    Enum.flat_map(Standards.practices(), fn {key, _} ->
-      case Configuration.setting(key, false, "explicit opt-in", overrides) do
-        {true, opts, reason} ->
-          {:ok, spec} = plan(context, [step: key] ++ opts)
-          [{key, reason, spec}]
+  @spec entries([Plumbline.Plan.selection()], Context.t()) :: Plumbline.Plan.t()
+  def entries(selections, context) do
+    Enum.flat_map(selections, fn
+      {:api, _, nil, _} ->
+        contracts()
 
-        {false, _, _} when key == :api ->
-          contracts()
+      {_, _, nil, _} ->
+        []
 
-        _ ->
-          []
-      end
+      {key, reason, opts, _} ->
+        {:ok, spec} = plan(context, [step: key] ++ opts)
+        [{key, reason, spec}]
     end)
   end
 
   defp contracts do
-    case API.files() do
-      [] ->
-        []
+    paths = for {path, _} <- API.files(), do: path
 
-      files ->
-        paths = Enum.map(files, &elem(&1, 0))
+    if paths == [] do
+      []
+    else
+      spec = %Spec{
+        args: ["plumbline.api.check" | paths],
+        description: "public API contracts",
+        env: @test_env
+      }
 
-        spec = %Spec{
-          args: ["plumbline.api.check" | paths],
-          description: "public API contracts",
-          env: test_env()
-        }
-
-        [{:api, "test/plumbline", spec}]
+      [{:api, "test/plumbline", spec}]
     end
   end
 
@@ -62,12 +75,10 @@ defmodule Plumbline.Plugins.Practice do
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
   def plan(_, opts) do
     spec = Spec.command(check(opts))
-    env = if opts[:step] == :api, do: test_env(), else: []
+    env = if opts[:step] == :api, do: @test_env, else: []
     inputs = if opts[:step] == :components, do: Inventory.pages(), else: :project
     {:ok, %{spec | inputs: inputs, env: env, settings: Map.new(opts)}}
   end
-
-  defp test_env, do: [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
 
   @impl true
   @spec check() :: no_return()
@@ -81,10 +92,153 @@ defmodule Plumbline.Plugins.Practice do
     allowed = if key in [:api, :components, :obligations], do: [required: []], else: []
     ids = Keyword.get(Keyword.validate!(rest, allowed), :required, [])
 
-    unless is_list(ids) and Enum.all?(ids, &(is_binary(&1) and String.trim(&1) != "")) do
+    unless Inventory.names?(ids) do
       Mix.raise("Expected required names for #{key} in .plumbline.exs.")
     end
 
     {["plumbline.step", to_string(key), JSON.encode!(Enum.sort(Enum.uniq(ids)))], title}
   end
+
+  @doc "Resolve a step by its stable name without converting user input to atoms."
+  @spec resolve(String.t()) :: atom()
+  def resolve(name) do
+    Enum.find(Keyword.keys(Standards.practices()), &(to_string(&1) == name)) ||
+      Mix.raise(
+        "Unknown step #{name}. Choose api, examples, usage_rules, components, obligations or performance."
+      )
+  end
+
+  @doc "Run an independent step and show its static or test evidence."
+  @spec execute(atom(), [String.t()], boolean()) :: :ok
+  def execute(key, ids, agent) do
+    result = run(key, ids)
+
+    if agent do
+      IO.puts(JSON.encode!(result))
+    else
+      detail = if key in [:components, :usage_rules], do: "static", else: "#{result.tests} tests"
+      title = "#{key} #{result.status} · #{detail}"
+      Mix.shell().info(Enum.join([title | result.findings] ++ List.wrap(result.hint), "\n"))
+    end
+
+    if result.status == :fail, do: Mix.raise("#{key} failed", exit_status: 1)
+    :ok
+  end
+
+  @doc "Check one step and return sorted diagnostics plus its executed test count."
+  @spec run(atom(), [String.t()], function()) :: map()
+  def run(key, ids, command \\ &System.cmd/3)
+
+  def run(:api, ids, command), do: run_api(nil, ids, command)
+
+  def run(key, ids, command), do: result(key, assess(key, ids, command))
+
+  @doc "Require a passing contract in each planned file and for each required module."
+  @spec run_api([String.t()] | nil, [String.t()], function()) :: map()
+  def run_api(planned, ids, command) do
+    case API.discover() do
+      {files, []} ->
+        paths = planned || Enum.map(files, &elem(&1, 0))
+        required = Enum.map(paths, &{:file, &1}) ++ Enum.map(ids, &{:module, &1})
+        selection = {paths, ["plumbline_api"], required, []}
+        result(:api, run_tests(:api, selection, command))
+
+      {_, errors} ->
+        result(:api, {errors, 0})
+    end
+  end
+
+  defp result(key, {issues, count}) do
+    %{
+      step: to_string(key),
+      status: if(issues == [], do: :pass, else: :fail),
+      hint: if(issues != [], do: Map.fetch!(@hints, key)),
+      findings: Enum.sort(Enum.uniq(issues)),
+      tests: count
+    }
+  end
+
+  defp assess(:components, ids, _), do: {Inventory.components(ids), 0}
+
+  defp assess(:usage_rules, _, _) do
+    files = Mix.Project.config()[:package][:files]
+    missing = if files, do: [], else: ["mix.exs declare package files including usage-rules.md"]
+    {missing ++ Inventory.usage(files), 0}
+  end
+
+  defp assess(key, ids, command), do: run_tests(key, selection(key, ids), command)
+
+  defp run_tests(key, {paths, tags, required, problems}, command) do
+    if paths == [] or required == [] do
+      missing = Enum.map(required, &missing_test/1)
+      {["#{key} no matching inputs" | problems ++ missing], 0}
+    else
+      args =
+        ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents"] ++
+          Enum.flat_map(tags, &["--only", &1]) ++ paths
+
+      {output, exit_code} = command.("mix", args, env: @test_env, stderr_to_stdout: true)
+
+      {findings, count} = evaluate(key, required, tags, output, exit_code)
+      {problems ++ findings, count}
+    end
+  end
+
+  defp evaluate(key, required, tags, output, exit_code) do
+    rows = for "PLUMBLINE_TEST " <> json <- String.split(output, "\n"), do: JSON.decode!(json)
+
+    failures =
+      for row <- rows,
+          row["status"] != "pass",
+          do: "#{row["file"]}:#{row["line"]} #{row["status"]} #{row["name"]}"
+
+    diffs = for %{"diff" => diff} <- rows, is_binary(diff), do: diff
+    passed = Enum.filter(rows, &(&1["status"] == "pass"))
+
+    gaps =
+      for item <- required,
+          not Enum.any?(passed, &matches?(key, item, &1)),
+          do: missing_test(item)
+
+    errors =
+      if exit_code != 0 or failures != [],
+        do: ["inspect mix test " <> Enum.map_join(tags, " ", &("--only " <> &1))],
+        else: []
+
+    missing_suite =
+      if key == :api and rows == [],
+        do: ["No API test result. Check the project's test alias."],
+        else: []
+
+    {missing_suite ++ errors ++ failures ++ diffs ++ gaps, length(rows)}
+  end
+
+  defp selection(:examples, _) do
+    {names, roots} = Enum.unzip(PackageRules.lessons())
+    {List.flatten(roots), ["example"], names, []}
+  end
+
+  defp selection(:performance, _) do
+    paths = if File.dir?("test/perf"), do: ["test/perf"], else: []
+    {paths, ["load", "bench"], ["load", "bench"], []}
+  end
+
+  defp selection(:obligations, ids) do
+    {paths, names, issues} = Inventory.obligations(ids)
+    {paths, ["obligation"], names, issues}
+  end
+
+  defp missing_test({_, id}), do: missing_test(id)
+  defp missing_test(id), do: "missing passing test #{id}"
+
+  defp matches?(:api, {:file, path}, row),
+    do: is_binary(row["api_module"]) and row["file"] == path
+
+  defp matches?(:api, {:module, id}, row), do: row["api_module"] == id
+
+  defp matches?(:examples, dir, row),
+    do: String.starts_with?(row["file"], [dir <> "/", "test/" <> dir <> "/"])
+
+  defp matches?(:performance, tag, row), do: row[tag] == true and row["load"] != row["bench"]
+  defp matches?(:obligations, id, row), do: row["obligation"] == id
 end

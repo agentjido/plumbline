@@ -4,7 +4,5 @@ defmodule Plumbline.Plugins.Dialyzer do
 
   @impl true
   @spec check() :: Plumbline.Plugin.command()
-  def check do
-    {~w(dialyzer --list-unused-filters), "type analysis, list unused filters"}
-  end
+  def check, do: {~w(dialyzer --list-unused-filters), "type analysis, list unused filters"}
 end

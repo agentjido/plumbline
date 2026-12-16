@@ -4,7 +4,5 @@ defmodule Plumbline.Plugins.UnusedDeps do
 
   @impl true
   @spec check() :: Plumbline.Plugin.command()
-  def check do
-    {~w(deps.unlock --check-unused), "no unused lock entries"}
-  end
+  def check, do: {~w(deps.unlock --check-unused), "no unused lock entries"}
 end

@@ -66,6 +66,11 @@ defmodule Plumbline.PluginTest do
              ~w(credo.extra xref credo coverage doctor dialyzer)
   end
 
+  test "review accepts a caller-supplied command tuple and ignores disabled entries" do
+    commands = [{Team.Lint, "team", {["lint"], "check project"}}, {:format, "disabled", nil}]
+    assert Plumbline.review(fn ["lint"] -> 2 end, commands) == ["Team.Lint"]
+  end
+
   test "packs share a single strict command without replacing the host's Credo run" do
     label = "maintainability (#{length(Plumbline.Credo.rules())})"
     [{_, ^label} | baseline] = Plumbline.checks([])
@@ -76,8 +81,10 @@ defmodule Plumbline.PluginTest do
     assert ["credo", "--strict", "--format", "oneline", "--config-file", path] = args
     assert File.regular?(path)
     assert Plumbline.name(args) == "credo.extra"
-    assert Plumbline.Plan.name(args) == Plumbline.name(args)
-    assert Plumbline.Plan.rules_for(Plumbline.Plan.preview([])) == Plumbline.credo_rules([])
+    assert Plumbline.name(hd(baseline) |> elem(0)) == "xref"
+
+    assert Plumbline.rules_for(Plumbline.Plan.preview([])) ==
+             Enum.map(Plumbline.Credo.rules(), &{&1, exit_status: 1})
 
     assert Plumbline.name([
              "credo",

@@ -18,8 +18,6 @@ defmodule Plumbline.MixProject do
       {:credo, "~> 1.7", runtime: false},
       {:dialyxir, "~> 1.4", runtime: false},
       {:doctor, "~> 0.23.0", runtime: false},
-      # Replay saved rounds locally without adding Tune to consumer projects.
-      {:tune, "~> 0.5.1", only: [:dev, :test], runtime: false},
       # Exercise every supported Credo package during Plumbline development.
       {:credo_contrib, "~> 0.4.0", only: [:dev, :test], runtime: false},
       {:credo_naming, "~> 2.1.0", only: [:dev, :test], runtime: false},

@@ -1,6 +1,6 @@
 defmodule Plumbline.EvidenceHelper do
   @moduledoc false
-  alias Plumbline.{Evidence, Plan}
+  alias Plumbline.{API, Evidence, Ladder, Plan}
   alias Plumbline.Plugin.Observation
   alias Plumbline.Plugins.Doctor
 
@@ -16,6 +16,15 @@ defmodule Plumbline.EvidenceHelper do
     @behaviour Plumbline.Plugin
     @impl true
     def check, do: {["lint"], "lint check"}
+  end
+
+  def assess(plan, failures, percent, lock \\ nil) do
+    Ladder.evaluate(
+      plan,
+      {:measured, results(plan, failures, percent)},
+      lock,
+      API.contracts(lock[:api], [])
+    )
   end
 
   def record(failures, percent, details \\ []) do

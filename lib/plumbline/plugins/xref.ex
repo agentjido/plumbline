@@ -12,12 +12,8 @@ defmodule Plumbline.Plugins.Xref do
   end
 
   @impl true
-  @spec check() :: Plumbline.Plugin.command()
-  def check, do: check([])
-
-  @impl true
   @spec check(keyword()) :: Plumbline.Plugin.command()
-  def check(opts) do
+  def check(opts \\ []) do
     max = Keyword.validate!(opts, max_cycles: 0)[:max_cycles]
     unless is_integer(max) and max >= 0, do: Mix.raise("Expected a nonnegative xref max_cycles.")
 

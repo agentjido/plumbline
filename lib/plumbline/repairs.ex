@@ -46,15 +46,14 @@ defmodule Plumbline.Repairs do
   defp api_actions(_), do: []
 
   defp plugin_actions(report) do
-    steps = Enum.map(Standards.practices(), fn {key, _} -> to_string(key) end)
+    steps = Enum.map(report.practices, & &1.step)
 
     for name <- report.failures,
         name not in steps,
-        name not in ~w(api api.lock standard.lock),
+        name not in ~w(api.lock standard.lock),
         is_nil(Standards.owner(name)),
-        action <- actions_for(report.observations[name], plugin_action(name), nil) do
-      action
-    end
+        action <- actions_for(report.observations[name], plugin_action(name), nil),
+        do: action
   end
 
   defp plugin_action(name) do

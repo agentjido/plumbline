@@ -3,8 +3,9 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   import ExUnit.CaptureIO
 
   alias Mix.Tasks.Plumbline.Ci
+  alias Plumbline.Evidence
   alias Plumbline.Plan
-  alias Plumbline.Plugins.Coverage
+  alias Plumbline.Plugin.Spec
 
   @moduletag :tmp_dir
 
@@ -257,12 +258,15 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert_received {"credo.extra", [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
       assert length(String.split(rules, "\n")) == 28 + length(Plumbline.Credo.rules())
       assert rules =~ "Plumbline.Credo.Check.Refactor.MaxFileLength"
-      assert Coverage.last_result() == "last CI 90.00%"
+      assert {:measured, results} = Evidence.read(plan)
+      assert Enum.find(results, &(&1.id == "coverage")).metrics["line_percent"] == 90.0
+      refute File.exists?("cover/plumbline.txt")
     end)
   end
 
   test "a failed threshold fails CI and retains the new measurement", %{tmp_dir: dir} do
-    checks = [{:coverage, "baseline", Coverage.check()}, {:other, "after", {["later"], "other"}}]
+    coverage = List.keyfind(Plan.current(), :coverage, 0)
+    checks = [coverage, {:other, "after", Spec.command({["later"], "other"})}]
 
     File.cd!(dir, fn ->
       capture_io(fn ->
@@ -279,7 +283,8 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       end)
 
       assert_received :ran_later
-      assert Coverage.last_result() == "last CI 89.99%"
+      assert {:measured, results} = Evidence.read(checks)
+      assert Enum.find(results, &(&1.id == "coverage")).metrics["line_percent"] == 89.99
     end)
   end
 

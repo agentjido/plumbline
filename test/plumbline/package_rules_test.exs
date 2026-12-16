@@ -1,6 +1,12 @@
 defmodule Plumbline.PackageRulesTest do
   use ExUnit.Case
-  alias Plumbline.PackageRules
+  import ExUnit.CaptureIO
+
+  alias Mix.Tasks.Plumbline.Api.Check
+  alias Mix.Tasks.Plumbline.PackageRules, as: PackageTask
+  alias Plumbline.Plan
+  alias Plumbline.Plugins.PackageRules
+
   @moduletag :tmp_dir
 
   test "groups, guide inventory and example placement", %{tmp_dir: dir} do
@@ -39,19 +45,50 @@ defmodule Plumbline.PackageRulesTest do
     end)
   end
 
+  test "the package task filters compiled modules and checks the host guide list", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule DocsFixture.MixProject do
+      use Mix.Project
+      def project, do: [app: :docs_fixture, version: "0.1.0", docs: &docs/0]
+      def docs, do: [
+        groups_for_modules: [Core: [Plumbline.Plan]],
+        extras: ["guides/start.md"],
+        groups_for_extras: [Start: fn _ -> true end]
+      ]
+    end
+    """)
+
+    Mix.Project.in_project(:docs_fixture, dir, fn _ ->
+      output = Mix.Project.compile_path()
+      assert String.starts_with?(Path.expand(output), Path.expand(dir) <> "/")
+      File.mkdir_p!(output)
+
+      # Use the current public plan and a hidden Mix task as the fixture's inventory.
+      for mod <- [Plan, Check] do
+        {^mod, beam, _} = :code.get_object_code(mod)
+        File.write!(Path.join(output, "#{mod}.beam"), beam)
+      end
+
+      assert_raise Mix.Error, ~r/extra_missing guides\/start.md/, fn -> PackageTask.run([]) end
+      File.mkdir_p!("guides")
+      File.write!("guides/start.md", "# Start")
+      assert capture_io(fn -> PackageTask.run([]) end) =~ "Package structure passed."
+    end)
+  end
+
   test "opt-in check participates in Documented", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       File.touch!(".formatter.exs")
       File.write!(".plumbline.exs", "[package_rules: true]")
-      plan = Plumbline.Plan.current()
+      plan = Plan.current()
 
       assert {:package_rules, _, %Plumbline.Plugin.Spec{args: ["plumbline.package_rules"]}} =
                List.keyfind(plan, :package_rules, 0)
 
-      assert {:package_rules, _, {["plumbline.package_rules"], _}} =
-               List.keyfind(Plumbline.Plan.public(plan), :package_rules, 0)
+      assert {["plumbline.package_rules"], _} =
+               List.keyfind(Plumbline.checks(), ["plumbline.package_rules"], 0)
 
-      report = Plumbline.Ladder.assess(plan, {:measured, ["plumbline.package_rules"], 95.0}, nil)
+      report = Plumbline.EvidenceHelper.assess(plan, ["plumbline.package_rules"], 95.0)
       assert report.measured == :tested
       assert report.next =~ "mix plumbline.package_rules"
     end)

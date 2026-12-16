@@ -9,6 +9,7 @@ defmodule Plumbline.Plugin.Spec do
   cannot be tracked. Such checks run normally but saved results cannot be reused.
   """
 
+  @derive {Inspect, except: [:env]}
   @enforce_keys [:args, :description]
   defstruct @enforce_keys ++
               [

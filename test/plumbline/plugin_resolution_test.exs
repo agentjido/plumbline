@@ -2,7 +2,7 @@ defmodule Plumbline.PluginResolutionTest do
   use ExUnit.Case
   alias Plumbline.Plan
   alias Plumbline.Plugin
-  alias Plumbline.Plugin.{Context, Spec}
+  alias Plumbline.Plugin.{Context, Resolver, Spec}
 
   defmodule Dual do
     @behaviour Plumbline.Plugin
@@ -20,7 +20,7 @@ defmodule Plumbline.PluginResolutionTest do
     assert Plugin.resolve(Dual) == {["new"], "current"}
     assert_received {:plan, _, []}
     refute_received {:plan, _, _}
-    assert %Spec{args: ["new"]} = Plan.resolve(Dual, [], Context.current())
+    assert %Spec{args: ["new"]} = Resolver.resolve(Dual, [], Context.current())
     assert_received {:plan, _, []}
     refute_received {:plan, _, _}
   end
@@ -49,6 +49,18 @@ defmodule Plumbline.PluginResolutionTest do
       spec = struct!(%Spec{args: ["go"], description: "test"}, fields)
       assert_raise Mix.Error, ~r/Invalid.*Dual/, fn -> Spec.validate!(spec, Dual) end
     end
+  end
+
+  defmodule Configurable do
+    @behaviour Plumbline.Plugin
+    @impl true
+    def check(opts \\ []), do: {["check", Keyword.get(opts, :path, "lib")], "check files"}
+  end
+
+  test "simple plugins receive only supported settings" do
+    assert Plugin.resolve(Configurable) == {["check", "lib"], "check files"}
+    assert Plugin.resolve(Configurable, path: "priv") == {["check", "priv"], "check files"}
+    assert_raise Mix.Error, ~r/Unsupported/, fn -> Plugin.resolve(:compile, path: "bad") end
   end
 
   defmodule Optional do
@@ -108,6 +120,23 @@ defmodule Plumbline.PluginResolutionTest do
   end
 
   @tag :tmp_dir
+  test "one plan reads the project once and keeps implicit checks optional", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.write!(".plumbline.exs", """
+      send(self(), :read_config)
+      [inventory: [components: ["Demo"]], plugins: [#{inspect(Dual)}]]
+      """)
+
+      plan = Plan.current()
+      assert_received :read_config
+      refute_received :read_config
+      assert {:inventory, "no explicit opt-in", nil} in plan
+      assert Enum.count(Plan.executions(plan), &(&1.provider == Dual)) == 1
+      refute_received :read_config
+    end)
+  end
+
+  @tag :tmp_dir
   test "invalid or conflicting entries fail while planning", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       for {entries, message} <- [
@@ -118,6 +147,8 @@ defmodule Plumbline.PluginResolutionTest do
             {"[#{inspect(Optional)}]", "missing input"},
             {"[{#{inspect(Optional)}, bad: true}]", "bad option"},
             {"[#{inspect(Dual)}, {#{inspect(Dual)}, 1}]", "settings"},
+            {"[{Plumbline.Plugins.Credo, strict: :bad}]", "boolean"},
+            {"[{Plumbline.Plugins.Xref, unexpected: 2}]", "Invalid settings for :xref"},
             {"[123]", "Invalid plugin"},
             {"[:unknown]", "module"},
             {"true", "list"}
@@ -130,6 +161,6 @@ defmodule Plumbline.PluginResolutionTest do
   end
 
   test "automatically selected plugins can opt out with a reason" do
-    assert {:disabled, "missing input"} = Plan.resolve(Optional, [], Context.current())
+    assert {:disabled, "missing input"} = Resolver.resolve(Optional, [], Context.current())
   end
 end

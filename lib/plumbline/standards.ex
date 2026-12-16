@@ -62,17 +62,15 @@ defmodule Plumbline.Standards do
      ]}
   ]
 
-  @entries Enum.map(@ordered, fn {id, title, checks} ->
-             %{id: id, title: title, checks: checks}
-           end)
+  @entries for {id, title, checks} <- @ordered, do: %{id: id, title: title, checks: checks}
   @keys for entry <- @entries, {key, _, _} <- entry.checks, uniq: true, do: key
-  @tasks Map.new(Enum.flat_map(@entries, & &1.checks) ++ @tools, fn {key, task, _} ->
-           {key, task}
-         end)
+  @tasks for {key, task, _} <- Enum.flat_map(@entries, & &1.checks) ++ @tools,
+             into: %{},
+             do: {key, task}
   @owners for entry <- @entries, {_, task, _} <- entry.checks, into: %{}, do: {task, entry.id}
   @names Map.new(@entries, &{Atom.to_string(&1.id), &1.id})
   @titles Map.new(@entries, &{&1.id, &1.title})
-  @order @entries |> Enum.map(& &1.id) |> Enum.with_index() |> Map.new()
+  @order @entries |> Enum.with_index(fn entry, index -> {entry.id, index} end) |> Map.new()
 
   @type check :: {atom(), String.t(), String.t()}
   @type entry :: %{

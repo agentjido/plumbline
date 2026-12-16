@@ -491,6 +491,7 @@ report.standards                  # Ordered {id, title, issues} rows
 report.api.status                 # :none, :unprotected, :protected or :changed
 report.api.result                 # :unverified, :passed or :failed
 report.observations               # Raw metrics and findings by stable check ID
+report.plan                       # The resolved specifications used for this assessment
 report.next                       # First action shown by mix plumbline
 report.suggestions                # All distinct actions in priority order
 Plumbline.climb()                 # Preview protection and up to five repairs
@@ -502,6 +503,12 @@ result.advisories                 # Findings above the approved standard
 Plumbline.climb(propose: true)    # {:ok, lock_text} or {:error, reason}
 Plumbline.climb(propose: :tested) # Request a specific standard
 ```
+
+The Elixir report keeps the resolved command specifications in memory.
+Use `Plumbline.checks()` for simple pairs of arguments and descriptions.
+A `Plumbline.review/2` callback sees only arguments and returns a process status.
+Use `Plumbline.ci()` to include plugin environments, decoders and lock decisions.
+Keep specifications local. Human and agent output omit child environment values.
 
 Only the Mix command with `--propose` writes the candidate file.
 Use the same Mix environment locally and in CI. CI runs tests with `MIX_ENV=test`.
@@ -531,9 +538,11 @@ fresh checks can run but saved results stay stale.
 
 After changes to inputs or the evidence format, run `mix plumbline.ci`.
 Old, incomplete, invalid and stale results cannot support a proposal. The
-accepted `plumbline 1` lock format stays the same. The last total in
-`cover/plumbline.txt` is for display only and can come from a failed run.
-Keep both local reports out of Git.
+accepted `plumbline 1` lock format stays the same. The full run stores its
+coverage total in the same JSON file as the other observations. When the
+inputs change, the Elixir report can show `previous_coverage` for reference.
+Current `coverage` stays `nil`. Human output marks the old value as `stale`.
+Plumbline ignores old `cover/plumbline.txt` files. Keep local results out of Git.
 
 ## Add checks
 

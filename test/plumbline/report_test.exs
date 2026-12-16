@@ -123,6 +123,8 @@ defmodule Plumbline.ReportTest do
       assert_raise Mix.Error, ~r/credoo/, &Plan.current/0
       File.write!(".plumbline.exs", "[xref: [max_cycles: -1]]")
       assert_raise Mix.Error, ~r/max_cycles/, &Plan.current/0
+      File.write!(".plumbline.exs", "[xref: [enabled: nil]]")
+      assert_raise Mix.Error, ~r/boolean/, &Plan.current/0
     end)
   end
 
@@ -221,6 +223,7 @@ defmodule Plumbline.ReportTest do
           end)
 
         assert report == Plumbline.report()
+        refute inspect(report.plan, limit: :infinity) =~ "do-not-persist"
         assert report.failures == [inspect(Links)]
         assert report.advisories == []
         assert report.measured == :type_checked

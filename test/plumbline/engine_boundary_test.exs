@@ -3,7 +3,6 @@ defmodule Plumbline.EngineBoundaryTest do
 
   @engine [
     Plumbline,
-    Plumbline.Configuration,
     Plumbline.Plan,
     Plumbline.Runner,
     Plumbline.Executor,
@@ -23,14 +22,35 @@ defmodule Plumbline.EngineBoundaryTest do
 
   test "the engine imports no concrete provider or reporter" do
     for module <- @engine do
-      # Cover replaces :code.which/1 with a marker. Inspect the actual compiled module.
-      {^module, beam, _} = :code.get_object_code(module)
-      {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(beam, [:imports])
-
-      for {dependency, _, _} <- imports do
+      for {dependency, _, _} <- imports(module) do
         refute concrete?(inspect(dependency)), "#{inspect(module)} calls #{inspect(dependency)}"
       end
     end
+  end
+
+  test "library modules have no circular imports" do
+    modules = Application.spec(:plumbline, :modules)
+    assert Plumbline in modules
+    graph = :digraph.new()
+
+    try do
+      for mod <- modules, do: :digraph.add_vertex(graph, mod)
+
+      for mod <- modules, {target, _, _} <- imports(mod), target != mod and target in modules do
+        :digraph.add_edge(graph, mod, target)
+      end
+
+      assert :digraph_utils.cyclic_strong_components(graph) == []
+    after
+      :digraph.delete(graph)
+    end
+  end
+
+  # Coverage changes :code.which/1. Read imports from the compiled BEAM.
+  defp imports(module) do
+    {^module, beam, _} = :code.get_object_code(module)
+    {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(beam, [:imports])
+    imports
   end
 
   test "the engine contains no tool-specific aliases, identifiers, flags or fields" do
@@ -77,6 +97,6 @@ defmodule Plumbline.EngineBoundaryTest do
   defp concrete?(name) do
     String.starts_with?(name, ~w(Plumbline.Plugins Plumbline.Credo Plumbline.CoverageReport
                                  Plumbline.DoctorReporter Plumbline.PackageRules
-                                 Plumbline.Inventory Credo Doctor))
+                                 Plumbline.Inventory Plumbline.TestEvents Credo Doctor))
   end
 end

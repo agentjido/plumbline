@@ -1,23 +1,29 @@
 defmodule Plumbline.Plugin.Resolver do
   @moduledoc "Validate one implementation of Plumbline.Plugin before any child starts."
 
+  alias Plumbline.Catalog
   alias Plumbline.Credo
-  alias Plumbline.Plugin
   alias Plumbline.Plugin.{Context, Spec}
 
   @doc "Select a plan or adapt a simple command. Never fall back from an invalid plan."
   @spec resolve(atom(), keyword(), Context.t()) ::
           Spec.t() | Credo.pack() | {:disabled, String.t()}
   def resolve(name, opts, context) do
-    provider = Plugin.module(name)
+    provider = Catalog.module(name)
 
-    unless Code.ensure_loaded?(provider) or load_project_module(provider, context.project),
-      do: missing!(name)
+    unless Code.ensure_loaded?(provider), do: load_project_module(provider, context.project)
 
     cond do
-      function_exported?(provider, :plan, 2) -> plan(provider, context, opts)
-      function_exported?(provider, :check, 0) -> check(provider, opts)
-      true -> missing!(name)
+      function_exported?(provider, :plan, 2) ->
+        plan(provider, context, opts)
+
+      function_exported?(provider, :check, 0) ->
+        check(provider, opts)
+
+      true ->
+        Mix.raise(
+          "Unknown Plumbline plugin #{inspect(name)}. Expected plan/2 or check/0. Compile local modules with mix compile."
+        )
     end
   end
 
@@ -28,16 +34,7 @@ defmodule Plumbline.Plugin.Resolver do
       directory = Mix.Project.compile_path(project)
       beam = Path.join(directory, Atom.to_string(provider) <> ".beam")
       File.regular?(beam) and Code.append_path(directory) and Code.ensure_loaded?(provider)
-    else
-      false
     end
-  end
-
-  @spec missing!(atom()) :: no_return()
-  defp missing!(name) do
-    Mix.raise(
-      "Unknown Plumbline plugin #{inspect(name)}. Expected plan/2 or check/0. Compile local modules with mix compile."
-    )
   end
 
   defp plan(provider, context, opts) do
@@ -57,32 +54,27 @@ defmodule Plumbline.Plugin.Resolver do
   end
 
   defp check(provider, opts) do
-    case configure(provider, opts) do
-      {:credo, app, [_ | _] = rules} = pack when is_atom(app) ->
-        if Enum.all?(rules, &is_atom/1), do: pack, else: invalid!(provider)
-
-      {_, _} = command ->
-        Spec.validate!(Spec.command(command), provider)
-
-      _ ->
-        invalid!(provider)
+    if opts != [] and function_exported?(provider, :check, 1) do
+      normalize(provider.check(opts), provider, [])
+    else
+      normalize(provider.check(), provider, opts)
     end
   end
+
+  defp normalize({:credo, app, [_ | _] = rules} = pack, provider, opts) when is_atom(app) do
+    unless Enum.all?(rules, &is_atom/1), do: invalid!(provider)
+    if opts == [], do: pack, else: Credo.configure(pack, opts)
+  end
+
+  defp normalize({_, _} = command, provider, []),
+    do: Spec.validate!(Spec.command(command), provider)
+
+  defp normalize(_, provider, []), do: invalid!(provider)
+
+  defp normalize(_, provider, _),
+    do: Mix.raise("Unsupported .plumbline.exs settings for #{inspect(provider)}.")
 
   @spec invalid!(module()) :: no_return()
   defp invalid!(provider),
     do: Mix.raise("Invalid check from #{inspect(provider)}. See Plumbline.Plugin.check/0.")
-
-  defp configure(plugin, []), do: plugin.check()
-
-  defp configure(plugin, settings) do
-    if function_exported?(plugin, :check, 1) do
-      plugin.check(settings)
-    else
-      case plugin.check() do
-        {:credo, _, _} = pack -> Credo.configure(pack, settings)
-        _ -> Mix.raise("Unsupported .plumbline.exs settings for #{inspect(plugin)}.")
-      end
-    end
-  end
 end

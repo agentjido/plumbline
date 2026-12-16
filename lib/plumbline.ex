@@ -2,12 +2,13 @@ defmodule Plumbline do
   @moduledoc "Measure the quality of a Mix project and protect its progress."
 
   alias Plumbline.API
-  alias Plumbline.Climb
+  alias Plumbline.Catalog
   alias Plumbline.Evidence
   alias Plumbline.Ladder
   alias Plumbline.Lock
   alias Plumbline.Plan
   alias Plumbline.Plugin
+  alias Plumbline.Report
   alias Plumbline.Runner
 
   @doc "Read the current plan and the last matching CI evidence without running checks."
@@ -25,7 +26,7 @@ defmodule Plumbline do
 
   @doc "Preview available protection and up to five repairs in priority order."
   @spec climb() :: String.t()
-  def climb, do: Climb.preview(report())
+  def climb, do: Report.preview(report())
 
   @doc """
   Preview up to `limit` repairs, or return a candidate lock as text.
@@ -33,22 +34,30 @@ defmodule Plumbline do
   """
   @spec climb(keyword()) :: String.t() | {:ok, String.t()} | {:error, String.t()}
   def climb([]), do: climb()
-  def climb(limit: limit) when is_integer(limit) and limit > 0, do: Climb.preview(report(), limit)
+
+  def climb(limit: limit) when is_integer(limit) and limit > 0,
+    do: Report.preview(report(), limit)
 
   def climb(propose: target) when is_atom(target) or is_binary(target),
     do: Lock.propose(report(), target)
 
   def climb(_), do: {:error, "Use a positive limit or propose a named standard."}
 
-  @doc "Run every enabled check and return the names of the checks that failed."
+  @doc "Collect nonzero statuses from an arguments-only callback. Use ci/0 for plugin results."
   @spec review(([String.t()] -> non_neg_integer()), Plan.t()) :: [String.t()]
   def review(run, plan \\ Plan.current()) do
-    for item <- Plan.executions(plan), run.(item.spec.args) != 0, do: item.id
+    for {_, _, check} = entry <- Catalog.commands(plan),
+        check != nil,
+        run.(args(check)) != 0,
+        do: Catalog.id(entry)
   end
+
+  defp args({args, _description}), do: args
+  defp args(%{args: args}), do: args
 
   @doc "Return the check name for a Mix command."
   @spec name(nonempty_list(String.t())) :: String.t()
-  defdelegate name(args), to: Plan
+  defdelegate name(args), to: Catalog
 
   @doc "Return the commands and standards that apply to this project."
   @spec checks() :: [Plugin.command()]
@@ -72,5 +81,5 @@ defmodule Plumbline do
 
   @doc "Validate and deduplicate the Credo modules selected by the effective plan."
   @spec rules_for(Plan.t()) :: [{module(), keyword()}]
-  defdelegate rules_for(plan), to: Plan
+  defdelegate rules_for(plan), to: Catalog
 end

@@ -45,46 +45,32 @@ defmodule Plumbline.Lock do
 
   def candidate(%{state: :measured, measured: measured} = report, target)
       when not is_nil(measured) do
-    with {:ok, through} <- resolve(target, measured),
-         :ok <- check_target(measured, report.protected, through),
-         :ok <- check_results(report) do
-      improvement(report, through)
+    through = if target == true, do: measured, else: Standards.resolve(target)
+    protected = report.protected
+
+    cond do
+      is_nil(through) ->
+        names = Enum.map_join(Standards.ordered(), ", ", &to_string(&1.id))
+        {:error, "Unknown standard. Choose one of #{names}."}
+
+      not Standards.covers?(measured, protected) ->
+        {:error, "Restore protected #{Standards.title(protected)} before proposing a lock."}
+
+      not Standards.covers?(measured, through) ->
+        {:error, "Choose a standard at or below the measured #{Standards.title(measured)}."}
+
+      not Standards.covers?(through, protected) ->
+        {:error, "Choose a standard at or above the protected #{Standards.title(protected)}."}
+
+      true ->
+        check_results(report, through)
     end
   end
 
   def candidate(_, _),
     do: {:error, "Run mix plumbline.ci and meet the first standard before proposing a lock."}
 
-  defp resolve(true, measured), do: {:ok, measured}
-
-  defp resolve(target, _) do
-    case Standards.resolve(target) do
-      nil ->
-        names = Enum.map_join(Standards.ordered(), ", ", &to_string(&1.id))
-        {:error, "Unknown standard. Choose one of #{names}."}
-
-      through ->
-        {:ok, through}
-    end
-  end
-
-  defp check_target(measured, protected, target) do
-    cond do
-      not Standards.covers?(measured, protected) ->
-        {:error, "Restore protected #{Standards.title(protected)} before proposing a lock."}
-
-      not Standards.covers?(measured, target) ->
-        {:error, "Choose a standard at or below the measured #{Standards.title(measured)}."}
-
-      not Standards.covers?(target, protected) ->
-        {:error, "Choose a standard at or above the protected #{Standards.title(protected)}."}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp check_results(report) do
+  defp check_results(report, through) do
     cond do
       report.api.status == :changed ->
         {:error, "Restore the approved API tests or request review of the API change."}
@@ -96,7 +82,7 @@ defmodule Plumbline.Lock do
         {:error, "Resolve the required checks before proposing a lock."}
 
       true ->
-        :ok
+        improvement(report, through)
     end
   end
 
@@ -104,8 +90,7 @@ defmodule Plumbline.Lock do
     minimum = if Standards.includes?(through, "coverage"), do: trunc(pct)
 
     if through != protected or (minimum || 0) > (floor || 0) or api.status == :unprotected do
-      lock = %{through: through, floor: minimum}
-      {:ok, if(api.digest, do: Map.put(lock, :api, api.digest), else: lock)}
+      {:ok, lock(through, minimum, api.digest)}
     else
       {:error, "Already protected through #{Standards.title(through)}."}
     end
@@ -117,43 +102,33 @@ defmodule Plumbline.Lock do
     "plumbline 1\nthrough #{lock.through}\n" <> coverage <> contracts
   end
 
+  defp lock(through, floor, nil), do: %{through: through, floor: floor}
+  defp lock(through, floor, digest), do: %{through: through, floor: floor, api: digest}
+
   defp read!(path) do
-    case File.read(path) do
-      {:ok, body} -> decode!(String.split(body, "\n", trim: true), path)
-      _ -> invalid!(path)
+    with {:ok, body} <- File.read(path),
+         ["plumbline 1", "through " <> name | rest] <- String.split(body, "\n", trim: true),
+         through when not is_nil(through) <- Standards.resolve(name),
+         {:ok, floor, tail} <- coverage(Standards.includes?(through, "coverage"), rest),
+         {:ok, digest} <- api(tail) do
+      lock(through, floor, digest)
+    else
+      _ -> Mix.raise("Invalid or missing Plumbline lock at #{path}.")
     end
   end
 
-  defp decode!(lines, path) do
-    case List.last(lines) do
-      "api " <> digest ->
-        unless Regex.match?(~r/\A[A-F0-9]{64}\z/, digest), do: invalid!(path)
-        lines |> Enum.drop(-1) |> standard!(path) |> Map.put(:api, digest)
+  defp coverage(false, rest), do: {:ok, nil, rest}
 
-      _ ->
-        standard!(lines, path)
-    end
+  defp coverage(true, ["coverage " <> value | rest]) do
+    with {n, ""} when n in 90..100 <- Integer.parse(value), do: {:ok, n, rest}
   end
 
-  defp standard!(["plumbline 1", "through " <> name | rest], path) do
-    through = Standards.resolve(name) || invalid!(path)
+  defp coverage(true, _), do: :error
 
-    case {Standards.includes?(through, "coverage"), rest} do
-      {false, []} -> %{through: through, floor: nil}
-      {true, ["coverage " <> pct]} -> %{through: through, floor: percentage!(pct, path)}
-      _ -> invalid!(path)
-    end
-  end
+  defp api([]), do: {:ok, nil}
 
-  defp standard!(_, path), do: invalid!(path)
+  defp api(["api " <> digest]),
+    do: if(Regex.match?(~r/\A[A-F0-9]{64}\z/, digest), do: {:ok, digest}, else: :error)
 
-  defp percentage!(text, path) do
-    case Integer.parse(text) do
-      {n, ""} when n in 90..100 -> n
-      _ -> invalid!(path)
-    end
-  end
-
-  @spec invalid!(Path.t()) :: no_return()
-  defp invalid!(path), do: Mix.raise("Invalid or missing Plumbline lock at #{path}.")
+  defp api(_), do: :error
 end

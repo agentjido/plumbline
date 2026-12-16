@@ -9,27 +9,19 @@ defmodule Plumbline.Plugins.Format do
   def plan(_, opts) do
     Keyword.validate!(opts, [])
 
-    selected =
-      case inputs() do
-        {:ok, paths} -> Enum.map(paths, &{:path, Path.relative_to_cwd(&1)})
-        :unknown -> :unknown
-      end
-
-    {:ok, %{Spec.command(check()) | inputs: selected}}
+    inputs = collect([Path.expand(".formatter.exs")], %{})
+    {:ok, %{Spec.command(check()) | inputs: inputs}}
   end
 
   @impl true
   @spec check() :: Plumbline.Plugin.command()
-  def check do
-    {~w(format --check-formatted), "project formatter and plugins"}
-  end
+  def check, do: {~w(format --check-formatted), "project formatter and plugins"}
 
-  @doc "Expand the formatter's file patterns without executing project code on a report read."
-  @spec inputs() :: {:ok, [Path.t()]} | :unknown
-  def inputs, do: collect([Path.expand(".formatter.exs")], %{})
-
+  # Only expand literal patterns. A report must never execute the project formatter.
   defp collect([], selections) do
-    {:ok, Enum.flat_map(selections, fn {path, files} -> [path | files] end)}
+    for {path, files} <- selections,
+        file <- [path | files],
+        do: {:path, Path.relative_to_cwd(file)}
   end
 
   defp collect([path | rest], selections) do

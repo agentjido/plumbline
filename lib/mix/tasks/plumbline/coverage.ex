@@ -2,6 +2,7 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   @moduledoc false
   use Mix.Task
   alias Plumbline.API
+  alias Plumbline.Plugins.Coverage
 
   @impl true
   @spec run([String.t()]) :: :ok
@@ -10,7 +11,7 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   @doc false
   @spec run([String.t()], function()) :: :ok
   def run([value], runner), do: measure(value, runner, Mix.Tasks.Test.Coverage)
-  def run([value, "--detail"], runner), do: measure(value, runner, Plumbline.CoverageReport)
+  def run([value, "--detail"], runner), do: measure(value, runner, Coverage)
   def run(_, _), do: Mix.raise("Run coverage through mix plumbline.ci.")
 
   defp measure(value, runner, tool) do
@@ -28,12 +29,7 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   defp run_tests(threshold, runner, tool) do
     original = Mix.Project.config()[:test_coverage]
     # Mix accepts the summary threshold through project configuration only.
-    opts =
-      Keyword.merge(original || [],
-        tool: tool,
-        export: nil,
-        summary: [threshold: threshold]
-      )
+    opts = Keyword.merge(original || [], tool: tool, export: nil, summary: [threshold: threshold])
 
     try do
       Mix.ProjectStack.merge_config(test_coverage: opts)

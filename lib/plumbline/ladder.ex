@@ -11,26 +11,10 @@ defmodule Plumbline.Ladder do
 
   @type report :: Report.t()
 
-  @doc "Support callers that supply the original in-memory measurements."
-  @spec assess(
-          Plan.t(),
-          Report.measurement(),
-          Lock.t() | nil,
-          [String.t()],
-          API.contracts() | nil
-        ) :: report()
-  def assess(plan, measurement, lock, details \\ [], contracts \\ nil) do
-    evaluate(
-      plan,
-      Report.legacy(measurement, details),
-      lock,
-      contracts || API.contracts(lock[:api], [])
-    )
-  end
-
   @doc "Classify the same observations for a fresh run or a saved assessment."
   @spec evaluate(Plan.t(), Evidence.measurement(), Lock.t() | nil, API.contracts()) :: report()
-  def evaluate(plan, {state, results}, lock, contracts) do
+  def evaluate(plan, {state, rows}, lock, contracts) do
+    {results, history} = if state == :measured, do: {rows, []}, else: {[], rows}
     observations = Map.new(results, &{&1.id, &1})
     failed = for row <- results, row.exit_code != 0, do: row.id
     protected = lock[:through]
@@ -41,7 +25,7 @@ defmodule Plumbline.Ladder do
     {advisories, required} = Enum.split_with(failed, &Standards.advisory?(&1, protected))
 
     %{
-      plan: Plan.public(plan),
+      plan: plan,
       state: state,
       measured: measured,
       standards: steps,
@@ -51,7 +35,7 @@ defmodule Plumbline.Ladder do
       failures: protect(required, state, protected, measured),
       advisories: advisories
     }
-    |> Report.complete(contracts)
+    |> Report.complete(contracts, history)
   end
 
   defp measured([{id, _, []} | rest], _), do: measured(rest, id)

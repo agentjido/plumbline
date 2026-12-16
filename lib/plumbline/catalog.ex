@@ -6,7 +6,7 @@ defmodule Plumbline.Catalog do
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
-  @plugins %{
+  @plugins [
     ex_dna: Plugins.ExDNA,
     covenant: Plugins.Covenant,
     reach: Plugins.Reach,
@@ -21,22 +21,25 @@ defmodule Plumbline.Catalog do
     compile: Plugins.Compile,
     coverage: Plugins.Coverage,
     unused_deps: Plugins.UnusedDeps
-  }
-  @credo_plugins %{
-    oeditus_credo: Plugins.OeditusCredo,
+  ]
+  @credo_plugins [
+    credo_contrib: Plugins.CredoContrib,
+    credo_naming: Plugins.CredoNaming,
     ex_slop: Plugins.ExSlop,
     jump_credo_checks: Plugins.JumpCredoChecks,
     lex_credo: Plugins.LexCredo,
-    credo_contrib: Plugins.CredoContrib,
-    credo_naming: Plugins.CredoNaming
-  }
+    oeditus_credo: Plugins.OeditusCredo
+  ]
 
+  @practices Keyword.keys(Standards.practices())
+
+  @type contribution :: Credo.pack()
   @type candidate :: {atom(), boolean(), String.t()}
 
   @inputs ~w(mix.exs mix.lock .*.exs config/**/* lib/**/* priv/**/* test/**/* maintainer/lib/**/* guides/**/* examples/**/* docs/components/**/* *.md)
 
   @doc "Common project files tracked in addition to each provider's own declarations."
-  @spec inputs() :: [Plumbline.Plugin.Spec.input()]
+  @spec inputs() :: [Spec.input()]
   def inputs, do: Enum.map(@inputs, &{:glob, &1})
 
   @doc "Keep lock decisions and generated reports out of project fingerprints."
@@ -63,39 +66,26 @@ defmodule Plumbline.Catalog do
   def key(:plumbline_credo), do: :maintainability
 
   def key(name) when is_atom(name) do
-    Enum.find_value(Map.merge(@plugins, @credo_plugins), name, fn {key, provider} ->
-      if name == provider, do: key
-    end)
+    {key, _} = List.keyfind(@plugins ++ @credo_plugins, name, 1, {name, nil})
+    key
   end
 
   def key(name), do: Mix.raise("Invalid Plumbline plugin #{inspect(name)}.")
 
   @doc "Resolve a built-in name or return the external module."
   @spec module(term()) :: module()
-  def module(name) do
-    key = key(name)
-    Map.get(@plugins, key, Map.get(@credo_plugins, key, key))
-  end
+  def module(name), do: Keyword.get(@plugins ++ @credo_plugins, key(name), name)
 
   @doc "Identify the provider of a catalog entry, including independent practices."
   @spec provider(atom()) :: module()
-  def provider(key) do
-    if Keyword.has_key?(Standards.practices(), key), do: Plugins.Practice, else: module(key)
-  end
+  def provider(key) when key in @practices, do: Plugins.Practice
+  def provider(key), do: module(key)
 
-  @doc "Bind a planned spec or adapt a legacy command for execution."
-  @spec adapt(atom(), Plumbline.Plugin.command() | Spec.t()) :: {module(), Spec.t()}
-  def adapt(key, %Spec{} = spec), do: {provider(key), spec}
-  def adapt(:coverage, command), do: {Plugins.Coverage, Plugins.Coverage.from_command(command)}
-
-  def adapt(key, command) do
-    module = provider(key)
-    {module, Spec.validate!(Spec.command(command), module)}
-  end
-
-  @doc "Resolve the host policy before presenting any contributions."
-  @spec prepare(Plumbline.Plan.t()) :: Plumbline.Plan.t()
-  defdelegate prepare(entries), to: Credo
+  @doc "Apply the host policy and add independent checks in policy order."
+  @spec prepare(Plumbline.Plan.t(), [Plumbline.Plan.selection()], Context.t()) ::
+          Plumbline.Plan.t()
+  def prepare(entries, steps, context),
+    do: Credo.prepare(entries ++ Plugins.Practice.entries(steps, context))
 
   @doc "Reduce all contributions to executable commands."
   @spec commands(Plumbline.Plan.t()) :: Plumbline.Plan.t()
@@ -123,11 +113,7 @@ defmodule Plumbline.Catalog do
 
   @doc "Return the optional rule packages in discovery order."
   @spec credo_packages() :: [atom()]
-  def credo_packages, do: Map.keys(@credo_plugins)
-
-  @doc "Resolve independent practice checks outside the cumulative standards."
-  @spec practices(keyword(), Context.t()) :: [{atom(), String.t(), Plumbline.Plugin.Spec.t()}]
-  defdelegate practices(overrides, context), to: Plugins.Practice, as: :entries
+  def credo_packages, do: Keyword.keys(@credo_plugins)
 
   @doc "Identify project settings and tools for the human report."
   @spec detected(keyword(), [atom()]) :: [String.t() | atom()]
@@ -147,12 +133,20 @@ defmodule Plumbline.Catalog do
 
   @doc "Return the available focused checks in help order."
   @spec steps() :: [atom()]
-  def steps, do: [:coverage | Keyword.keys(Standards.practices())]
+  def steps, do: [:coverage | @practices]
+
+  @doc "Run an independent check with the exact requirements supplied by the parent."
+  @spec step(String.t(), [String.t()]) :: :ok
+  def step(name, ids), do: Plugins.Practice.execute(Plugins.Practice.resolve(name), ids, false)
 
   @doc "Run a requested focused check without saving full-plan evidence."
-  @spec focused(String.t(), boolean()) :: :ok
-  def focused("coverage", agent), do: Plumbline.CoverageReport.run(agent)
-  def focused(name, agent), do: Plugins.Practice.focused(name, agent)
+  @spec focused(String.t(), boolean(), Plumbline.Plan.t()) :: :ok
+  def focused("coverage", agent, plan) do
+    {_, _, spec} = List.keyfind(plan, :coverage, 0)
+    Plugins.Coverage.focused(spec, agent)
+  end
+
+  def focused(name, agent, plan), do: Plugins.Practice.focused(name, agent, plan)
 
   @doc "Return the baseline and optional providers in policy order."
   @spec candidates(Context.t()) :: [candidate()]
@@ -162,25 +156,17 @@ defmodule Plumbline.Catalog do
     defaults ++ for app <- optional, do: {app, app in context.deps, "direct dependency"}
   end
 
-  @doc "Select the standalone baseline without project-specific checks."
+  @baseline [:xref, :credo, :maintainability, :coverage, :doctor, :dialyzer]
+
+  @doc "Select the standalone baseline in standard order."
   @spec baseline() :: [atom()]
-  def baseline do
-    Enum.filter(Standards.keys(), &(activation(&1) == :baseline))
-  end
+  def baseline, do: Enum.filter(Standards.keys(), &(&1 in @baseline))
 
-  defp activation(:format), do: :formatter
-  defp activation(:compile), do: :built_in
-  defp activation(:unused_deps), do: :lockfile
-  defp activation(key) when key in [:package_rules, :inventory], do: :opt_in
-  defp activation(_), do: :baseline
+  defp default(key, _) when key in @baseline, do: {key, true, "baseline"}
+  defp default(:compile, _), do: {:compile, true, "built-in"}
+  defp default(:format, _), do: {:format, File.regular?(".formatter.exs"), ".formatter.exs"}
+  defp default(:unused_deps, path), do: {:unused_deps, File.regular?(path), path}
 
-  defp default(key, lockfile) do
-    case activation(key) do
-      :formatter -> {key, File.regular?(".formatter.exs"), ".formatter.exs"}
-      :lockfile -> {key, File.regular?(lockfile), lockfile}
-      :built_in -> {key, true, "built-in"}
-      :opt_in -> {key, false, "explicit opt-in"}
-      :baseline -> {key, true, "baseline"}
-    end
-  end
+  defp default(key, _) when key in [:inventory, :package_rules],
+    do: {key, false, "explicit opt-in"}
 end

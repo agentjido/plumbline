@@ -5,9 +5,6 @@ defmodule Plumbline.Plugins.CredoNaming do
   @impl true
   @spec check() :: Plumbline.Plugin.check()
   def check do
-    {:credo, :credo_naming,
-     [
-       CredoNaming.Check.Consistency.ModuleFilename
-     ]}
+    {:credo, :credo_naming, [CredoNaming.Check.Consistency.ModuleFilename]}
   end
 end

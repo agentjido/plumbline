@@ -1,5 +1,7 @@
 defmodule Mix.Tasks.Plumbline.Inventory do
   use Mix.Task
+  alias Plumbline.Plugins.Inventory
+
   @shortdoc "Check component, usage and performance inventories"
   @moduledoc "Read the project inventory using the same settings as Plumbline CI."
 
@@ -16,9 +18,7 @@ defmodule Mix.Tasks.Plumbline.Inventory do
   def run(_), do: Mix.raise("Usage: mix plumbline.inventory")
 
   defp verify(settings) do
-    package = Mix.Project.config()[:package] || []
-
-    case Plumbline.Inventory.check(settings, package[:files]) do
+    case Inventory.assess(settings, Mix.Project.config()[:package][:files]) do
       [] -> Mix.shell().info("Inventory passed.")
       issues -> Mix.raise(Enum.join(issues, "\n"))
     end

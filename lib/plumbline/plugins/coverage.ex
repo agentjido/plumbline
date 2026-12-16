@@ -2,28 +2,22 @@ defmodule Plumbline.Plugins.Coverage do
   @moduledoc "Require minimum line coverage from the package test suite."
   @behaviour Plumbline.Plugin
 
+  alias Mix.Tasks.Test.Coverage, as: NativeCoverage
   alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+
+  @marker "PLUMBLINE_COVERAGE "
+  @test_env [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
   def plan(_, opts) do
-    {:ok, specification(check(opts), Keyword.get(opts, :threshold, 90))}
-  end
-
-  @doc "Restore capture and threshold settings for a public command tuple."
-  @spec from_command(Plumbline.Plugin.command()) :: Spec.t()
-  def from_command({[_, value], _} = command) do
-    {number, ""} = Float.parse(value)
-    specification(command, if(number == trunc(number), do: trunc(number), else: number))
-  end
-
-  defp specification(command, threshold) do
-    %{
-      Spec.command(command)
-      | output: :capture,
-        env: [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}],
-        settings: %{threshold: threshold}
-    }
+    {:ok,
+     %{
+       Spec.command(check(opts))
+       | output: :capture,
+         env: @test_env,
+         settings: %{threshold: Keyword.get(opts, :threshold, 90)}
+     }}
   end
 
   @impl true
@@ -31,7 +25,7 @@ defmodule Plumbline.Plugins.Coverage do
   def decode(_, %{output: output}) do
     with [_, percent] <-
            Regex.scan(~r/^\|([^|\r\n]*)\|\s*Total\s*\|/m, strip(output)) |> List.last(),
-         number when is_float(number) <- percentage(String.trim(percent)) do
+         {number, "%"} when number >= 0 and number <= 100 <- Float.parse(String.trim(percent)) do
       {:ok, %Observation{metrics: %{line_percent: number}}}
     else
       _ -> {:error, "No line coverage total from mix test --cover."}
@@ -40,15 +34,9 @@ defmodule Plumbline.Plugins.Coverage do
 
   defp strip(output), do: String.replace(output, ~r/\e\[[0-9;]*m/, "")
 
-  @result "cover/plumbline.txt"
-
-  @impl true
-  @spec check() :: Plumbline.Plugin.command()
-  def check, do: check([])
-
   @impl true
   @spec check(keyword()) :: Plumbline.Plugin.command()
-  def check(opts) do
+  def check(opts \\ []) do
     threshold = Keyword.validate!(opts, threshold: 90)[:threshold]
 
     unless is_number(threshold) and threshold >= 0 and threshold <= 100 do
@@ -58,70 +46,110 @@ defmodule Plumbline.Plugins.Coverage do
     {["plumbline.coverage", to_string(threshold)], "test line coverage >= #{threshold}%"}
   end
 
-  @doc "Show only the current assessment's total when it is available."
-  @spec summary(map()) :: String.t()
-  def summary(%{state: :measured, coverage: nil}), do: "no local measurement"
-  def summary(%{state: :measured, coverage: pct}), do: "last CI #{format(pct)}"
-  def summary(_), do: last_result()
+  @doc "Run a focused test suite in the test environment without replacing full CI evidence."
+  @spec focused(Spec.t() | nil, boolean()) :: :ok
+  def focused(nil, _), do: Mix.raise("Coverage is disabled in .plumbline.exs.")
 
-  @doc "Read the numeric total recorded by the coverage command."
-  @spec measurement() :: number() | nil
-  def measurement do
-    case File.read(@result) do
-      {:ok, value} -> percentage(String.trim(value))
-      _ -> nil
-    end
-  end
+  def focused(check, agent) do
+    {output, code} =
+      System.cmd("mix", check.args ++ ["--detail"], env: check.env, stderr_to_stdout: true)
 
-  @doc "Show the most recent local CI measurement without running tests."
-  @spec last_result() :: String.t()
-  def last_result do
-    case File.read(@result) do
-      {:ok, value} -> "last CI #{String.trim(value)}"
-      _ -> "no local measurement"
-    end
-  end
-
-  @doc "Record the total from Mix's summary for display only. Mix enforces the threshold."
-  @spec record(String.t(), non_neg_integer()) :: non_neg_integer()
-  def record(output, status) do
-    {code, _} = capture(output, status)
-    code
-  end
-
-  @doc "Parse and store a display value for callers of the original helper."
-  @spec capture(String.t(), non_neg_integer()) :: {non_neg_integer(), float() | nil}
-  def capture(output, status) do
-    case decode(Spec.command(check()), %Execution{output: output, exit_code: status}) do
-      {:ok, %{metrics: %{line_percent: number}}} ->
-        display(number)
-        {status, number}
-
-      {:error, message} ->
-        display(nil)
-        Mix.shell().error(message)
-        {max(1, status), nil}
-    end
-  end
-
-  @doc "Update the optional display file independently of assessment."
-  @spec display(number() | nil) :: :ok
-  def display(nil) do
-    File.rm(@result)
+    line = output |> String.split("\n") |> Enum.find(&String.starts_with?(&1, @marker))
+    unless line, do: Mix.raise("No coverage detail. Run mix test --cover.\n" <> output)
+    data = line |> String.replace_prefix(@marker, "") |> JSON.decode!()
+    status = if code == 0, do: "pass", else: "fail"
+    report = Map.merge(data, %{"step" => "coverage", "status" => status})
+    IO.puts(if agent, do: JSON.encode!(report), else: format(report))
+    if code != 0, do: Mix.raise("Coverage run failed. Check mix test and the threshold.")
     :ok
   end
 
-  def display(number) do
-    File.mkdir_p!(Path.dirname(@result))
-    File.write!(@result, format(number) <> "\n")
+  @doc "Wrap the native coverage callback for the detailed command only."
+  @spec start(String.t(), keyword()) :: (-> term())
+  def start(path, opts) do
+    finish = NativeCoverage.start(path, opts)
+
+    fn ->
+      {:result, rows, []} = :cover.analyse(:coverage, :line)
+      report = summarize(rows, opts[:ignore_modules] || [], opts[:summary][:threshold])
+      IO.puts("\n" <> @marker <> JSON.encode!(report))
+      finish.()
+    end
   end
 
-  defp format(number), do: :erlang.float_to_binary(number * 1.0, decimals: 2) <> "%"
+  @doc "Count each module line once and rank files by their number of missed lines."
+  @spec summarize(list(), list(), number()) :: map()
+  def summarize(rows, ignores, threshold) do
+    lines =
+      for {{mod, line}, {hit, _}} <- rows, line > 0, reduce: %{} do
+        acc -> Map.update(acc, {mod, line}, hit, &max(&1, hit))
+      end
 
-  defp percentage(value) do
-    case Float.parse(value) do
-      {number, "%"} when number >= 0 and number <= 100 -> number
-      _ -> nil
+    modules =
+      lines
+      |> Enum.group_by(fn {{mod, _}, _} -> mod end)
+      |> Enum.reject(fn {mod, _} -> ignored?(mod, ignores) end)
+
+    total = Enum.sum_by(modules, fn {_, entries} -> length(entries) end)
+
+    missed =
+      for {mod, entries} <- modules, {{_, line}, 0} <- entries, do: {mod, line}
+
+    covered = total - length(missed)
+    percent = if total == 0, do: 100.0, else: Float.round(covered / total * 100, 2)
+
+    %{
+      covered: covered,
+      total: total,
+      percent: percent,
+      threshold: threshold,
+      gap: max(0, ceil(total * threshold / 100) - covered),
+      files: files(missed)
+    }
+  end
+
+  defp ignored?(mod, ignores) do
+    Enum.any?(ignores, fn
+      %Regex{} = pattern -> Regex.match?(pattern, inspect(mod))
+      other -> mod == other
+    end)
+  end
+
+  defp files(missed) do
+    missed
+    |> Enum.group_by(fn {mod, _} -> source(mod) end, &elem(&1, 1))
+    |> Enum.map(fn {path, lines} ->
+      unique = lines |> Enum.uniq() |> Enum.sort()
+      %{path: path, missed: length(unique), lines: ranges(unique)}
+    end)
+    |> Enum.sort_by(&{-&1.missed, &1.path})
+  end
+
+  defp source(mod) do
+    case mod.module_info(:compile)[:source] do
+      nil -> inspect(mod)
+      path -> Path.relative_to_cwd(to_string(path))
     end
+  end
+
+  defp ranges(lines) do
+    lines
+    |> Enum.with_index()
+    |> Enum.chunk_by(fn {line, i} -> line - i end)
+    |> Enum.map_join(",", fn
+      [{n, _}] -> to_string(n)
+      [{first, _} | rest] -> "#{first}-#{elem(List.last(rest), 0)}"
+    end)
+  end
+
+  defp format(report) do
+    header =
+      "Coverage #{report["status"]} · #{report["covered"]}/#{report["total"]} (#{report["percent"]}%) · target #{report["threshold"]}% · #{report["gap"]} more lines needed"
+
+    rows =
+      for file <- report["files"],
+          do: "#{file["path"]}  #{file["missed"]} missed  #{file["lines"]}"
+
+    Enum.join([header | rows], "\n")
   end
 end
