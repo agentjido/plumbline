@@ -39,17 +39,49 @@ defmodule Plumbline.TestEvents do
       name: to_string(test.name),
       api_module: if(tags[:plumbline_api_module], do: inspect(tags.plumbline_api_module)),
       status: status(test.state),
-      diff: api_diff(test.state),
-      obligation: to_string(tags[:obligation]),
+      diff: if(is_nil(state), do: api_diff(test.state)),
+      obligation: obligation(tags[:obligation], state),
       load: tags[:load] == true,
       bench: tags[:bench] == true
     }
+
+    row =
+      if state == :all do
+        row |> scenario(tags[:scenario]) |> failure(test.state)
+      else
+        row
+      end
 
     IO.puts("PLUMBLINE_TEST " <> JSON.encode!(row))
     {:noreply, state}
   end
 
   def handle_cast(_, state), do: {:noreply, state}
+
+  defp obligation(id, :all) when not is_atom(id), do: tag_id(id) || ""
+  defp obligation(id, _), do: to_string(id)
+
+  defp tag_id(id) when is_binary(id) and id != "" do
+    if String.valid?(id) and String.trim(id) == id, do: id
+  end
+
+  defp tag_id(_), do: nil
+
+  defp scenario(row, id) do
+    case tag_id(id) do
+      nil -> row
+      valid -> Map.put(row, :scenario, valid)
+    end
+  end
+
+  defp failure(row, {:failed, [_ | _] = errors}) do
+    assertions = Enum.all?(errors, &match?({:error, %ExUnit.AssertionError{}, _}, &1))
+    Map.put(row, :failure, if(assertions, do: "assertion", else: "exception"))
+  end
+
+  defp failure(row, {:invalid, _}), do: Map.put(row, :failure, "invalid")
+  defp failure(%{status: "fail"} = row, _), do: Map.put(row, :failure, "exception")
+  defp failure(row, _), do: row
 
   defp api_diff(
          {:failed,

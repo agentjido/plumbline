@@ -206,12 +206,14 @@ defmodule Plumbline.EvidenceTest do
 
   test "plugin globs do not turn lock review or Plumbline output into source changes" do
     File.write!(".plumbline.exs", """
-    [plugins: [{#{inspect(Links)}, inputs: [glob: "*.lock", glob: "cover/**/*"]}]]
+    [plugins: [{#{inspect(Links)}, inputs: [glob: "**/*.lock", glob: "cover/**/*"]}]]
     """)
 
     record()
-    File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
-    File.write!("cover/plumbline.lock.next", "candidate")
+    initial = Evidence.snapshot()
+    File.mkdir_p!("test/plumbline")
+    File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
+    assert Evidence.snapshot() == initial
     File.write!("cover/plumbline.txt", "99.95%")
     assert %{state: :measured, protected: :build, coverage: 96.0} = Plumbline.report()
     File.write!("mix.lock", "changed")

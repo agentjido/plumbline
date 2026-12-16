@@ -2,6 +2,7 @@ defmodule Plumbline.Runner do
   @moduledoc "Run checks in isolated Mix processes and record local measurements."
 
   alias Plumbline.API
+  alias Plumbline.Behavior
   alias Plumbline.Evidence
   alias Plumbline.Executor
   alias Plumbline.Ladder
@@ -22,7 +23,14 @@ defmodule Plumbline.Runner do
     key = Evidence.fingerprint(plan)
     results = Enum.map(checks, &check(&1, command, lock[:through]))
     Evidence.save(key, results)
-    Ladder.evaluate(plan, {:measured, results}, lock, API.contracts(lock[:api]))
+
+    Ladder.evaluate(
+      plan,
+      {:measured, results},
+      lock,
+      API.contracts(lock[:api]),
+      Behavior.contracts(lock[:behavior])
+    )
   end
 
   @spec check(Plan.execution(), function(), atom() | nil) :: result()

@@ -2,6 +2,7 @@ defmodule Plumbline do
   @moduledoc "Measure the quality of a Mix project and protect its progress."
 
   alias Plumbline.API
+  alias Plumbline.Behavior
   alias Plumbline.Evidence
   alias Plumbline.Ladder
   alias Plumbline.Lock
@@ -16,7 +17,14 @@ defmodule Plumbline do
     plan = Plan.current()
     measurement = Evidence.read(plan)
     lock = Lock.read()
-    Ladder.evaluate(plan, measurement, lock, API.contracts(lock[:api]))
+
+    Ladder.evaluate(
+      plan,
+      measurement,
+      lock,
+      API.contracts(lock[:api]),
+      Behavior.contracts(lock[:behavior])
+    )
   end
 
   @doc "Measure all enabled checks. Return blocking failures and advisory findings separately."
@@ -37,8 +45,12 @@ defmodule Plumbline do
   def climb(limit: limit) when is_integer(limit) and limit > 0,
     do: Report.preview(report(), limit)
 
-  def climb(propose: target) when is_atom(target) or is_binary(target),
-    do: Lock.propose(report(), target)
+  def climb(propose: target) when is_atom(target) or is_binary(target) do
+    case Lock.propose(report(), target) do
+      {:unchanged, reason} -> {:error, reason}
+      result -> result
+    end
+  end
 
   def climb(_), do: {:error, "Use a positive limit or propose a named standard."}
 

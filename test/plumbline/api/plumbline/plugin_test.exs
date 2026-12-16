@@ -1,4 +1,4 @@
-defmodule Plumbline.Plumbline.PluginTest do
+defmodule Plumbline.Api.Plumbline.PluginTest do
   use Plumbline.APICase, async: true
 
   public_api Plumbline.Plugin do

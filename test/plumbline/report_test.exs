@@ -141,7 +141,9 @@ defmodule Plumbline.ReportTest do
       json = capture_io(fn -> ReportTask.run(["--agent"]) end)
       assert %{"state" => "measured", "failures" => []} = JSON.decode!(json)
       assert capture_io(fn -> ReportTask.run(["--report", "--agent"]) end) == json
-      assert capture_io(fn -> ReportTask.run(["--help"]) end) =~ "--report"
+      help = capture_io(fn -> ReportTask.run(["--help"]) end)
+      assert help =~ "--report"
+      assert help =~ "mix plumbline.lock --write"
     end)
   end
 
@@ -209,7 +211,8 @@ defmodule Plumbline.ReportTest do
     File.cd!(dir, fn ->
       File.touch!(".formatter.exs")
       File.write!(".plumbline.exs", "[plugins: [#{inspect(Links)}]]")
-      File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
+      File.mkdir_p!("test/plumbline")
+      File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
 
       capture_io(fn ->
         report =

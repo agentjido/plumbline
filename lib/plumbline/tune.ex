@@ -1,17 +1,19 @@
 defmodule Plumbline.Tune do
   @moduledoc """
-  Measure the visible pilot objectives. Only the caller selects a baseline.
+  Measure the visible standard. Only the caller selects a baseline.
   No measurement approves policy, writes a report, or changes a target.
   """
 
+  alias Plumbline.Behavior
   alias Plumbline.Contract.Observation
   alias Plumbline.Evidence
+  alias Plumbline.Lock
   alias Plumbline.Plan
   alias Plumbline.Plugins.{Credo, LookupChallenge, TestEvidence}
   alias Plumbline.Standard
   alias Plumbline.Tune.Comparison
 
-  @policy ~w(mix.exs mix.lock .*.exs config/**/* plumbline.lock test/test_helper.exs test/contracts/**/*.md test/plumbline/**/*)
+  @policy ~w(mix.exs mix.lock .*.exs config/**/* test/test_helper.exs test/contracts/**/*.md test/plumbline/**/*)
   @fixtures ~w(test/fixtures/**/* test/support/**/*)
   @challenge_keys ~w(challenge_digest obligation_revision fixture_digest)
 
@@ -20,10 +22,11 @@ defmodule Plumbline.Tune do
   def run(opts \\ []) do
     plan = Plan.current()
     challenge = read(opts[:challenge])
-    standard = Standard.pilot(plan, challenge != nil or opts[:only] == "defect_detection")
     spec = elem(List.keyfind(plan, :credo, 0, {nil, nil, nil}), 2)
     snapshot = Evidence.snapshot()
     inputs = inputs(challenge)
+    standard = Standard.for_project(plan, challenge != nil or opts[:only] == "defect_detection")
+    behavior = Behavior.contracts(Lock.read()[:behavior])
     scope = opts[:only] || "all"
     baseline = read(opts[:against])
 
@@ -31,6 +34,7 @@ defmodule Plumbline.Tune do
       snapshot: snapshot,
       challenge: challenge,
       spec: spec,
+      obligations: standard.obligations,
       command: Keyword.get(opts, :command, &System.cmd/3)
     }
 
@@ -44,12 +48,20 @@ defmodule Plumbline.Tune do
       "standard" => %{
         "id" => to_string(standard.id),
         "version" => standard.version,
-        "digest" => Evidence.digest({standard, spec && spec.settings})
+        "digest" =>
+          Evidence.digest(
+            {standard.steps, standard.obligations.requirements, spec && spec.settings}
+          )
+      },
+      "behavior" => %{
+        "count" => behavior.count,
+        "status" => to_string(behavior.status),
+        "digest" => behavior.digest
       },
       "snapshot" => snapshot,
       "inputs" => inputs,
       "scope" => scope,
-      "complete" => if(scope == "all", do: Enum.all?(rows, &(&1["status"] == "pass"))),
+      "complete" => nil,
       "objectives" => rows
     }
     |> Comparison.compare(baseline)
@@ -62,7 +74,7 @@ defmodule Plumbline.Tune do
           scope in ["all", to_string(step.id)],
           do: {step, order}
 
-    if steps == [], do: Mix.raise("Unknown pilot step #{scope}.")
+    if steps == [], do: Mix.raise("Unknown step #{scope}.")
 
     for {step, order} <- steps do
       observation = observe(step, context)
@@ -81,10 +93,17 @@ defmodule Plumbline.Tune do
 
   # A focused test report retains every passing test for identity comparisons.
   defp summarize(%{"scope" => "all"} = report) do
-    %{report | "objectives" => Enum.map(report["objectives"], &compact/1)}
+    complete =
+      report["behavior"]["status"] != "changed" and
+        Enum.all?(report["objectives"], &passed?/1)
+
+    %{report | "objectives" => Enum.map(report["objectives"], &compact/1), "complete" => complete}
   end
 
   defp summarize(report), do: report
+
+  defp passed?(row),
+    do: row["status"] == "pass" and row["preservation"]["status"] in [nil, "pass"]
 
   defp compact(%{"id" => "tests"} = row) do
     update_in(row, ["evidence", "cases"], &Enum.reject(&1, fn c -> c["status"] == "pass" end))
@@ -101,7 +120,8 @@ defmodule Plumbline.Tune do
     LookupChallenge.measure(context.challenge, context.snapshot, id)
   end
 
-  defp observe(step, context), do: TestEvidence.measure(step.id, step.required, context.command)
+  defp observe(step, context),
+    do: TestEvidence.measure(step.id, context.obligations, context.command)
 
   defp inputs(challenge) do
     %{
@@ -127,6 +147,9 @@ defmodule Plumbline.Tune do
       Comparison,
       Observation,
       Standard,
+      Standard.Requirement,
+      Behavior,
+      Plumbline.Plugins.Obligations,
       Credo,
       LookupChallenge,
       TestEvidence,

@@ -6,7 +6,7 @@ defmodule Mix.Tasks.Plumbline.Api.Generate do
   @shortdoc "Generate a public API test for a module in this project"
   @moduledoc """
   Run `mix plumbline.api.generate MyModule` in a Mix project.
-  Review the new contract in `test/plumbline`. Existing files are never replaced.
+  Review the new contract in `test/plumbline/api`. Existing files are never replaced.
   """
 
   @impl true
@@ -21,7 +21,7 @@ defmodule Mix.Tasks.Plumbline.Api.Generate do
     unless File.regular?(beam), do: Mix.raise("No compiled module #{name} in this project.")
 
     module = Module.concat([name])
-    path = Path.join("test/plumbline", Macro.underscore(module) <> "_test.exs")
+    path = Path.join("test/plumbline/api", Macro.underscore(module) <> "_test.exs")
     source = render(module)
     File.mkdir_p!(Path.dirname(path))
 
@@ -43,7 +43,7 @@ defmodule Mix.Tasks.Plumbline.Api.Generate do
     body = Enum.join(API.declarations(module), "\n")
 
     """
-    defmodule Plumbline.#{inspect(module)}Test do
+    defmodule Plumbline.Api.#{inspect(module)}Test do
       use Plumbline.APICase, async: true
 
       public_api #{inspect(module)} do

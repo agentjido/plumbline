@@ -37,18 +37,20 @@ defmodule Plumbline.TestEvidenceTest do
       {:other, "unrelated", nil},
       {:skipped, "I2", {:skipped, "later"}},
       {:offline, "I3", {:excluded, "live"}},
-      {:fails, "I1", {:failed, []}}
+      {:fails, "I1", {:failed, [{:error, %ExUnit.AssertionError{}, []}]}}
     ]
 
     result = TestEvidence.measure(:obligation_tests, [], events(rows, 2))
     assert result.status == :partial
-    assert result.metrics == %{missing: 4}
+    assert result.metrics == %{missing: 4, executed: 3}
     assert Enum.map(result.cases, & &1["status"]) == ~w(fail pass skip excluded missing)
     assert result == TestEvidence.measure(:obligation_tests, [], events(Enum.reverse(rows), 2))
 
+    assert result == TestEvidence.measure(:obligation_tests, ["I1"], events(rows, 2))
+    declare(["I1"])
     observed = TestEvidence.measure(:obligation_tests, ["I1"], events(rows, 2))
     assert observed.status == :complete
-    assert observed.metrics == %{missing: 1}
+    assert observed.metrics == %{missing: 1, executed: 3}
     assert [%{id: "Demo.fails", file: "test/example.exs", line: 7}] = observed.findings
   end
 

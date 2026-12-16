@@ -23,9 +23,9 @@ defmodule Plumbline.APICaseTest do
           File.cp!(Path.join(compiled, beam), Path.join(Mix.Project.compile_path(), beam))
         end
 
-        path = Path.join("test/plumbline", file)
+        path = Path.join("test/plumbline/api", file)
         assert capture_io(fn -> Generate.run([name]) end) =~ "Created #{path}"
-        assert File.read!(path) == File.read!(Path.join(__DIR__, file))
+        assert File.read!(path) == File.read!(Path.join([__DIR__, "api", file]))
 
         File.write!(path, "# reviewed")
         assert_raise Mix.Error, ~r/Refusing to overwrite/, fn -> Generate.run([name]) end

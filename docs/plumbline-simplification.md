@@ -83,7 +83,7 @@ the lock and publication.
 | 3 | Move API and practice status decisions from Report into Ladder. | A changed digest gives `api.lock`. Missing protected API evidence on a measured run gives `api`. A stale report cannot support a proposal. |
 | 4 | Move the common input rules into Evidence. | A source edit invalidates results. A lock-only change permits reassessment. A changed decoder invalidates results even when the command stays the same. |
 | 5 | Keep tool detection in Catalog. Keep the Catalog calls that isolate Plan from concrete providers. | Compare default, one-line and direct-dependency plans. Check help, detection output and all focused commands. No focused run may replace saved full-run evidence. |
-| 6 | Move the four contract files and resolver. | Compile from a clean build. Run the [plugin contract](../test/plumbline/plumbline/plugin_test.exs) and compile a consumer using the new contract modules. |
+| 6 | Move the four contract files and resolver. | Compile from a clean build. Run the [plugin contract](../test/plumbline/api/plumbline/plugin_test.exs) and compile a consumer using the new contract modules. |
 | 7 | Flatten the Credo rule path and update links. | Test 1,500 and 1,501 lines. Add a second rule in a disposable copy. Excluding it must leave the limit and host Credo command active. |
 
 After each step run its focused checks and `MIX_ENV=test mix plumbline.ci`.
@@ -94,7 +94,7 @@ without weakening the checks for concrete imports, identifiers or cycles.
 Finish with `MIX_ENV=test mix test`, `MIX_ENV=test mix test test/plumbline`,
 a clean consumer build and `MIX_ENV=test mix plumbline.climb`. Review the changed API digest. Check for ten project commands and 29 rules.
 Preserve the `plumbline 1` format. If a check fails, isolate that step,
-restore its previous behavior and rerun CI. Leave `plumbline.lock` untouched.
+restore its previous behavior and rerun CI. Leave `test/plumbline/standard.lock` untouched.
 
 ## First pass implemented locally
 

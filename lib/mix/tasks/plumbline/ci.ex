@@ -1,6 +1,7 @@
 defmodule Mix.Tasks.Plumbline.Ci do
   use Mix.Task
   alias Plumbline.Plan
+  alias Plumbline.Repairs
   alias Plumbline.Report
   alias Plumbline.Runner
   alias Plumbline.Standards
@@ -42,7 +43,8 @@ defmodule Mix.Tasks.Plumbline.Ci do
   defp verdict(report) do
     summary = "Plumbline failed checks: #{Enum.join(report.failures, ", ")}"
     details = if "standard.lock" in report.failures, do: regressions(report), else: []
-    Mix.raise(Enum.join([summary | api_errors(report) ++ details], "\n"), exit_status: 1)
+    errors = api_errors(report) ++ Repairs.behavior_actions(report.behavior) ++ details
+    Mix.raise(Enum.join([summary | errors], "\n"), exit_status: 1)
   end
 
   defp api_errors(%{api: %{status: :changed}}),

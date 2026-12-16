@@ -35,6 +35,8 @@ defmodule Mix.Tasks.Plumbline do
           mix plumbline --only STEP [--agent]    Run a focused check
           mix plumbline.ci                       Fail on required findings
           mix plumbline.climb                    List repairs from local evidence
+          mix plumbline.lock                     Preview the project lock
+          mix plumbline.lock --write             Write the project lock for review
 
           Built-in steps: #{Enum.join(Catalog.steps(), " ")}
           For a configured plugin with focused/3, use its module name.
@@ -89,6 +91,7 @@ defmodule Mix.Tasks.Plumbline do
       issues("Failed", report.failures),
       issues("Advisory", report.advisories),
       api_summary(report.api),
+      behavior_summary(report.behavior),
       Report.available(report),
       "Next       #{report.next}",
       rows,
@@ -120,6 +123,13 @@ defmodule Mix.Tasks.Plumbline do
       end
 
     "API tests  #{api.count} · #{api.status} · #{api.result} · #{hint}"
+  end
+
+  defp behavior_summary(%{status: :none}), do: []
+
+  defp behavior_summary(behavior) do
+    unit = if behavior.count == 1, do: "file", else: "files"
+    "Behavior   #{behavior.count} #{unit} · #{behavior.status} · #{behavior.result}"
   end
 
   defp issues(_, []), do: []

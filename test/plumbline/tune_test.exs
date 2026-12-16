@@ -62,7 +62,7 @@ defmodule Plumbline.TuneTest do
     for row <- repeated["objectives"], do: assert(row["delta"] == 0)
     assert Tune.run(command: command()) == report
     assert Evidence.snapshot() == initial
-    refute File.exists?("plumbline.lock")
+    refute File.exists?("test/plumbline/standard.lock")
     refute File.exists?("cover")
   end
 
@@ -130,7 +130,13 @@ defmodule Plumbline.TuneTest do
     for {status, expected} <- [{"skip", "unverified"}, {"fail", "fail"}] do
       command = fn executable, args, opts ->
         {out, _} = command().(executable, args, opts)
-        {String.replace(out, "pass", status), if(status == "fail", do: 2, else: 0)}
+        out = String.replace(out, "pass", status)
+
+        if status == "fail",
+          do:
+            {String.replace(out, ~s|"status":"fail"|, ~s|"status":"fail","failure":"assertion"|),
+             2},
+          else: {out, 0}
       end
 
       assert [%{"current" => 1, "status" => ^expected}] =
@@ -147,6 +153,15 @@ defmodule Plumbline.TuneTest do
 
     assert %{"current" => 1, "gap" => 1, "delta" => -1, "status" => "fail"} = row
 
+    assert row["preservation"] == %{"status" => "pass", "regressions" => []}
+
+    assert [reduced] =
+             Tune.run(only: "credo", command: command([3]), against: "base.json")["objectives"]
+
+    assert reduced["delta"] == -1
+    assert %{"status" => "fail", "regressions" => [id]} = reduced["preservation"]
+    assert [id] == reduced["findings"]["added"]
+
     assert [same] =
              Tune.run(only: "credo", command: command([2, 3]), against: "base.json")["objectives"]
 
@@ -157,7 +172,8 @@ defmodule Plumbline.TuneTest do
   test "incomparable settings, missing steps and changed verifiers suppress deltas" do
     Tune.run(only: "tests", command: command()) |> save()
     File.write!("test/example_test.exs", "# new test")
-    File.write!("plumbline.lock", "changed policy")
+    File.mkdir_p!("test/plumbline")
+    File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
     report = Tune.run(against: "base.json", command: command("other"))
     assert report["comparison"]["status"] == "incomparable"
     assert [test, credo | _] = report["objectives"]

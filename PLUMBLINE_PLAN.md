@@ -73,7 +73,7 @@ Use the following **proposed pilot criteria**. Agree on them before exposing hid
 
 ## 3. Build only what the pilot needs
 
-[Plumbline.Standard.pilot/2](lib/plumbline/standard.ex) builds one versioned struct with an ordered list of step structs. The steps set the targets. The plugins return [observations](lib/plumbline/contract/observation.ex). The evaluator calculates each gap without changing the targets.
+[Plumbline.Standard.for_project/2](lib/plumbline/standard.ex) builds one versioned struct with an ordered list of step structs. The steps set the targets. The plugins return [observations](lib/plumbline/contract/observation.ex). The evaluator calculates each gap without changing the targets.
 
 | Step | Dimension | Pilot target |
 | --- | --- | --- |
@@ -83,7 +83,22 @@ Use the following **proposed pilot criteria**. Agree on them before exposing hid
 | `obligation_tests` | Conformance | Zero obligations without complete passing proofs |
 | `defect_detection` | Conformance | Detect `lookup.exact_follows_alias` once in arm C |
 
-The LLMDB configuration supplies three required IDs. If there is no explicit list, use the declared IDs. An empty inventory cannot establish conformance. The declaration check finds structural gaps. It cannot judge whether a requirement states the intended behavior. Refer ambiguous intent to the maintainer.
+The original LLMDB configuration supplies three required IDs. Plumbline checks every declared ID and any extra IDs in the configuration. An empty inventory cannot establish conformance. The declaration check finds structural gaps. It cannot judge whether a requirement states the intended behavior. Refer ambiguous intent to the maintainer.
+
+### Replay the missed cases
+
+All three groups in the historical comparison repaired nine of ten defects. Each missed the outer atom key in experimental metadata. A separate check of one retained repair found that a plain map worked and a validated model raised an exception. These observations motivated four visible regression cases. Keep them out of future hidden scoring.
+
+The package lists [requirements](lib/plumbline/standard/requirement.ex) in `test/plumbline/standard.exs`. Each has a stable ID, public boundary, promise and map of named cases to expected observations. The [ExUnit bindings](README.md#define-required-behavior) live in a separate directory. A proof cannot remove a case by dropping a tag. An approved behavior digest protects the declaration and all files in the behavior and shared fixture directories. An agent can replace implementation code while those files stay fixed. A maintainer reviews changes to intended behavior or approved evidence.
+
+The [lock](README.md#protect-an-improvement) lives beside the declaration in `test/plumbline/standard.lock`. Use `mix plumbline.lock` to preview a proposal from the last matching assessment. Use `mix plumbline.lock --write` to update the file for Git review. CI can compare it with an independent copy from the approved base revision through `PLUMBLINE_BASE_LOCK`. Tune leaves the lock unchanged.
+
+| Example | Broken parent | Saved agent repair | Historical fix |
+| --- | --- | --- | --- |
+| [Experimental metadata](experiments/behavior_examples/experimental/test/plumbline) | `a039384` failed both assertions | `t07C` failed the outer key and direct versioned Flex policy | `4e8eac8` passed both |
+| [Hosted reasoning](experiments/behavior_examples/reasoning/test/plumbline) | `d309507` failed both assertions | `t10C` passed the map case. The struct raised an exception. | `817734c` passed both |
+
+To reproduce a row, copy its example tree into an isolated checkout of the indicated LLMDB revision. Use the local Plumbline dependency and compile in the test environment. Run `mix plumbline.tune --agent --only obligation_tests` and `mix plumbline --only obligations --agent`. The saved repair column used the archived implementation patches on the respective parents. Each check used the same two tests across all three implementations. The focused check exited 1 for both parents and both saved repairs. It exited 0 for both historical fixes. Tune classified the exception as unverified. The replay checks known examples and cannot establish that agents will make fewer errors.
 
 ### Run the pilot
 
@@ -179,6 +194,8 @@ The obligation, challenge, reference behavior, and evaluation settings stay fixe
 
 ### Comparison rules
 
+A step can require preservation against an explicit baseline. Credo reports each new finding ID even when the total falls. Conformance reports each case transition even when the number of passing cases stays the same. Read the absolute target and the preservation result separately. Changed policy or incomplete evidence leaves preservation unverified.
+
 - Return one versioned JSON document on stdout and logs on stderr. Include all objectives in the full summary. Give each step a stable ID, dimension, order, target, unit, direction, actual value, status, and evidence reference. No repair prompts or ranked actions.
 - Derive the gap from each threshold or the missing IDs. Delta is current minus baseline. Report coverage changes in percentage points with the eligible and covered counts. For a full test inventory, save and compare `--only tests` reports. They include added and removed IDs even if totals stay constant. The full summary keeps counts, the inventory digest and non-passing cases. If an inventory changes and the baseline omits passing cases, the ID difference is null. Never average unrelated measures.
 - The host can supply a saved assessment with `--against PATH`. Without one, baseline and delta are null. Never infer a baseline from the previous command. Comparing six findings with fourteen always gives −8. Comparing the same six with six gives zero. A read never records a trial, moves a baseline, or spends an attempt.
@@ -206,9 +223,9 @@ Use core Elixir data for built-in, packaged, and local standards. Ordinary funct
 ~~~elixir
 alias Plumbline.Standard
 
-pilot = Standard.pilot(Plumbline.Plan.current())
+pilot = Standard.for_project(Plumbline.Plan.current())
 implementation = Enum.filter(pilot.steps, &(&1.dimension == :implementation))
-%Standard{id: :local, version: "1.0.0", steps: implementation}
+%Standard{pilot | id: :local, version: "1.0.0", steps: implementation}
 ~~~
 
 Keep selection explicit. Reject duplicate step IDs, invalid targets, and unknown measurements. Preserve list order. Include effective settings in the digest. Treat a changed target or test exclusion as a policy change. Require maintainer review for changes to intended behavior or approved protections. Test files supply evidence. They cannot choose the standard.

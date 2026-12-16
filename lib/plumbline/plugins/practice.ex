@@ -3,9 +3,10 @@ defmodule Plumbline.Plugins.Practice do
   @behaviour Plumbline.Plugin
 
   alias Plumbline.API
+  alias Plumbline.Behavior
   alias Plumbline.Contract.{Context, Spec}
   alias Plumbline.Plugins.Inventory
-  alias Plumbline.Plugins.PackageRules
+  alias Plumbline.Plugins.{Obligations, PackageRules, TestEvidence}
   alias Plumbline.Standards
 
   @test_env [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
@@ -20,7 +21,7 @@ defmodule Plumbline.Plugins.Practice do
     components:
       "List each required name once in components.md with ownership text and a local Markdown page.",
     obligations:
-      "Pair each ### ID and - **must:** statement with a passing @tag obligation: ID test in test/contracts.",
+      "Check the declarations, obligation IDs and scenario tags against the executed tests.",
     performance:
       "Run separate @tag :load and @tag :bench tests under test/perf. Check their workload and limits."
   }
@@ -39,6 +40,14 @@ defmodule Plumbline.Plugins.Practice do
     Enum.flat_map(selections, fn
       {:api, _, nil, _} ->
         contracts()
+
+      {:obligations, _, nil, _} ->
+        if Behavior.active?() do
+          {:ok, spec} = plan(context, step: :obligations)
+          [{:obligations, "test/plumbline/standard.exs", spec}]
+        else
+          []
+        end
 
       {_, _, nil, _} ->
         []
@@ -152,6 +161,20 @@ defmodule Plumbline.Plugins.Practice do
     }
   end
 
+  defp assess(:obligations, ids, command) do
+    scope = Obligations.resolve(ids)
+    evidence = TestEvidence.measure(:obligation_tests, scope, command)
+
+    problems =
+      Enum.map(evidence.findings, fn
+        %{message: message} -> message
+        text -> text
+      end)
+
+    issues = if evidence.status == :error, do: scope.issues ++ problems, else: problems
+    {issues, Map.get(evidence.metrics, :executed, 0)}
+  end
+
   defp assess(:components, ids, _), do: {Inventory.components(ids), 0}
 
   defp assess(:usage_rules, _, _) do
@@ -217,11 +240,6 @@ defmodule Plumbline.Plugins.Practice do
     {paths, ["load", "bench"], ["load", "bench"], []}
   end
 
-  defp selection(:obligations, ids) do
-    {paths, names, issues} = Inventory.obligations(ids)
-    {paths, ["obligation"], names, issues}
-  end
-
   defp missing_test({_, id}), do: missing_test(id)
   defp missing_test(id), do: "missing passing test #{id}"
 
@@ -234,5 +252,4 @@ defmodule Plumbline.Plugins.Practice do
     do: String.starts_with?(row["file"], [dir <> "/", "test/" <> dir <> "/"])
 
   defp matches?(:performance, tag, row), do: row[tag] == true and row["load"] != row["bench"]
-  defp matches?(:obligations, id, row), do: row["obligation"] == id
 end

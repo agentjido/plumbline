@@ -3,6 +3,7 @@ defmodule Plumbline.Evidence do
 
   alias Plumbline.Catalog
   alias Plumbline.Contract.{Observation, Spec}
+  alias Plumbline.Lock
   alias Plumbline.Plan
   alias Plumbline.Standards
 
@@ -52,7 +53,8 @@ defmodule Plumbline.Evidence do
 
   defp generated?(path),
     do:
-      path in ~w(plumbline.lock test/contracts/coverage.json test/contracts/coverage.static.json)
+      path == Lock.path() or
+        path in ~w(test/contracts/coverage.json test/contracts/coverage.static.json)
 
   defp files(paths) do
     inputs = paths ++ Enum.map(@inputs, &{:glob, &1})

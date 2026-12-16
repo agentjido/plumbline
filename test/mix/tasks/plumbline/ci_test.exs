@@ -8,6 +8,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   alias Plumbline.Plan
 
   @moduletag :tmp_dir
+  @lock "test/plumbline/standard.lock"
 
   test "the shell gets 0 or 1 from CI, and the report never reruns checks", %{tmp_dir: dir} do
     File.write!(Path.join(dir, "mix.exs"), """
@@ -92,9 +93,11 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   test "CI enforces the compiled API at Build without running the coverage suite", %{tmp_dir: dir} do
     {source, body} = api_project(dir)
     assert {_, 0} = mix(dir, "plumbline.ci")
-    assert {proposal, 0} = mix(dir, ["plumbline.climb", "--propose"])
-    assert proposal =~ "through build\napi "
-    File.cp!(Path.join(dir, "cover/plumbline.lock.next"), Path.join(dir, "plumbline.lock"))
+    assert {proposal, 0} = mix(dir, "plumbline.lock")
+    assert proposal =~ "through build"
+    refute File.exists?(Path.join(dir, @lock))
+    assert {_, 0} = mix(dir, ["plumbline.lock", "--write"])
+    assert File.read!(Path.join(dir, @lock)) =~ "through build\napi "
     File.write!(source, String.replace(body, "integer()", "number()"))
 
     assert {failure, 1} = mix(dir, "plumbline.ci")
@@ -104,7 +107,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert report =~ "Measured   Build"
     assert report =~ "Protected  Build + API"
     assert report =~ "API tests  1 · protected · failed"
-    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+    assert {_, 1} = mix(dir, ["plumbline.lock", "--write"])
 
     File.write!(source, body)
     path = Path.join(dir, "test/plumbline/public_probe_test.exs")
@@ -137,7 +140,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert failure =~ "missing passing test #{missing}"
     end
 
-    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+    assert {_, 1} = mix(dir, ["plumbline.lock", "--write"])
   end
 
   test "a malformed API contract blocks CI and proposals even with coverage off", %{tmp_dir: dir} do
@@ -148,7 +151,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert {failure, 1} = mix(dir, "plumbline.ci")
     assert failure =~ "#{path}:1 invalid API contract"
     assert failure =~ "failed checks: api"
-    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+    assert {_, 1} = mix(dir, ["plumbline.lock", "--write"])
     assert {json, 1} = mix(dir, ["plumbline", "--only", "api", "--agent"])
     assert json =~ "#{path}:1 invalid API contract"
   end
@@ -319,7 +322,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
         end
       end
 
-      File.write!("plumbline.lock", "plumbline 1\nthrough build\napi #{digest}\n")
+      File.write!(@lock, "plumbline 1\nthrough build\napi #{digest}\n")
       output = capture_io(fn -> assert :ok = Ci.run_plan(plan, check) end)
       assert_received :checked_api
       assert output =~ "Advisory above Build · credo, coverage"
@@ -327,7 +330,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       refute output =~ "passed all checks"
       assert Plumbline.climb() =~ "Readable"
 
-      File.write!("plumbline.lock", "plumbline 1\nthrough readable\napi #{digest}\n")
+      File.write!(@lock, "plumbline 1\nthrough readable\napi #{digest}\n")
 
       output =
         capture_io(fn ->

@@ -8,6 +8,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   alias Plumbline.Runner
 
   @moduletag :tmp_dir
+  @lock "test/plumbline/standard.lock"
 
   setup %{tmp_dir: dir} do
     previous = File.cwd!()
@@ -15,6 +16,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     on_exit(fn -> File.cd!(previous) end)
     File.touch!(".formatter.exs")
     File.touch!("mix.lock")
+    File.mkdir_p!("test/plumbline")
     :ok
   end
 
@@ -34,7 +36,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert climb(["--limit", "1"]) == [hd(all)]
     assert climb(["--limit", "7"]) == Enum.take(all, 7)
     assert File.read!("cover/plumbline-run.json") == saved
-    refute File.exists?("cover/plumbline.lock.next")
+    refute File.exists?(@lock)
   end
 
   test "a failed API and distinct standalone checks precede ladder work" do
@@ -73,10 +75,10 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   end
 
   test "available protection does not consume a repair slot" do
-    File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
+    File.write!(@lock, "plumbline 1\nthrough build\n")
     record(~w(doctor dialyzer), ["Fix module A.", "Fix module A.", "Fix module B."])
     [a, b, types] = climb(["--limit", "100"])
-    assert Plumbline.climb() =~ "Available  Tested · 95% coverage · mix plumbline.climb --propose"
+    assert Plumbline.climb() =~ "Available  Tested · 95% coverage · mix plumbline.lock"
     assert a == "Documented · Fix module A."
     assert b == "Documented · Fix module B."
     assert types =~ "Type checked"
@@ -89,15 +91,12 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
 
   test "the preview offers five repairs even when a stronger standard is available" do
     lock = "plumbline 1\nthrough build\n"
-    File.write!("plumbline.lock", lock)
+    File.write!(@lock, lock)
     record(["doctor"], Enum.map(1..6, &"Fix module #{&1}."))
     assert length(climb([])) == 5
     assert Plumbline.climb() =~ "Available  Tested"
     assert Plumbline.climb(limit: 2) =~ "Next repairs (2 of 6)"
-    refute File.exists?("cover/plumbline.lock.next")
-    capture_io(fn -> Climb.run(["--propose"]) end)
-    assert File.read!("cover/plumbline.lock.next") == "plumbline 1\nthrough tested\ncoverage 95\n"
-    assert File.read!("plumbline.lock") == lock
+    assert File.read!(@lock) == lock
   end
 
   test "fresh evidence includes Doctor findings and keeps the report concise" do
@@ -135,7 +134,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     record([])
     assert [] == climb([])
     assert Plumbline.climb() =~ "No repairs needed."
-    assert Plumbline.climb() =~ "mix plumbline.climb --propose"
+    assert Plumbline.climb() =~ "mix plumbline.lock"
   end
 
   test "a Doctor failure without module details gives a single repair" do

@@ -1,28 +1,49 @@
 defmodule Plumbline.Lock do
   @moduledoc """
-  Preserve accepted standards, the API digest and any coverage floor.
-  The approved file is read only. Proposals use stable standard names.
+  Preserve accepted standards, API and behavior digests, and any coverage floor.
+  Measurements read the project lock. Only an explicit write updates it for review.
   """
 
   alias Plumbline.Standards
 
-  @type t :: %{optional(:api) => String.t(), through: atom(), floor: 90..100 | nil}
+  @path "test/plumbline/standard.lock"
+  @legacy "plumbline.lock"
+
+  @type t :: %{
+          optional(:api) => String.t(),
+          optional(:behavior) => String.t(),
+          through: atom(),
+          floor: 90..100 | nil
+        }
   @type target :: String.t() | atom()
+
+  @doc "Return the path of the project lock relative to the Mix project."
+  @spec path() :: Path.t()
+  def path, do: @path
 
   @doc "Read the local lock. CI can supply an independent approved copy."
   @spec read() :: t() | nil
   def read do
-    local = if File.exists?("plumbline.lock"), do: read!("plumbline.lock")
+    local = local_lock()
 
     if path = System.get_env("PLUMBLINE_BASE_LOCK") do
       baseline = read!(path)
 
       unless preserves?(local, baseline) do
-        Mix.raise("Restore the approved plumbline.lock (#{Standards.title(baseline.through)}).")
+        Mix.raise("Restore the approved #{@path} (#{Standards.title(baseline.through)}).")
       end
     end
 
     local
+  end
+
+  defp local_lock do
+    case {File.exists?(@legacy), File.exists?(@path)} do
+      {false, false} -> nil
+      {false, true} -> read!(@path)
+      {true, false} -> Mix.raise("Move #{@legacy} to #{@path} before running Plumbline.")
+      {true, true} -> Mix.raise("Found both #{@legacy} and #{@path}. Reconcile them at #{@path}.")
+    end
   end
 
   defp preserves?(nil, _), do: false
@@ -30,17 +51,17 @@ defmodule Plumbline.Lock do
   defp preserves?(local, baseline) do
     Standards.covers?(local.through, baseline.through) and
       (local.floor || 0) >= (baseline.floor || 0) and
-      (is_nil(baseline[:api]) or local[:api] == baseline[:api])
+      Enum.all?([:api, :behavior], &(is_nil(baseline[&1]) or local[&1] == baseline[&1]))
   end
 
   @doc "Generate the candidate text for the measured standard or a smaller step."
-  @spec propose(map(), target()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec propose(map(), target()) :: {:ok | :unchanged | :error, String.t()}
   def propose(report, target) do
     with {:ok, lock} <- candidate(report, target), do: {:ok, encode(lock)}
   end
 
   @doc "Calculate the exact protection available for review without writing a file."
-  @spec candidate(map(), target()) :: {:ok, t()} | {:error, String.t()}
+  @spec candidate(map(), target()) :: {:ok, t()} | {:unchanged | :error, String.t()}
   def candidate(report, target \\ true)
 
   def candidate(%{state: :measured, measured: measured} = report, target)
@@ -78,6 +99,12 @@ defmodule Plumbline.Lock do
       report.api.count > 0 and report.api.result != :passed ->
         {:error, "Pass the API check with mix plumbline.ci before proposing a lock."}
 
+      report.behavior.status == :changed ->
+        {:error, "Restore the approved behavior files or request maintainer review."}
+
+      report.behavior.count > 0 and report.behavior.result != :passed ->
+        {:error, "Pass the obligations check with mix plumbline.ci before proposing a lock."}
+
       not Enum.all?(report.failures, &Standards.advisory?(&1, report.measured)) ->
         {:error, "Resolve the required checks before proposing a lock."}
 
@@ -86,32 +113,38 @@ defmodule Plumbline.Lock do
     end
   end
 
-  defp improvement(%{coverage: pct, protected: protected, floor: floor, api: api}, through) do
-    minimum = if Standards.includes?(through, "coverage"), do: trunc(pct)
+  defp improvement(report, through) do
+    minimum = if Standards.includes?(through, "coverage"), do: trunc(report.coverage)
+    new_contract = report.api.status == :unprotected or report.behavior.status == :unprotected
 
-    if through != protected or (minimum || 0) > (floor || 0) or api.status == :unprotected do
-      {:ok, lock(through, minimum, api.digest)}
+    if through != report.protected or (minimum || 0) > (report.floor || 0) or new_contract do
+      {:ok, lock(through, minimum, report.api.digest, report.behavior.digest)}
     else
-      {:error, "Already protected through #{Standards.title(through)}."}
+      {:unchanged, "Already protected through #{Standards.title(through)}."}
     end
   end
 
   defp encode(lock) do
     coverage = if lock.floor, do: "coverage #{lock.floor}\n", else: ""
-    contracts = if lock[:api], do: "api #{lock.api}\n", else: ""
+    contracts = for key <- [:api, :behavior], lock[key], into: "", do: "#{key} #{lock[key]}\n"
     "plumbline 1\nthrough #{lock.through}\n" <> coverage <> contracts
   end
 
-  defp lock(through, floor, nil), do: %{through: through, floor: floor}
-  defp lock(through, floor, digest), do: %{through: through, floor: floor, api: digest}
+  defp lock(through, floor, api, behavior) do
+    for {key, digest} <- [api: api, behavior: behavior],
+        digest,
+        into: %{through: through, floor: floor},
+        do: {key, digest}
+  end
 
   defp read!(path) do
     with {:ok, body} <- File.read(path),
          ["plumbline 1", "through " <> name | rest] <- String.split(body, "\n", trim: true),
          through when not is_nil(through) <- Standards.resolve(name),
          {:ok, floor, tail} <- coverage(Standards.includes?(through, "coverage"), rest),
-         {:ok, digest} <- api(tail) do
-      lock(through, floor, digest)
+         {:ok, api, tail} <- digest(:api, tail),
+         {:ok, behavior, []} <- digest(:behavior, tail) do
+      lock(through, floor, api, behavior)
     else
       _ -> Mix.raise("Invalid or missing Plumbline lock at #{path}.")
     end
@@ -125,10 +158,10 @@ defmodule Plumbline.Lock do
 
   defp coverage(true, _), do: :error
 
-  defp api([]), do: {:ok, nil}
+  defp digest(:api, ["api " <> value | rest]), do: validate_digest(value, rest)
+  defp digest(:behavior, ["behavior " <> value | rest]), do: validate_digest(value, rest)
+  defp digest(_, rest), do: {:ok, nil, rest}
 
-  defp api(["api " <> digest]),
-    do: if(Regex.match?(~r/\A[A-F0-9]{64}\z/, digest), do: {:ok, digest}, else: :error)
-
-  defp api(_), do: :error
+  defp validate_digest(value, rest),
+    do: if(Regex.match?(~r/\A[A-F0-9]{64}\z/, value), do: {:ok, value, rest}, else: :error)
 end

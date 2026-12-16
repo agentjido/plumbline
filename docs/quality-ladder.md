@@ -79,28 +79,34 @@ can supply a specific repair. A plugin cannot assign itself to a standard.
   identical arguments. These checks and the API contracts remain required.
 
 Version 3 [evidence](../README.md#evidence-and-stale-results) stores the
-observations before lock classification. Report and climb read this evidence
-without running checks. A lock-only change can reclassify the observations.
+observations before lock classification. The report, repair list and lock
+preview use this evidence without running checks. A lock-only change can
+reclassify the observations.
 A changed declared input requires new evidence before a proposal.
 
 ## Decide what to protect
 
 The preview shows three facts before it lists repairs.
 
-1. **Protected** shows the standard, coverage floor and API protection the
-   maintainer approved. A regression fails CI.
+1. **Protected** shows the standard, coverage floor and contract protection
+   in `test/plumbline/standard.lock`. A regression fails CI.
 2. **Measured** shows the last standard met in sequence. CI runs every
    enabled check. Higher checks are advisory when a lock exists.
-3. **Available** shows what `mix plumbline.climb --propose` can prepare.
-   Pass a name to take a smaller step.
+3. **Available** shows what `mix plumbline.lock` can propose.
+   Use `--through NAME` to select a smaller step.
 
 `mix plumbline.climb` lists up to five distinct repairs. The proposal
 does not use a repair slot. Use `--limit N` to select a different batch.
 
 Without a lock, every enabled check is required. A package can propose the
-standard it reached even when a later check fails. API tests and standalone
-plugins remain required after adoption. The lock takes effect only after
-maintainer review. A higher measurement never changes it automatically.
+standard it reached even when a later check fails. API tests, behavioral
+obligations and other enabled independent checks remain required after adoption.
+
+Run `mix plumbline.lock` to inspect the proposed file. Add `--write` to
+update `test/plumbline/standard.lock` for Git review. Local checks use the
+file immediately. A higher measurement alone leaves it unchanged. For
+approved protection in CI, set `PLUMBLINE_BASE_LOCK` to an independent copy
+from the approved revision. See [Protect an improvement](../README.md#protect-an-improvement).
 
 ## A local climb
 
@@ -126,13 +132,17 @@ to request a smaller or larger batch. Rerun CI to measure the next round.
 
 Each proposal preserved the same API digest. The proposal for `tested` added
 the measured coverage floor. A package that meets `type_checked` can use
-`mix plumbline.climb --propose documented` to request a smaller step.
+`mix plumbline.lock --through documented` to preview a smaller step.
 
-## Proposed improvements within a standard
+## Compare changes within a standard
 
 The current lock protects cumulative standards, a coverage floor in whole percentage
-points from Tested, and the selected API tests. A package that fixes 70 of 72 Credo
+points from Tested, API tests and approved behavior files. A package that fixes 70 of 72 Credo
 findings still measures Build. Both remaining findings are advisory.
+
+With `--against`, Tune reports new Credo finding IDs and changes to passing
+cases separately from the totals. The comparison uses the selected report.
+It has no effect on the approved lock.
 
 For a future trial, let a maintainer accept the two outstanding findings
 by rule, module and source expression. A moved line should still match.
@@ -140,17 +150,35 @@ Removing one finding and introducing another should fail that comparison.
 Once the set is empty, propose Readable and retire the temporary list. Keep this
 separate from the Readable standard of zero findings.
 
+## Behavior protection at every standard
+
+The [package declaration](../README.md#define-required-behavior) defines
+each required observation. Tune and the independent `obligations` check use
+the same declarations and ExUnit events. A passing case must have one
+matching execution. The checks respect the test helper's exclusions.
+A runtime error leaves conformance unverified and blocks CI.
+
+Plumbline records a separate `behavior` digest in a proposal only after
+a successful check. The digest covers the paths and contents of
+`test/plumbline/standard.exs` and every file under
+`test/plumbline/behavior/` and `test/plumbline/fixtures/`. The lock itself stays outside that digest.
+Adding, changing or removing a protected file causes `behavior.lock`
+to fail. A matching digest still requires fresh test
+results in CI. Supply the approved base lock independently. Review any
+change to intended behavior with the maintainer.
+
 ## API protection at every standard
 
 `mix plumbline.api.generate MyModule` creates an ExUnit contract in
-`test/plumbline`. Plumbline uses it for its entry module, plugin behaviour and
-API test macros.
+`test/plumbline/api/`. Plumbline also finds existing `Plumbline.APICase`
+tests anywhere under `test/plumbline/`. It uses contracts for its entry
+module, plugin behaviour and API test macros.
 The test compares declarations from the compiled module. A changed return
 type produces a removed signature and an added signature. For an intentional
 change, review the test diff with the source change.
 
 CI runs the API cases separately in the test environment. The check runs
-even when coverage is off. From Build, `mix plumbline.climb --propose` can propose a
+even when coverage is off. From Build, `mix plumbline.lock` can propose a
 digest of the API test paths and contents. A maintainer approves the lock.
 Use an independently supplied base lock in CI.
 See [Capture a public API](../README.md#capture-a-public-api).
@@ -336,7 +364,7 @@ available. A static inventory pass cannot satisfy an execution step.
 | `examples` | At least one numbered lesson exists. Every `examples/NN_chapter/NN_MM_lesson` has a passing test tagged `:example` in the lesson or its mirror under `test/examples/`. | Check the reported directory and the example tag. The set comes from the current tree. |
 | `usage_rules` | The root `usage-rules.md` has a title and a populated second-level section. An explicit Mix package file entry or glob includes the file. | Check `mix.exs` and the Markdown. This checks source configuration only. It does not execute Markdown or inspect the packaged archive. |
 | `components` | The root `components.md` has linked table rows. Required names exist. Each linked name is unique and has a nonempty second cell and a local nonempty Markdown page. | Restore the missing row, ownership text or linked page. |
-| `obligations` | Each `test/contracts/**/*.obligations.md` opens with a `modules:` list between `---` lines and has an ID. Each level-three heading starts with a unique ID and its section has a populated `- **must:**` line. Every required ID exists. Each ID has a passing test under `test/contracts` tagged with the same string. | Pair `### tune.I1` with `@tag obligation: "tune.I1"`. These are ExUnit conventions. No Covenant runtime is required. |
+| `obligations` | Each local [behavior case](#behavior-protection-at-every-standard) has one passing test. Each `test/contracts/**/*.obligations.md` opens with a `modules:` list between `---` lines and has an ID. Each level-three heading starts with a unique ID and its section has a populated `- **must:**` line. Every required ID exists. Each Covenant ID has a passing test under `test/contracts` tagged with the same string. | Pair `### tune.I1` with `@tag obligation: "tune.I1"`. These are ExUnit conventions. No Covenant runtime is required. |
 | `performance` | Separate passing ExUnit tests under `test/perf` carry `:load` and `:bench`. A single test with both tags cannot satisfy either requirement. | Keep the workload, correctness assertions and timing limits in the package tests. Plumbline verifies the results. It cannot judge whether a limit is useful. |
 
 For the four execution steps, Plumbline runs a test process with seed 0.

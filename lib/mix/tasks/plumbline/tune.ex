@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Plumbline.Tune do
   @shortdoc "Report objective measurements for a coding agent"
   @moduledoc """
-  Run `mix plumbline.tune --agent` for the pilot objectives. Use `--only STEP`
+  Run `mix plumbline.tune --agent` for the project's objectives. Use `--only STEP`
   to focus on one objective, `--challenge PATH` for the visible lookup challenge,
   and `--against PATH` to compare with an explicit JSON report. No files are saved.
   """

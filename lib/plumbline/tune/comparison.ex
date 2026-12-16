@@ -1,7 +1,7 @@
 defmodule Plumbline.Tune.Comparison do
   @moduledoc "Compare explicit reports in memory. A changed test can itself be the subject of a challenge."
 
-  @identity ~w(id order dimension metric unit direction target required)
+  @identity ~w(id order dimension metric unit direction target required preserve)
   @inputs ~w(project policy toolchain fixtures challenge)
   @excluded ~w(excluded skip)
 
@@ -33,7 +33,9 @@ defmodule Plumbline.Tune.Comparison do
 
     objectives =
       for row <- report["objectives"] do
-        compare_row(row, previous[row["id"]], changes, verifiers, snapshot == report["snapshot"])
+        row
+        |> compare_row(previous[row["id"]], changes, verifiers, snapshot == report["snapshot"])
+        |> preserve()
       end
 
     comparable = Enum.all?(objectives, &(&1["incomparable"] == []))
@@ -44,9 +46,7 @@ defmodule Plumbline.Tune.Comparison do
       "status" => if(comparable, do: "comparable", else: "incomparable")
     }
 
-    %{report | "objectives" => objectives}
-    |> Map.put("comparison", comparison)
-    |> check_conflicts()
+    Map.merge(report, %{"objectives" => objectives, "comparison" => comparison})
   end
 
   def compare(_, _), do: Mix.raise("Expected a version 1 Plumbline baseline report.")
@@ -86,6 +86,19 @@ defmodule Plumbline.Tune.Comparison do
       true ->
         nil
     end
+  end
+
+  defp case_changes(%{"preserve" => "passing_cases"} = row, previous) do
+    before = previous["evidence"]["cases"]
+    current = row["evidence"]["cases"]
+    old = Map.new(before, &{&1["id"], &1["status"]})
+
+    transitions =
+      for item <- current, id = item["id"], from = old[id], from != item["status"] do
+        %{"id" => id, "from" => from, "to" => item["status"]}
+      end
+
+    Map.put(changes(current, before), "transitions", transitions)
   end
 
   defp case_changes(row, previous),
@@ -142,9 +155,20 @@ defmodule Plumbline.Tune.Comparison do
 
   defp delta(row, _, reasons, false), do: Map.put(row, "incomparable", reasons)
 
-  defp check_conflicts(%{"scope" => "all"} = report) do
-    %{report | "complete" => Enum.all?(report["objectives"], &(&1["status"] == "pass"))}
+  defp preserve(%{"preserve" => nil} = row), do: row
+
+  defp preserve(%{"incomparable" => []} = row) do
+    ids = regressions(row)
+    status = if ids == [], do: "pass", else: "fail"
+    Map.put(row, "preservation", %{"status" => status, "regressions" => ids})
   end
 
-  defp check_conflicts(report), do: report
+  defp preserve(row),
+    do: Map.put(row, "preservation", %{"status" => "unverified", "regressions" => nil})
+
+  defp regressions(%{"preserve" => "no_new_findings"} = row), do: row["findings"]["added"]
+
+  defp regressions(%{"preserve" => "passing_cases"} = row) do
+    for %{"id" => id, "from" => "pass"} <- row["cases"]["transitions"], do: id
+  end
 end

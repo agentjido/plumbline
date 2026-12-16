@@ -30,7 +30,22 @@ defmodule Plumbline.Catalog do
   def revisions(plan) do
     providers = for {key, _, check} <- plan, check != nil, do: provider(key)
 
-    for mod <- Enum.uniq([__MODULE__, Standards | providers]) do
+    proofs =
+      if Plugins.Practice in providers do
+        [
+          Plumbline.Behavior,
+          Plumbline.Standard.Requirement,
+          Plumbline.TestEvents,
+          Plumbline.TestEvents.All,
+          Plugins.Obligations,
+          Plugins.TestEvidence,
+          Plugins.Inventory
+        ]
+      else
+        []
+      end
+
+    for mod <- Enum.uniq([__MODULE__, Standards | providers] ++ proofs) do
       {mod, if(Code.ensure_loaded?(mod), do: mod.module_info(:md5))}
     end
   end

@@ -17,16 +17,20 @@ layer. It records the Elixir QA ideas, the evidence each layer needs, and
 the order for trying a check in Plumbline and an isolated consumer. Update
 the note when an experiment becomes a supported check.
 
-Treat `plumbline.lock` as a maintainer decision. Agents can run
-`mix plumbline.climb --propose` to prepare a proposal under `cover/`. Leave approval
-and replacement of the accepted lock to the maintainer. Keep local
-measurements separate from approval.
+Treat `test/plumbline/standard.lock` as a maintainer decision. Use
+`mix plumbline.lock` to preview the proposed protection. Use
+`mix plumbline.lock --write` only when authorized to update the file for
+Git review. Local runs use the file immediately. Maintainers approve changes.
+CI can use `PLUMBLINE_BASE_LOCK` to compare against an independent copy of
+the approved lock.
 
 Check the API line separately at every standard. CI runs the contracts even
 with coverage off. For `api`, read the diff with `mix test test/plumbline`.
 For `standard.lock`, restore the required checks or fix the reported gaps.
-For `api.lock`, review changes under `test/plumbline` against the approved
-files. Never regenerate tests to make a change pass.
+For `api.lock`, review changes to the public API tests in `test/plumbline/api/`.
+For `behavior.lock`, review `test/plumbline/standard.exs` and the files under
+`test/plumbline/behavior/` and `test/plumbline/fixtures/`. Never regenerate
+tests to make a change pass.
 
 With no lock, every enabled check is required. After approval, CI enforces
 the requirements through the approved standard, API contracts and standalone
@@ -35,7 +39,7 @@ standard, protected standard and first gap.
 
 Run `mix plumbline.ci` after each change. Read `mix plumbline --report`. If the
 preview shows stronger protection, propose it for review. Use
-`mix plumbline.climb --propose readable` for a specific standard.
+`mix plumbline.lock --through readable` to preview a specific standard.
 Keep higher checks on. A proposal never takes a repair slot.
 
 ## Keep the commands consistent
@@ -45,8 +49,8 @@ Keep higher checks on. A proposal never takes a repair slot.
 - `mix plumbline.ci` runs the checks. Use [Plumbline.Plan](lib/plumbline/plan.ex)
   for both commands. Use [Plumbline.Ladder](lib/plumbline/ladder.ex) to
   classify each result. Keep fixes out of CI.
-- `mix plumbline.climb` reads the same results as the report. Only
-  `--propose` writes a candidate. Never write the accepted lock.
+- `mix plumbline.climb` lists repairs from the last matching assessment.
+  `mix plumbline.lock` uses the same evidence. Only `--write` updates the lock.
 - `mix plumbline.fix` is planned. Only automate edits with explicit,
   deterministic rules. Leave ambiguous cases for review. Do not use a
   model to generate fixes.

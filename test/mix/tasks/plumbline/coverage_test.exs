@@ -9,7 +9,7 @@ defmodule Mix.Tasks.Plumbline.CoverageTest do
              Coverage.run(["92.5"], fn "test", ["--cover" | filters] ->
                exclusions = Enum.chunk_every(filters, 2)
 
-               assert ["--exclude", "plumbline_api:test/plumbline/plumbline_test.exs"] in exclusions
+               assert ["--exclude", "plumbline_api:test/plumbline/api/plumbline_test.exs"] in exclusions
 
                refute ["--exclude", "plumbline_api:test/plumbline/ladder_test.exs"] in exclusions
                opts = Mix.Project.config()[:test_coverage]

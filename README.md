@@ -10,14 +10,14 @@ report. Coding agents get the same findings as JSON. You decide what to
 change and what to enforce in CI.
 
 [Install from GitHub](#install-from-github) · [Quality steps](#quality-steps) ·
-[Protect a public API](#mark-a-public-api) · [Configure checks](#override-defaults)
+[Define behavior](#define-required-behavior) · [Protect a public API](#mark-a-public-api) ·
+[Lock an improvement](#protect-an-improvement) · [Configure checks](#override-defaults)
 
 ## Measure an agent change
 
-The [LLMDB pilot](PLUMBLINE_PLAN.md#3-build-only-what-the-pilot-needs) uses
-an ordered [Elixir standard](lib/plumbline/standard.ex). Run it in a disposable
-consumer checkout. Compile the project first. Keep both reports outside the
-checkout.
+Plumbline uses an ordered [Elixir standard](lib/plumbline/standard.ex).
+The package supplies the behavior that its users depend on. Compile the
+project first. Keep the reports outside the checkout.
 
 ```sh
 export MIX_ENV=test
@@ -36,8 +36,89 @@ Use `--only tests` to save or compare the full test inventory. Other steps are
 `credo`, `obligations`, and `obligation_tests`. A focused run has
 `complete: null`. For `defect_detection`, supply the current result from the
 [visible lookup challenge](experiments/llmdb_lookup.exs) with `--challenge PATH`.
-The pilot measures only these objectives. Run `mix plumbline.ci` separately
-to check the project's approved requirements.
+With `--against`, read `preservation` separately from the absolute target.
+A new Credo finding fails `no_new_findings` even if the total decreases.
+For `passing_cases`, inspect `cases.transitions` to see which cases changed.
+An incompatible comparison gives no credit. Run `mix plumbline.ci` separately
+to enforce the approved requirements.
+
+## Define required behavior
+
+State each promise in `test/plumbline/standard.exs`. Use a literal list of
+[requirement structs](lib/plumbline/standard/requirement.ex). Each case
+gives an input condition and the expected result. For example, a catalog
+can require two different lookup modes.
+
+```elixir
+[
+  %Plumbline.Standard.Requirement{
+    id: "catalog.lookup.I1",
+    boundary: "Catalog.lookup/2",
+    must: "Resolve aliases only in alias mode.",
+    cases: %{
+      "exact" => "Reject the alias short.",
+      "alias" => "Resolve short to vendor/model:stable."
+    }
+  }
+]
+```
+
+To keep Mix from warning about the declaration file during test discovery,
+add `"test/plumbline/standard.exs"` to `:test_ignore_filters` in
+[the Mix project](mix.exs). Plumbline reads the declaration separately.
+
+Put one ExUnit test per case in `test/plumbline/behavior/lookup_test.exs`.
+Here the fixture provides a model with the alias `short`.
+
+```elixir
+defmodule Catalog.LookupTest do
+  use ExUnit.Case
+  @moduletag obligation: "catalog.lookup.I1"
+
+  @tag scenario: "exact"
+  test "exact lookup rejects the alias" do
+    assert {:error, :not_found} = Catalog.lookup("short", match: :exact)
+  end
+
+  @tag scenario: "alias"
+  test "alias lookup returns the canonical ID" do
+    assert {:ok, "vendor/model:stable"} = Catalog.lookup("short", match: :alias)
+  end
+end
+```
+
+```sh
+mix plumbline.tune --agent --only obligations
+mix plumbline.tune --agent --only obligation_tests
+mix plumbline --only obligations --agent
+```
+
+* `obligations` checks the written standard. IDs and scenario names are
+  nonempty strings without a slash or surrounding spaces. Plumbline joins
+  them into stable IDs such as `catalog.lookup.I1/exact`.
+* `obligation_tests` reports the expected result and the test that ran.
+  An assertion failure is a violation. Missing, duplicate, skipped,
+  excluded or invalid tests and exceptions leave conformance unverified.
+  The gap counts distinct obligations with at least one unresolved case.
+  A passing alias test cannot satisfy the exact case.
+* The third command runs both checks and exits with a failure if either
+  check fails or lacks evidence. CI activates this check automatically
+  when the declaration or behavior files exist. Any extra tests in this
+  directory must also match a declared case. Covenant declarations in
+  `test/contracts` keep their own IDs. Configured IDs add requirements.
+
+Keep shared fixtures under `test/plumbline/fixtures/`. A
+[lock proposal](#protect-an-improvement) can include a separate `behavior`
+digest of the declaration and all files under `test/plumbline/behavior/`
+and `test/plumbline/fixtures/`. Changes to approved
+files require maintainer review. Other helpers and external data are outside
+this digest. A passing check cannot establish that the specification is
+complete or that a test checks every part of the promise.
+
+Plumbline uses its own [local standard](test/plumbline/standard.exs) and
+[tagged tests](test/plumbline/behavior/standard_test.exs).
+See the [LLMDB examples](experiments/behavior_examples) for four executable
+cases and the [replay results](PLUMBLINE_PLAN.md#replay-the-missed-cases).
 
 ## Check a package
 
@@ -90,7 +171,7 @@ higher levels if the other results stay green.
 $ mix plumbline.climb --limit 1
 Protected  none
 Measured   Readable · 86.0% coverage
-Available  Readable · mix plumbline.climb --propose
+Available  Readable · mix plumbline.lock
 
 Next repairs (1 of 1)
   1. Tested · Raise coverage from 86.0% to at least 90%.
@@ -151,8 +232,11 @@ mix plumbline --report [--agent]       Read local evidence
 mix plumbline --only STEP [--agent]    Run a focused check
 mix plumbline.ci                       Fail on required findings
 mix plumbline.climb                    List repairs from local evidence
+mix plumbline.lock                     Preview the project lock
+mix plumbline.lock --write             Write the project lock for review
 
-Steps: coverage api examples usage_rules components obligations performance
+Built-in steps: coverage api examples usage_rules components obligations performance
+For a configured plugin with focused/3, use its module name.
 ```
 
 The default command reports quality failures without failing the shell.
@@ -189,7 +273,7 @@ lock, all enabled checks are required.
 | Independent | `:examples` | Opt in | At least one numbered lesson exists. Every lesson has a passing test tagged `:example`. |
 | Independent | `:usage_rules` | Opt in | `usage-rules.md` has a title and a populated section. The Mix package file list includes it. |
 | Independent | `:components` | Opt in | Each required component has a unique row, ownership text and a local documentation page in the `components.md` inventory. |
-| Independent | `:obligations` | Opt in | Each required ID exists. Every declared obligation has a written requirement and a passing test tagged with its ID. |
+| Independent | `:obligations` | Local behavior files or opt in | Each required ID exists. Every declared obligation and named case has passing evidence. |
 | Independent | `:performance` | Opt in | Separate tests tagged `:load` and `:bench` under `test/perf` pass their assertions. |
 | Independent | `:ex_dna` | Direct dependency | `mix ex_dna --max-clones 0` finds no duplicate blocks under the project settings. |
 | Independent | `:covenant` | Direct dependency | `mix covenant.check` verifies the active obligations against the contract tests. |
@@ -313,7 +397,7 @@ remain available for static checks under **Documented**.
 ## Mark a public API
 
 Choose the modules that callers depend on. Give each one a reviewed ExUnit
-contract under `test/plumbline/`. The `public_api` block marks the declarations
+contract under `test/plumbline/api/`. The `public_api` block marks the declarations
 that require review when they change. An agent can change private functions,
 move implementation code or replace an internal dependency while the contract
 and the behavior tests continue to pass.
@@ -333,13 +417,13 @@ after installing Plumbline in ReqLLM.
 mix plumbline.api.generate ReqLLM
 ```
 
-Review `test/plumbline/req_llm_test.exs` against the compatibility policy.
+Review `test/plumbline/api/req_llm_test.exs` against the compatibility policy.
 The generator reads the current compiled API. It cannot decide which changes
 the maintainer intended. This excerpt shows how the default arguments expose
 two arities for each call.
 
 ```elixir
-defmodule Plumbline.ReqLLMTest do
+defmodule Plumbline.Api.ReqLLMTest do
   use Plumbline.APICase, async: true
 
   public_api ReqLLM do
@@ -369,7 +453,7 @@ offline. Run the declaration test after the ordinary checks pass.
 ```sh
 export REQ_LLM_FIXTURES_MODE=replay REQ_LLM_BILLING_MODE=replay
 mix test test/contracts/v1_application_api_test.exs test/contracts/stream_contract_test.exs
-mix test test/plumbline/req_llm_test.exs
+mix test test/plumbline/api/req_llm_test.exs
 ```
 
 If a declaration changes, inspect the diff. Restore the expected API or
@@ -381,13 +465,13 @@ For `README.md` in ReqLLM, after adopting the contract:
 
 ```markdown
 The public API is defined by our [compatibility policy](guides/compatibility.md)
-and checked by [module contracts](test/plumbline/) and
+and checked by [module contracts](test/plumbline/api/) and
 [behavior tests](test/contracts/).
 ```
 
 For `AGENTS.md`:
 
-> Preserve the public API in `test/plumbline/` and the behavior in `test/contracts/`. You may refactor internals. Get maintainer approval before changing a public contract or its expected results.
+> Preserve the public API in `test/plumbline/api/` and the behavior in `test/contracts/`. You may refactor internals. Get maintainer approval before changing a public contract or its expected results.
 
 ## Current command reference
 
@@ -401,13 +485,13 @@ mix plumbline.api.generate MyPackage
 mix test test/plumbline
 mix plumbline.ci
 mix plumbline --report
-mix plumbline.climb --propose
+mix plumbline.lock
 ```
 
-For example, `test/plumbline/my_package_test.exs` can contain this contract.
+For example, `test/plumbline/api/my_package_test.exs` can contain this contract.
 
 ```elixir
-defmodule Plumbline.MyPackageTest do
+defmodule Plumbline.Api.MyPackageTest do
   use Plumbline.APICase, async: true
 
   public_api MyPackage do
@@ -446,30 +530,51 @@ and the API check failed. Run `mix test test/plumbline` to inspect the diff.
 An API failure blocks CI and proposals at every standard. It leaves the ladder
 measurement intact.
 
-See the tests for [Plumbline](test/plumbline/plumbline_test.exs),
-[Plumbline.Plugin](test/plumbline/plumbline/plugin_test.exs) and
-[Plumbline.APICase](test/plumbline/plumbline/api_case_test.exs).
+See the tests for [Plumbline](test/plumbline/api/plumbline_test.exs),
+[Plumbline.Plugin](test/plumbline/api/plumbline/plugin_test.exs) and
+[Plumbline.APICase](test/plumbline/api/plumbline/api_case_test.exs).
 
 ### Protect an improvement
 
-```sh
-mix plumbline.climb --propose           # Highest measured standard
-mix plumbline.climb --propose build     # Start with the build and any API contracts
-mix plumbline.climb --propose readable  # Include strict Credo
+Keep `test/plumbline/standard.lock` beside the local declaration
+`test/plumbline/standard.exs`. The lock records the minimum accepted
+standard, the coverage floor and any protected contract digests.
+
+```text
+test/plumbline/
+├── standard.exs    # Required behavior
+├── standard.lock   # Protection for CI
+├── api/            # Public API contracts
+├── behavior/       # Named case tests
+└── fixtures/       # Shared inputs for the cases
 ```
 
-Choose one form. The command uses the last matching assessment. It writes
-only `cover/plumbline.lock.next`. A maintainer reviews the proposal and can
-adopt it as `plumbline.lock` in the project root under version control.
+```sh
+mix plumbline.ci            # Measure the current checkout
+mix plumbline.lock          # Preview the highest measured standard
+mix plumbline.lock --write  # Write test/plumbline/standard.lock for Git review
+```
+
+Use `mix plumbline.lock --through readable` to preview a smaller step.
+Use `mix plumbline.lock --through readable --write` to write that proposal.
+Both commands use the last matching assessment. Each preview leaves files
+unchanged. A write takes effect locally at once. Review the file in Git
+before adopting it. Repeating the command with the same protection leaves
+the file unchanged.
+
+**For an existing root lock**, move `plumbline.lock` to
+`test/plumbline/standard.lock` before running Plumbline. If both files
+exist, compare them and keep the approved protection at the new path.
+The file format stays the same. Existing API tests can stay in place.
 
 A proposal can protect any standard from the approved one through the
 measured one. It must improve protection. On a first run, failures above
 the measured standard can cause CI to exit 1 and still permit a proposal.
-Stale results, a regression, a failed API contract or a failed standalone
-check block proposals.
+Stale results, a regression, a failed API or behavior contract, or a
+failed standalone check block proposals.
 
 For example, a package that meets `type_checked` with 94.90% coverage
-and no API tests gets this proposal.
+and no API or behavior contracts gets this proposal.
 
 ```text
 plumbline 1
@@ -480,18 +585,20 @@ coverage 94
 The first line identifies the file format. The second line names the last
 required standard. Starting with `tested`, the lock also protects coverage
 in whole percentage points. In this example 94.01% passes and 93.99% fails.
-A higher coverage floor or new API protection can strengthen the same standard.
+A higher coverage floor or new API or behavior protection can strengthen the same standard.
 
 **Protect the comparison itself.** By default, Plumbline reads the local lock.
 To catch a removed or weakened lock, a trusted CI job must supply a separate copy
 from the approved base revision.
 
 ```sh
-PLUMBLINE_BASE_LOCK=/path/to/approved/plumbline.lock mix plumbline.ci
+PLUMBLINE_BASE_LOCK=/path/to/approved/test/plumbline/standard.lock mix plumbline.ci
 ```
 
-Use that option after initial adoption. Missing or invalid trusted files fail the
-check. Keep the required job and its inputs under independent review.
+Use that option after initial adoption. The CI job supplies the base file.
+Plumbline does not fetch it from Git. A missing or invalid trusted file fails
+the check. The local lock must retain the approved contract digests and meet
+or exceed the approved standard and coverage floor.
 
 A proposal includes an `api` line if API tests exist. Its SHA-256
 digest covers the relative paths and exact contents of those files. After
@@ -499,7 +606,10 @@ approval, adding, editing, moving or deleting an API test fails CI. This also
 protects edits that skip a test. Other ExUnit files stay outside the digest.
 For a planned API change, a maintainer must review the test diff and the new
 digest in `Plumbline.report().api.digest` before updating the trusted baseline.
-The local proposal command cannot approve a changed contract.
+
+The `behavior` line protects `test/plumbline/standard.exs` and every file in
+`test/plumbline/behavior/`. It excludes the lock itself. Both contracts still
+require passing tests. The lock command cannot approve a changed contract.
 
 ### Elixir API
 
@@ -509,10 +619,12 @@ Call these functions from a Mix task or from `iex -S mix` in the package root.
 report = Plumbline.report()       # Read local evidence without running checks
 report.state                      # :unmeasured, :stale or :measured
 report.measured                   # Last standard met, e.g. :tested, or nil
-report.protected                  # Approved standard, e.g. :build, or nil
+report.protected                  # Standard in the local lock, e.g. :build, or nil
 report.standards                  # Ordered {id, title, issues} rows
 report.api.status                 # :none, :unprotected, :protected or :changed
 report.api.result                 # :unverified, :passed or :failed
+report.behavior.status            # :none, :unprotected, :protected or :changed
+report.behavior.result            # :unverified, :passed or :failed
 report.observations               # Raw metrics and findings by stable check ID
 report.plan                       # The resolved specifications used for this assessment
 report.next                       # First action shown by mix plumbline
@@ -533,7 +645,8 @@ A `Plumbline.review/2` callback sees only arguments and returns a process status
 Use `Plumbline.ci()` to include plugin environments, decoders and lock decisions.
 Keep specifications local. Human and agent output omit child environment values.
 
-Only the Mix command with `--propose` writes the candidate file.
+The `propose:` calls return the proposed text in memory. Only
+`mix plumbline.lock --write` writes the file.
 Use the same Mix environment locally and in CI. CI runs tests with `MIX_ENV=test`.
 
 ### Evidence and stale results

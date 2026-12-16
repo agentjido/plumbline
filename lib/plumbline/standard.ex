@@ -1,16 +1,17 @@
 defmodule Plumbline.Standard do
   @moduledoc """
-  Ordered objectives for the pilot. A step owns the target and unit.
+  Ordered objectives for an Elixir project. A step owns the target and unit.
   A measurement supplies facts only. The order never sets an edit priority.
   """
 
   alias Plumbline.Contract.Observation
   alias Plumbline.Plan
+  alias Plumbline.Plugins.Obligations
 
   defmodule Step do
     @moduledoc "A single objective, in its own units, with optional required identities."
     @enforce_keys [:id, :dimension, :metric, :unit]
-    defstruct @enforce_keys ++ [direction: :minimize, target: 0, required: []]
+    defstruct @enforce_keys ++ [direction: :minimize, target: 0, required: [], preserve: nil]
 
     @type t :: %__MODULE__{
             id: atom(),
@@ -19,26 +20,44 @@ defmodule Plumbline.Standard do
             unit: atom(),
             direction: :minimize | :maximize,
             target: number(),
-            required: [String.t()]
+            required: [String.t()],
+            preserve: :no_new_findings | :passing_cases | nil
           }
   end
 
-  @enforce_keys [:id, :version, :steps]
+  @enforce_keys [:id, :version, :steps, :obligations]
   defstruct @enforce_keys
-  @type t :: %__MODULE__{id: atom(), version: String.t(), steps: [Step.t()]}
 
-  @doc "Resolve the pilot from the project's required obligations and the visible challenge."
-  @spec pilot(Plan.t(), boolean()) :: t()
-  def pilot(plan, challenge? \\ false) do
+  @type t :: %__MODULE__{
+          id: atom(),
+          version: String.t(),
+          steps: [Step.t()],
+          obligations: Obligations.t()
+        }
+
+  @doc "Resolve the standard from package declarations, required IDs and the visible challenge."
+  @spec for_project(Plan.t(), boolean()) :: t()
+  def for_project(plan, challenge? \\ false) do
     required =
       case List.keyfind(plan, :obligations, 0) do
         {_, _, %{settings: %{required: ids}}} -> Enum.sort(Enum.uniq(ids))
         _ -> []
       end
 
+    scope = Obligations.resolve(required)
+    required = Obligations.ids(scope)
+    scenarios = for r <- scope.requirements, name <- Map.keys(r.cases), do: r.id <> "/" <> name
+    proofs = Enum.sort(scope.covenants ++ scope.missing ++ scenarios)
+
     steps = [
       %Step{id: :tests, dimension: :implementation, metric: :failures, unit: :tests},
-      %Step{id: :credo, dimension: :implementation, metric: :findings, unit: :findings},
+      %Step{
+        id: :credo,
+        dimension: :implementation,
+        metric: :findings,
+        unit: :findings,
+        preserve: :no_new_findings
+      },
       %Step{
         id: :obligations,
         dimension: :specification,
@@ -51,11 +70,17 @@ defmodule Plumbline.Standard do
         dimension: :conformance,
         metric: :missing,
         unit: :obligations,
-        required: required
+        required: proofs,
+        preserve: :passing_cases
       }
     ]
 
-    %__MODULE__{id: :llmdb_pilot, version: "1.0.0", steps: steps ++ challenges(challenge?)}
+    %__MODULE__{
+      id: :elixir,
+      version: "2.0.0",
+      steps: steps ++ challenges(challenge?),
+      obligations: scope
+    }
   end
 
   defp challenges(false), do: []
@@ -89,9 +114,10 @@ defmodule Plumbline.Standard do
       "direction" => to_string(step.direction),
       "target" => step.target,
       "required" => step.required,
+      "preserve" => if(step.preserve, do: to_string(step.preserve)),
       "current" => value,
       "gap" => gap,
-      "status" => verdict(observation, gap),
+      "status" => verdict(step, observation, gap),
       "baseline" => nil,
       "delta" => nil,
       "evidence" => evidence
@@ -102,12 +128,22 @@ defmodule Plumbline.Standard do
   defp gap(%{direction: :minimize, target: target}, value), do: max(value - target, 0)
   defp gap(%{direction: :maximize, target: target}, value), do: max(target - value, 0)
 
-  defp verdict(%{status: :complete}, gap) when gap == 0, do: "pass"
-  defp verdict(%{status: :complete}, gap) when is_number(gap), do: "fail"
+  defp verdict(step, %{status: :complete, cases: cases}, gap) when gap == 0 do
+    identities =
+      for item <- cases, item["status"] in ~w(pass declared detected) do
+        if step.id == :obligation_tests and is_nil(item["test_id"]),
+          do: item["obligation"],
+          else: item["id"]
+      end
 
-  defp verdict(%{status: :partial, cases: cases}, _) do
+    if step.required -- identities == [], do: "pass", else: "unverified"
+  end
+
+  defp verdict(_, %{status: :complete}, gap) when is_number(gap), do: "fail"
+
+  defp verdict(_, %{status: :partial, cases: cases}, _) do
     if Enum.any?(cases, &(&1["status"] == "fail")), do: "fail", else: "unverified"
   end
 
-  defp verdict(_, _), do: "unverified"
+  defp verdict(_, _, _), do: "unverified"
 end

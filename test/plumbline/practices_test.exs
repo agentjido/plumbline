@@ -192,15 +192,24 @@ defmodule Plumbline.PracticesTest do
 
   defp events(rows, status \\ 0) do
     fn "mix", ["test" | args], opts ->
-      assert "Plumbline.TestEvents" in args
+      all = "Plumbline.TestEvents.All" in args
+      assert all or "Plumbline.TestEvents" in args
       assert {"MIX_ENV", "test"} in opts[:env]
 
-      {Enum.map_join(rows, "\n", fn row ->
-         "PLUMBLINE_TEST " <>
-           JSON.encode!(
-             Map.merge(%{file: "test/demo.exs", line: 1, name: "demo", status: "pass"}, row)
-           )
-       end), status}
+      records =
+        Enum.map_join(rows, "\n", fn row ->
+          "PLUMBLINE_TEST " <>
+            JSON.encode!(
+              Map.merge(
+                %{id: "Demo.test", file: "test/demo.exs", line: 1, name: "demo", status: "pass"},
+                row
+              )
+            )
+        end)
+
+      if all,
+        do: {records <> "\nPLUMBLINE_SUITE #{length(rows)}", status},
+        else: {records, status}
     end
   end
 end

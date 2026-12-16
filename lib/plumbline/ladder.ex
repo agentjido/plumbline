@@ -12,9 +12,20 @@ defmodule Plumbline.Ladder do
 
   @type report :: Report.t()
 
-  @doc "Classify the same observations for a fresh run or a saved assessment."
+  @doc "Assess observations without behavior files. A protected digest still requires them."
   @spec evaluate(Plan.t(), Evidence.measurement(), Lock.t() | nil, API.contracts()) :: report()
-  def evaluate(plan, {state, rows}, lock, contracts) do
+  def evaluate(plan, measurement, lock, api),
+    do: evaluate(plan, measurement, lock, api, API.contracts(lock[:behavior], []))
+
+  @doc "Classify the same observations for a fresh run or a saved assessment."
+  @spec evaluate(
+          Plan.t(),
+          Evidence.measurement(),
+          Lock.t() | nil,
+          API.contracts(),
+          API.contracts()
+        ) :: report()
+  def evaluate(plan, {state, rows}, lock, api, behavior) do
     {results, history} = if state == :measured, do: {rows, []}, else: {[], rows}
     observations = Map.new(results, &{&1.id, &1})
     failed = for row <- results, row.exit_code != 0, do: row.id
@@ -30,11 +41,17 @@ defmodule Plumbline.Ladder do
         {key, status(entries[key], observations[to_string(key)])}
       end
 
-    api = Map.put(contracts, :result, api_result(Keyword.fetch!(statuses, :api)))
-    failures = required |> protect(state, protected, measured) |> protect_api(api, state)
+    api = Map.put(api, :result, result(Keyword.fetch!(statuses, :api)))
+    behavior = Map.put(behavior, :result, result(Keyword.fetch!(statuses, :obligations)))
+
+    failures =
+      protect(required, state, protected, measured) ++
+        contract_failures(api, state, "api.lock", "api") ++
+        contract_failures(behavior, state, "behavior.lock", "obligations")
 
     %{
       api: api,
+      behavior: behavior,
       practices: statuses,
       plan: plan,
       state: state,
@@ -54,16 +71,16 @@ defmodule Plumbline.Ladder do
   defp status({_, %Spec{}}, _), do: :fail
   defp status(_, _), do: :off
 
-  defp api_result(:pass), do: :passed
-  defp api_result(:fail), do: :failed
-  defp api_result(_), do: :unverified
+  defp result(:pass), do: :passed
+  defp result(:fail), do: :failed
+  defp result(_), do: :unverified
 
-  defp protect_api(failed, %{status: :changed}, _), do: failed ++ ["api.lock"]
+  defp contract_failures(%{status: :changed}, _, lock, _), do: [lock]
 
-  defp protect_api(failed, %{status: :protected, result: :unverified}, :measured),
-    do: failed ++ ["api"]
+  defp contract_failures(%{status: :protected, result: :unverified}, :measured, _, check),
+    do: [check]
 
-  defp protect_api(failed, _, _), do: failed
+  defp contract_failures(_, _, _, _), do: []
 
   defp gap(key, entry, result, floor) do
     provider = Catalog.provider(key)

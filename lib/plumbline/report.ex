@@ -1,5 +1,5 @@
 defmodule Plumbline.Report do
-  @moduledoc "Present an assessment in the public report shape, including independent API protection."
+  @moduledoc "Present an assessment with independent API and behavior protection."
 
   alias Plumbline.API
   alias Plumbline.Catalog
@@ -12,6 +12,7 @@ defmodule Plumbline.Report do
   @type t :: %{
           optional(:previous_coverage) => number(),
           api: API.contracts(),
+          behavior: API.contracts(),
           observations: %{String.t() => Observation.result()},
           plan: Plan.t(),
           practices: [map()],
@@ -107,9 +108,9 @@ defmodule Plumbline.Report do
   @doc "Return the original agent fields and normalized, source-specific observations."
   @spec agent(t()) :: map()
   def agent(report) do
-    report
-    |> Map.take([:state, :measured, :coverage, :advisories, :failures, :next, :observations])
-    |> Map.put(:steps, report.practices)
+    keys = [:state, :measured, :coverage, :advisories, :failures, :next, :observations]
+    keys = if report.behavior.status == :none, do: keys, else: [:behavior | keys]
+    report |> Map.take(keys) |> Map.put(:steps, report.practices)
   end
 
   defp practices(statuses) do
@@ -135,12 +136,18 @@ defmodule Plumbline.Report do
     "Protected  #{protection(report)}#{coverage(report.floor)}\nMeasured   #{measured(report)}"
   end
 
-  @doc "Name the accepted standard and any independent API protection."
+  @doc "Name the accepted standard and any independent contract protection."
   @spec protection(t()) :: String.t()
-  def protection(report),
-    do: standard_name(report.protected, report.api.status in [:protected, :changed])
+  def protection(report) do
+    api = report.api.status in [:protected, :changed]
+    behavior = report.behavior.status in [:protected, :changed]
+    standard_name(report.protected, api, behavior)
+  end
 
-  defp standard_name(id, api), do: Standards.title(id) <> if(api, do: " + API", else: "")
+  defp standard_name(id, api, behavior) do
+    Standards.title(id) <>
+      if(api, do: " + API", else: "") <> if(behavior, do: " + Behavior", else: "")
+  end
 
   defp measured(%{state: :measured} = report),
     do: Standards.title(report.measured) <> coverage(report.coverage)
@@ -152,10 +159,10 @@ defmodule Plumbline.Report do
   def available(report) do
     case Lock.candidate(report) do
       {:ok, lock} ->
-        summary = standard_name(lock.through, lock[:api]) <> coverage(lock.floor)
-        "Available  #{summary} · mix plumbline.climb --propose"
+        summary = standard_name(lock.through, lock[:api], lock[:behavior]) <> coverage(lock.floor)
+        "Available  #{summary} · mix plumbline.lock"
 
-      {:error, _} ->
+      {status, _} when status in [:unchanged, :error] ->
         "Available  none"
     end
   end

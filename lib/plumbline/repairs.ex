@@ -13,15 +13,17 @@ defmodule Plumbline.Repairs do
   def actions_for(%{findings: findings}, fallback, _),
     do: Enum.uniq(Enum.map(findings, &(&1["repair"] || fallback)))
 
-  @doc "Prioritize API and standalone checks before standard and practice repairs."
+  @doc "Prioritize contract and standalone checks before standard and practice repairs."
   @spec suggestions(map()) :: [String.t()]
   def suggestions(report), do: report |> actions() |> Enum.uniq()
 
-  defp actions(%{state: state, api: %{status: :changed} = api}) when state != :measured,
-    do: api_actions(api)
-
-  defp actions(%{state: state}) when state != :measured,
-    do: ["Run mix plumbline.ci to measure this revision."]
+  defp actions(%{state: state} = report) when state != :measured do
+    cond do
+      report.api.status == :changed -> api_actions(report.api)
+      report.behavior.status == :changed -> behavior_actions(report.behavior)
+      true -> ["Run mix plumbline.ci to measure this revision."]
+    end
+  end
 
   defp actions(report) do
     repairs =
@@ -34,7 +36,8 @@ defmodule Plumbline.Repairs do
           step != "api",
           do: "Inspect #{step} with #{run}."
 
-    api_actions(report.api) ++ plugin_actions(report) ++ repairs ++ steps
+    api_actions(report.api) ++
+      behavior_actions(report.behavior) ++ plugin_actions(report) ++ repairs ++ steps
   end
 
   defp api_actions(%{status: :changed}), do: ["Restore the approved API tests or request review."]
@@ -45,12 +48,22 @@ defmodule Plumbline.Repairs do
   defp api_actions(%{result: :failed}), do: ["Review the API diff with mix test test/plumbline."]
   defp api_actions(_), do: []
 
+  @doc "Explain a behavior lock failure even when the obligations check did not run."
+  @spec behavior_actions(Plumbline.API.contracts()) :: [String.t()]
+  def behavior_actions(%{status: :changed}),
+    do: ["Restore the approved behavior files or request maintainer review."]
+
+  def behavior_actions(%{status: :protected, result: :unverified}),
+    do: ["Restore the obligations check and run mix plumbline.ci."]
+
+  def behavior_actions(_), do: []
+
   defp plugin_actions(report) do
     steps = Enum.map(report.practices, & &1.step)
 
     for name <- report.failures,
         name not in steps,
-        name not in ~w(api.lock standard.lock),
+        name not in ~w(api.lock behavior.lock standard.lock),
         is_nil(Standards.owner(name)),
         action <- actions_for(report.observations[name], plugin_action(name), nil),
         do: action
