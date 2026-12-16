@@ -89,6 +89,115 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   end
 
   test "CI enforces the compiled API at Build without running the coverage suite", %{tmp_dir: dir} do
+    {source, body} = api_project(dir)
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert {proposal, 0} = mix(dir, ["plumbline.climb", "--propose"])
+    assert proposal =~ "through build\napi "
+    File.cp!(Path.join(dir, "cover/plumbline.lock.next"), Path.join(dir, "plumbline.lock"))
+    File.write!(source, String.replace(body, "integer()", "number()"))
+
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "Public API changed for PublicProbe"
+    assert failure =~ "failed checks: api"
+    assert {report, 0} = mix(dir, ["plumbline", "--report"])
+    assert report =~ "Measured   Build"
+    assert report =~ "Protected  Build + API"
+    assert report =~ "API tests  1 · protected · failed"
+    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+
+    File.write!(source, body)
+    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
+    test_source = File.read!(path)
+
+    File.write!(
+      path,
+      String.replace(
+        test_source,
+        "public_api PublicProbe",
+        "@tag :skip\n  public_api PublicProbe"
+      )
+    )
+
+    assert {skipped, 1} = mix(dir, "plumbline.ci")
+    assert skipped =~ "Run every public_api test"
+    assert skipped =~ "failed checks: api, api.lock"
+  end
+
+  test "two contracts in one file cannot satisfy a different file", %{tmp_dir: dir} do
+    api_project(dir)
+    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
+    second = String.replace(File.read!(path), "PublicProbeTest", "SecondProbeTest")
+    File.write!(path, second, [:append])
+    missing = "test/plumbline/empty_test.exs"
+    File.write!(Path.join(dir, missing), "defmodule EmptyTest do\n  use Plumbline.APICase\nend")
+
+    for task <- ["plumbline.ci", ["plumbline", "--only", "api"]] do
+      assert {failure, 1} = mix(dir, task)
+      assert failure =~ "missing passing test #{missing}"
+    end
+
+    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+  end
+
+  test "a malformed API contract blocks CI and proposals even with coverage off", %{tmp_dir: dir} do
+    api_project(dir)
+    path = "test/plumbline/invalid_test.exs"
+    File.write!(Path.join(dir, path), "defmodule InvalidTest do\n  use Plumbline.APICase\n")
+
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "#{path}:1 invalid API contract"
+    assert failure =~ "failed checks: api"
+    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
+    assert {json, 1} = mix(dir, ["plumbline", "--only", "api", "--agent"])
+    assert json =~ "#{path}:1 invalid API contract"
+  end
+
+  test "API requirements use the compiled module behind an alias", %{tmp_dir: dir} do
+    api_project(dir)
+    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
+    config = Path.join(dir, ".plumbline.exs")
+    original = File.read!(config)
+
+    File.write!(
+      path,
+      String.replace(
+        File.read!(path),
+        "public_api PublicProbe",
+        "alias PublicProbe, as: Demo\n  public_api Demo"
+      )
+    )
+
+    File.write!(config, "[api: [enabled: true, required: [\"Demo\"]]] ++ " <> original)
+
+    for task <- ["plumbline.ci", ["plumbline", "--only", "api"]] do
+      assert {failure, 1} = mix(dir, task)
+      assert failure =~ "missing passing test Demo"
+    end
+
+    File.write!(config, "[api: [enabled: true, required: [\"PublicProbe\"]]] ++ " <> original)
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert {_, 0} = mix(dir, ["plumbline", "--only", "api"])
+  end
+
+  test "ExUnit setup cannot substitute a different module for a contract", %{tmp_dir: dir} do
+    {source, body} = api_project(dir)
+
+    File.write!(
+      Path.join(dir, "lib/other_probe.ex"),
+      String.replace(body, "PublicProbe", "OtherProbe")
+    )
+
+    File.write!(source, String.replace(body, "integer()", "number()"))
+
+    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
+    setup = "setup do\n    %{plumbline_api_module: OtherProbe}\n  end"
+    File.write!(path, String.replace(File.read!(path), "public_api ", setup <> "\n  public_api "))
+
+    assert {output, 1} = mix(dir, "plumbline.ci")
+    assert output =~ "Public API changed for PublicProbe"
+  end
+
+  defp api_project(dir) do
     File.mkdir_p!(Path.join(dir, "lib"))
     File.mkdir_p!(Path.join(dir, "test/plumbline"))
 
@@ -126,37 +235,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     end
     """)
 
-    assert {_, 0} = mix(dir, "plumbline.ci")
-    assert {proposal, 0} = mix(dir, ["plumbline.climb", "--propose"])
-    assert proposal =~ "through build\napi "
-    File.cp!(Path.join(dir, "cover/plumbline.lock.next"), Path.join(dir, "plumbline.lock"))
-    File.write!(source, String.replace(body, "integer()", "number()"))
-
-    assert {failure, 1} = mix(dir, "plumbline.ci")
-    assert failure =~ "Public API changed for PublicProbe"
-    assert failure =~ "failed checks: api"
-    assert {report, 0} = mix(dir, ["plumbline", "--report"])
-    assert report =~ "Measured   Build"
-    assert report =~ "Protected  Build + API"
-    assert report =~ "API tests  1 · protected · failed"
-    assert {_, 1} = mix(dir, ["plumbline.climb", "--propose"])
-
-    File.write!(source, body)
-    path = Path.join(dir, "test/plumbline/public_probe_test.exs")
-    test_source = File.read!(path)
-
-    File.write!(
-      path,
-      String.replace(
-        test_source,
-        "public_api PublicProbe",
-        "@tag :skip\n  public_api PublicProbe"
-      )
-    )
-
-    assert {skipped, 1} = mix(dir, "plumbline.ci")
-    assert skipped =~ "Run every public_api test"
-    assert skipped =~ "failed checks: api, api.lock"
+    {source, body}
   end
 
   test "CI runs coverage in test and forwards the selected Credo checks", %{tmp_dir: dir} do

@@ -19,14 +19,15 @@ defmodule Plumbline.APICase do
   @spec public_api(Macro.t(), keyword()) :: Macro.t()
   defmacro public_api(module, do: block) do
     name = Macro.to_string(module)
+    resolved = Macro.expand(module, __CALLER__)
     expected = Macro.to_string(block)
     path = Path.relative_to_cwd(__CALLER__.file)
 
     quote do
-      @tag plumbline_api: unquote(path)
+      @tag plumbline_api: unquote(path), plumbline_api_module: unquote(resolved)
 
       test unquote("public API of #{name}") do
-        changes = Plumbline.APICase.diff(unquote(module), unquote(expected))
+        changes = Plumbline.APICase.diff(unquote(resolved), unquote(expected))
 
         if changes != [] do
           flunk(unquote("Public API changed for #{name}\n") <> Enum.join(changes, "\n"))

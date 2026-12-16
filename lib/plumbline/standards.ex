@@ -18,6 +18,13 @@ defmodule Plumbline.Standards do
   @spec practices() :: keyword(String.t())
   def practices, do: @practices
 
+  @tools [
+    {:ex_dna, "ex_dna", "Inspect duplicate blocks with mix ex_dna --max-clones 0."},
+    {:covenant, "covenant.check",
+     "Trace missing or failing obligation IDs with mix covenant.check."},
+    {:reach, "reach.check", "Inspect forbidden dependencies with mix reach.check --arch."}
+  ]
+
   @ordered [
     {:build, "Build",
      [
@@ -59,15 +66,19 @@ defmodule Plumbline.Standards do
              %{id: id, title: title, checks: checks}
            end)
   @keys for entry <- @entries, {key, _, _} <- entry.checks, uniq: true, do: key
+  @tasks Map.new(Enum.flat_map(@entries, & &1.checks) ++ @tools, fn {key, task, _} ->
+           {key, task}
+         end)
   @owners for entry <- @entries, {_, task, _} <- entry.checks, into: %{}, do: {task, entry.id}
   @names Map.new(@entries, &{Atom.to_string(&1.id), &1.id})
   @titles Map.new(@entries, &{&1.id, &1.title})
   @order @entries |> Enum.map(& &1.id) |> Enum.with_index() |> Map.new()
 
+  @type check :: {atom(), String.t(), String.t()}
   @type entry :: %{
           id: atom(),
           title: String.t(),
-          checks: [{atom(), String.t(), String.t()}]
+          checks: [check()]
         }
 
   @doc "Return the standards in the order a package must meet them."
@@ -77,6 +88,19 @@ defmodule Plumbline.Standards do
   @doc "Return each built-in plugin once in standard order."
   @spec keys() :: [atom()]
   def keys, do: @keys
+
+  @doc "List standalone tools in discovery order, outside the cumulative standards."
+  @spec tools() :: [check()]
+  def tools, do: @tools
+
+  @doc "Return the stable task ID for a plan key. External checks keep their module name."
+  @spec task(atom()) :: String.t()
+  def task(key) do
+    case Atom.to_string(key) do
+      "Elixir." <> _ -> inspect(key)
+      name -> Map.get(@tasks, key, name)
+    end
+  end
 
   @doc "Resolve a stable name without creating atoms from user input."
   @spec resolve(String.t() | atom()) :: atom() | nil

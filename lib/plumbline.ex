@@ -1,6 +1,7 @@
 defmodule Plumbline do
   @moduledoc "Measure the quality of a Mix project and protect its progress."
 
+  alias Plumbline.API
   alias Plumbline.Climb
   alias Plumbline.Evidence
   alias Plumbline.Ladder
@@ -8,14 +9,14 @@ defmodule Plumbline do
   alias Plumbline.Plan
   alias Plumbline.Plugin
   alias Plumbline.Runner
-  alias Plumbline.Standards
 
   @doc "Read the current plan and the last matching CI evidence without running checks."
   @spec report() :: Ladder.report()
   def report do
     plan = Plan.current()
     {measurement, doctor} = Evidence.read(plan)
-    Ladder.assess(plan, measurement, Lock.read(), doctor)
+    lock = Lock.read()
+    Ladder.assess(plan, measurement, lock, doctor, API.contracts(lock[:api]))
   end
 
   @doc "Measure all enabled checks. Return blocking failures and advisory findings separately."
@@ -42,19 +43,12 @@ defmodule Plumbline do
   @doc "Run every enabled check and return the names of the checks that failed."
   @spec review(([String.t()] -> non_neg_integer()), Plan.t()) :: [String.t()]
   def review(run, plan \\ Plan.current()) do
-    for {args, _} <- commands(plan), run.(args) != 0, do: name(args)
+    for item <- Plan.executions(plan), run.(item.args) != 0, do: item.id
   end
 
   @doc "Return the check name for a Mix command."
   @spec name(nonempty_list(String.t())) :: String.t()
-  def name(["credo" | _] = args) do
-    if args == extra_credo_args(), do: "credo.extra", else: "credo"
-  end
-
-  def name(["plumbline.step", step | _]), do: step
-  def name(["plumbline.api.check" | _]), do: "api"
-  def name(["plumbline.coverage", _]), do: "coverage"
-  def name([name | _]), do: name
+  defdelegate name(args), to: Plan
 
   @doc "Return the commands and standards that apply to this project."
   @spec checks() :: [Plugin.command()]
@@ -62,24 +56,10 @@ defmodule Plumbline do
 
   @doc "Return the baseline plus a specific selection of plugins for a standalone preview."
   @spec checks([atom()]) :: [Plugin.command()]
-  def checks(plugins), do: commands(preview(plugins))
+  def checks(plugins), do: commands(Plan.preview(plugins))
 
   defp commands(plan) do
-    tasks = for {_, _, {_, _} = task} <- plan, do: task
-    packs = for {_, _, {:credo, app, checks}} <- plan, do: "#{app} (#{length(checks)})"
-
-    case packs do
-      [] ->
-        tasks
-
-      _ ->
-        [{extra_credo_args(), Enum.join(packs, ", ")} | tasks]
-    end
-  end
-
-  defp extra_credo_args do
-    path = Application.app_dir(:plumbline, "priv/credo.exs")
-    ["credo", "--strict", "--format", "oneline", "--config-file", path]
+    for item <- Plan.executions(plan), do: {item.args, item.description}
   end
 
   @doc "Build the selected Credo rules for the separate strict pass."
@@ -88,33 +68,9 @@ defmodule Plumbline do
 
   @doc "Build rules from a specific selection of plugins."
   @spec credo_rules([atom()]) :: [{module(), keyword()}]
-  def credo_rules(plugins), do: rules_for(preview(plugins))
+  def credo_rules(plugins), do: rules_for(Plan.preview(plugins))
 
   @doc "Validate and deduplicate the Credo modules selected by the effective plan."
   @spec rules_for(Plan.t()) :: [{module(), keyword()}]
-  def rules_for(plan) do
-    for {_, _, {:credo, app, checks}} <- plan, check <- checks, uniq: true do
-      unless Code.ensure_loaded?(check) and function_exported?(check, :base_priority, 0) do
-        Mix.raise(
-          "Missing Credo check #{inspect(check)}. Add or update #{inspect(app)} in mix.exs."
-        )
-      end
-
-      # Credo assigns exit status zero to unknown categories such as :refactoring.
-      {check, exit_status: 1}
-    end
-  end
-
-  defp preview(plugins) when is_list(plugins) do
-    baseline =
-      Enum.map(
-        Standards.keys() -- [:format, :compile, :unused_deps, :package_rules, :inventory],
-        &Plugin.module/1
-      )
-
-    extra = plugins |> Enum.map(&Plugin.module/1) |> Enum.uniq()
-    for plugin <- (extra -- baseline) ++ baseline, do: {plugin, "preview", Plugin.resolve(plugin)}
-  end
-
-  defp preview(_), do: Mix.raise("Expected a list of Plumbline plugins.")
+  defdelegate rules_for(plan), to: Plan
 end

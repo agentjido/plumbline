@@ -1,33 +1,50 @@
 defmodule Mix.Tasks.Plumbline.Api.CheckTest do
   use ExUnit.Case
+  import ExUnit.CaptureIO
 
   alias Mix.Tasks.Plumbline.Api.Check
 
   @paths ~w(test/plumbline/one_test.exs test/plumbline/two_test.exs)
 
-  test "selects only API cases and restores the suite callbacks" do
+  test "selects only API cases and leaves the parent suite unchanged" do
     original = ExUnit.configuration()[:after_suite]
-    assert :ok == Check.run(@paths, suite(3, 1, 0))
+    output = capture_io(fn -> assert :ok == Check.run(@paths, suite(["pass", "pass"])) end)
+    assert output =~ "API contracts passed: 2"
     assert ExUnit.configuration()[:after_suite] == original
   end
 
-  test "rejects missing results, skipped tests and too few cases" do
+  test "rejects missing results, skipped tests and a failed suite" do
     assert_raise Mix.Error, ~r/through mix plumbline.ci/, fn -> Check.run([]) end
+    assert_raise Mix.Error, ~r/No API test result/, fn -> Check.run(@paths, suite([])) end
 
-    assert_raise Mix.Error, ~r/No API test result/, fn ->
-      Check.run(@paths, fn _, _ -> :ok end)
-    end
-
-    for run <- [suite(2, 0, 1), suite(2, 1, 0)] do
+    for run <- [suite(["pass", "skip"]), suite(["pass"]), suite(["pass", "pass"], 1)] do
       assert_raise Mix.Error, ~r/Run every public_api/, fn -> Check.run(@paths, run) end
     end
   end
 
-  defp suite(total, excluded, skipped) do
-    fn "test", ["--only", "plumbline_api" | paths] ->
+  defp suite(states, exit_code \\ 0) do
+    fn "mix",
+       [
+         "test",
+         "--seed",
+         "0",
+         "--formatter",
+         "Plumbline.TestEvents",
+         "--only",
+         "plumbline_api" | paths
+       ],
+       opts ->
       assert paths == @paths
-      [report | _] = ExUnit.configuration()[:after_suite]
-      report.(%{total: total, excluded: excluded, skipped: skipped})
+      assert {"MIX_ENV", "test"} in opts[:env]
+      assert {"PLUMBLINE_BASE_LOCK", nil} in opts[:env]
+
+      output =
+        Enum.map_join(Enum.zip(paths, states), "\n", fn {path, state} ->
+          "PLUMBLINE_TEST " <>
+            JSON.encode!(%{file: path, status: state, api_module: "Demo", name: "api", line: 1})
+        end)
+
+      {output, exit_code}
     end
   end
 end

@@ -15,6 +15,7 @@ defmodule Plumbline.TestEvents do
       file: Path.relative_to_cwd(tags.file),
       line: tags.line,
       name: to_string(test.name),
+      api_module: if(tags[:plumbline_api_module], do: inspect(tags.plumbline_api_module)),
       status: status(test.state),
       diff: api_diff(test.state),
       obligation: to_string(tags[:obligation]),

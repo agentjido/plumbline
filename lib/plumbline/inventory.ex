@@ -22,23 +22,23 @@ defmodule Plumbline.Inventory do
     end
   end
 
+  @doc "Return the local Markdown paths that the component check can read."
+  @spec component_pages() :: [Path.t()]
+  def component_pages do
+    for [_, path, _] <- component_rows(), local_page?(path), do: path
+  end
+
   @doc "Check only the component map and its required names."
   @spec components([String.t()]) :: [String.t()]
   def components(ids) do
-    rows =
-      Regex.scan(
-        ~r/^\|\s*\[`?([^`\]]+)`?\]\(([^)]+)\)\s*\|\s*([^|]*)\|/m,
-        read("components.md"),
-        capture: :all_but_first
-      )
-
+    rows = component_rows()
     names = Enum.map(rows, &hd/1)
     missing = for id <- Enum.uniq(ids) -- names, do: "component_missing #{id}"
     duplicates = for {id, n} <- Enum.frequencies(names), n > 1, do: "component_duplicate #{id}"
 
     invalid =
       for [id, path, owner] <- rows,
-          String.trim(owner) == "" or not local_page?(path),
+          String.trim(owner) == "" or not populated_page?(path),
           do: "component_entry #{id} check ownership and #{path}"
 
     if rows == [],
@@ -46,9 +46,21 @@ defmodule Plumbline.Inventory do
       else: missing ++ duplicates ++ invalid
   end
 
+  defp component_rows do
+    Regex.scan(
+      ~r/^\|\s*\[`?([^`\]]+)`?\]\(([^)]+)\)\s*\|\s*([^|]*)\|/m,
+      read("components.md"),
+      capture: :all_but_first
+    )
+  end
+
+  defp populated_page?(path) do
+    local_page?(path) and File.regular?(path) and String.trim(read(path)) != ""
+  end
+
   defp local_page?(path) do
     String.ends_with?(path, ".md") and Path.type(path) == :relative and
-      ".." not in Path.split(path) and File.regular?(path) and String.trim(read(path)) != ""
+      ".." not in Path.split(path)
   end
 
   defp covenants(required) do

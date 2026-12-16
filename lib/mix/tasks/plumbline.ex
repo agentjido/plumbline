@@ -2,6 +2,7 @@ defmodule Mix.Tasks.Plumbline do
   use Mix.Task
   alias Mix.Tasks.Plumbline.Step
   alias Plumbline.Climb
+  alias Plumbline.Plan
   alias Plumbline.Plugins.Coverage
   alias Plumbline.Standards
 
@@ -68,7 +69,7 @@ defmodule Mix.Tasks.Plumbline do
       "CI refs    #{references(aliases)}",
       "Detected   #{detected(project, deps)}",
       "Checks and settings",
-      Enum.map(report.plan, &describe(&1, report.protected))
+      Enum.map(report.plan, &describe(&1, report))
     ]
 
     lines |> List.flatten() |> Enum.join("\n") |> Mix.shell().info()
@@ -162,27 +163,31 @@ defmodule Mix.Tasks.Plumbline do
 
   defp describe({key, reason, nil}, _), do: "  off  #{label(key)} #{reason}"
 
-  defp describe({_, _, check} = entry, protected) do
-    name =
-      case check do
-        {:credo, _, _} -> "credo.extra"
-        {args, _} -> Plumbline.name(args)
-      end
+  defp describe(entry, report) do
+    role =
+      if Standards.advisory?(Plan.id(entry), report.protected), do: "advisory", else: "required"
 
-    role = if Standards.advisory?(name, protected), do: "advisory", else: "required"
-    "#{description(entry)} · #{role}"
+    "#{description(entry, report)} · #{role}"
   end
 
-  defp description({:coverage, reason, {_, policy}}),
-    do: "  on   #{label(:coverage)} #{policy} · #{reason} · #{Coverage.last_result()}"
+  defp description({:coverage, reason, {_, policy}}, report),
+    do: "  on   #{label(:coverage)} #{policy} · #{reason} · #{coverage_result(report)}"
 
-  defp description({key, reason, {:credo, _, [_]}}),
+  defp description({key, reason, {:credo, _, [_]}}, _),
     do: "  on   #{label(key)} 1 Credo rule · #{reason}"
 
-  defp description({key, reason, {:credo, _, rules}}),
+  defp description({key, reason, {:credo, _, rules}}, _),
     do: "  on   #{label(key)} #{length(rules)} Credo rules · #{reason}"
 
-  defp description({key, reason, {_, policy}}), do: "  on   #{label(key)} #{policy} · #{reason}"
+  defp description({key, reason, {_, policy}}, _),
+    do: "  on   #{label(key)} #{policy} · #{reason}"
+
+  defp coverage_result(%{state: :measured, coverage: nil}), do: "no local measurement"
+
+  defp coverage_result(%{state: :measured, coverage: pct}),
+    do: "last CI #{:erlang.float_to_binary(pct * 1.0, decimals: 2)}%"
+
+  defp coverage_result(_), do: Coverage.last_result()
 
   defp label(key), do: key |> inspect() |> String.trim_leading(":") |> String.pad_trailing(17)
 

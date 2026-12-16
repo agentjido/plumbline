@@ -9,6 +9,7 @@ defmodule Plumbline.Ladder do
   alias Plumbline.Plan
   alias Plumbline.Plugins.Xref
   alias Plumbline.Practices
+  alias Plumbline.Repairs
   alias Plumbline.Standards
 
   @type report :: %{
@@ -27,15 +28,21 @@ defmodule Plumbline.Ladder do
           suggestions: [String.t()]
         }
 
-  @doc "Evaluate the same plan against fresh or recorded CI measurements."
-  @spec assess(Plan.t(), {atom(), [String.t()], number() | nil}, Lock.t() | nil, [
-          String.t()
-        ]) :: report()
-  def assess(plan, {state, failed, pct}, lock, doctor \\ []) do
+  @type measurement :: {:measured | :stale | :unmeasured, [String.t()], number() | nil}
+
+  @doc "Evaluate a plan without API files. A lock that requires them still detects their absence."
+  @spec assess(Plan.t(), measurement(), Lock.t() | nil, [String.t()]) :: report()
+  def assess(plan, measurement, lock, doctor \\ []) do
+    assess(plan, measurement, lock, doctor, API.contracts(lock[:api], []))
+  end
+
+  @doc "Evaluate fresh or recorded measurements using the supplied API inspection."
+  @spec assess(Plan.t(), measurement(), Lock.t() | nil, [String.t()], API.contracts()) :: report()
+  def assess(plan, {state, failed, pct}, lock, doctor, contracts) do
     protected = lock[:through]
     floor = lock[:floor]
     checks = Map.new(plan, fn {name, _, check} -> {name, check} end)
-    api = Map.put(API.contracts(lock[:api]), :result, api_result(state, checks[:api], failed))
+    api = Map.put(contracts, :result, api_result(state, checks[:api], failed))
     inputs = %{checks: checks, plan: plan, failed: failed, pct: pct, floor: floor, doctor: doctor}
     steps = Enum.map(Standards.ordered(), &assess_standard(&1, state, inputs))
     measured = measured(steps, nil)
@@ -64,8 +71,9 @@ defmodule Plumbline.Ladder do
 
   defp assess_standard(entry, :measured, inputs) do
     problems =
-      for {key, task, repair} <- entry.checks,
-          problem <- issue(key, inputs) || repairs(task, repair, inputs),
+      for {key, task, _} = check <- entry.checks,
+          reason = issue(key, inputs) || if(task in inputs.failed, do: :failed),
+          problem <- Repairs.describe(check, reason, inputs.doctor),
           uniq: true do
         problem
       end
@@ -75,26 +83,17 @@ defmodule Plumbline.Ladder do
 
   defp assess_standard(entry, _, _), do: {entry.id, entry.title, :unknown}
 
-  defp repairs(task, repair, inputs) do
-    cond do
-      task not in inputs.failed -> []
-      task == "doctor" and inputs.doctor != [] -> inputs.doctor
-      true -> [repair]
-    end
-  end
-
   defp issue(:unused_deps, inputs) do
     if List.keyfind(inputs.plan, :unused_deps, 0) == {:unused_deps, ".plumbline.exs", nil},
-      do: ["Enable the unused dependency check."]
+      do: :disabled
   end
 
   defp issue(:xref, inputs) do
-    if inputs.checks[:xref] != Xref.check(),
-      do: ["Enable xref with zero compile-connected cycles."]
+    if inputs.checks[:xref] != Xref.check(), do: :policy
   end
 
   defp issue(:credo, inputs) do
-    unless match?({["credo", "--strict"], _}, inputs.checks[:credo]), do: ["Enable strict Credo."]
+    unless match?({["credo", "--strict"], _}, inputs.checks[:credo]), do: :policy
   end
 
   defp issue(:coverage, inputs) do
@@ -102,20 +101,20 @@ defmodule Plumbline.Ladder do
     minimum = max(inputs.floor || 90, threshold(check))
 
     cond do
-      is_nil(check) -> ["Enable coverage."]
-      is_nil(inputs.pct) -> ["Check mix test and rerun mix plumbline.ci for a coverage total."]
-      inputs.pct < minimum -> ["Raise coverage from #{inputs.pct}% to at least #{minimum}%."]
+      is_nil(check) -> :disabled
+      is_nil(inputs.pct) -> :missing_total
+      inputs.pct < minimum -> {:below, inputs.pct, minimum}
       true -> nil
     end
   end
 
   defp issue(:doctor, %{checks: %{doctor: {["doctor", "--config-file", ".doctor.exs" | _], _}}}),
-    do: ["Use the standard Doctor policy to verify documentation."]
+    do: :policy
 
   defp issue(key, _) when key in [:maintainability, :package_rules, :inventory], do: nil
 
   defp issue(key, inputs) do
-    if is_nil(inputs.checks[key]), do: ["Enable #{key}."]
+    if is_nil(inputs.checks[key]), do: :disabled
   end
 
   defp threshold({["plumbline.coverage", value], _}) do
@@ -145,57 +144,7 @@ defmodule Plumbline.Ladder do
   defp protect(failed, _, _, _), do: failed
 
   defp with_suggestions(report) do
-    actions = report |> suggestions() |> Enum.uniq()
+    actions = Repairs.suggestions(report)
     Map.merge(report, %{next: List.first(actions, "No repairs needed."), suggestions: actions})
   end
-
-  defp suggestions(%{state: state, api: %{status: :changed} = api}) when state != :measured,
-    do: api_actions(api)
-
-  defp suggestions(%{state: state}) when state != :measured,
-    do: ["Run mix plumbline.ci to measure this revision."]
-
-  defp suggestions(report) do
-    repairs =
-      for {_, title, issues} <- report.standards, action <- issues do
-        "#{title} · #{action}"
-      end
-
-    steps =
-      for %{status: :fail, step: step, run: run} <- report.practices,
-          step != "api",
-          do: "Inspect #{step} with #{run}."
-
-    api_actions(report.api) ++ plugin_actions(report.failures) ++ repairs ++ steps
-  end
-
-  defp api_actions(%{status: :changed}), do: ["Restore the approved API tests or request review."]
-
-  defp api_actions(%{status: :protected, result: :unverified}),
-    do: ["Restore the API check and run mix plumbline.ci."]
-
-  defp api_actions(%{result: :failed}), do: ["Review the API diff with mix test test/plumbline."]
-  defp api_actions(_), do: []
-
-  defp plugin_actions(failures) do
-    steps = Enum.map(Standards.practices(), fn {key, _} -> to_string(key) end)
-
-    for name <- failures,
-        name not in steps,
-        name not in ~w(api api.lock standard.lock),
-        is_nil(Standards.owner(name)) do
-      plugin_action(name)
-    end
-  end
-
-  defp plugin_action("ex_dna"),
-    do: "Inspect duplicate blocks with mix ex_dna --max-clones 0."
-
-  defp plugin_action("covenant.check"),
-    do: "Trace missing or failing obligation IDs with mix covenant.check."
-
-  defp plugin_action("reach.check"),
-    do: "Inspect forbidden dependencies with mix reach.check --arch."
-
-  defp plugin_action(name), do: "Fix #{name} and run mix plumbline.ci."
 end

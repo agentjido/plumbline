@@ -51,9 +51,28 @@ defmodule Plumbline.Practices do
 
   @doc "Check one step and return sorted diagnostics plus its executed test count."
   @spec run(atom(), [String.t()], function()) :: map()
-  def run(key, ids, command \\ &System.cmd/3) do
-    {issues, count} = assess(key, ids, command)
+  def run(key, ids, command \\ &System.cmd/3)
 
+  def run(:api, ids, command), do: run_api(nil, ids, command)
+
+  def run(key, ids, command), do: result(key, assess(key, ids, command))
+
+  @doc "Require a passing contract in each planned file and for each required module."
+  @spec run_api([String.t()] | nil, [String.t()], function()) :: map()
+  def run_api(planned, ids, command) do
+    case API.discover() do
+      {files, []} ->
+        paths = planned || Enum.map(files, &elem(&1, 0))
+        required = Enum.map(paths, &{:file, &1}) ++ Enum.map(ids, &{:module, &1})
+        selection = {paths, ["plumbline_api"], required, []}
+        result(:api, run_tests(:api, selection, command))
+
+      {_, errors} ->
+        result(:api, {errors, 0})
+    end
+  end
+
+  defp result(key, {issues, count}) do
     %{
       step: to_string(key),
       status: if(issues == [], do: :pass, else: :fail),
@@ -74,11 +93,11 @@ defmodule Plumbline.Practices do
     {problems ++ Inventory.usage(files), 0}
   end
 
-  defp assess(key, ids, command) do
-    {paths, tags, required, problems} = selection(key, ids)
+  defp assess(key, ids, command), do: run_tests(key, selection(key, ids), command)
 
+  defp run_tests(key, {paths, tags, required, problems}, command) do
     if paths == [] or required == [] do
-      missing = for item <- required, do: "missing passing test #{item}"
+      missing = Enum.map(required, &missing_test/1)
       {["#{key} no matching inputs" | problems ++ missing], 0}
     else
       args =
@@ -110,19 +129,19 @@ defmodule Plumbline.Practices do
     gaps =
       for item <- required,
           not Enum.any?(passed, &matches?(key, item, &1)),
-          do: "missing passing test #{item}"
+          do: missing_test(item)
 
     errors =
       if exit_code != 0 or failures != [],
         do: ["inspect mix test " <> Enum.map_join(tags, " ", &("--only " <> &1))],
         else: []
 
-    {errors ++ failures ++ diffs ++ gaps, length(rows)}
-  end
+    missing_suite =
+      if key == :api and rows == [],
+        do: ["No API test result. Check the project's test alias."],
+        else: []
 
-  defp selection(:api, ids) do
-    paths = Enum.map(API.files(), &elem(&1, 0))
-    {paths, ["plumbline_api"], paths ++ ids, []}
+    {missing_suite ++ errors ++ failures ++ diffs ++ gaps, length(rows)}
   end
 
   defp selection(:examples, _) do
@@ -179,8 +198,13 @@ defmodule Plumbline.Practices do
     end
   end
 
-  defp matches?(:api, id, row),
-    do: row["file"] == id or row["name"] == "test public API of " <> id
+  defp missing_test({_, id}), do: missing_test(id)
+  defp missing_test(id), do: "missing passing test #{id}"
+
+  defp matches?(:api, {:file, path}, row),
+    do: is_binary(row["api_module"]) and row["file"] == path
+
+  defp matches?(:api, {:module, id}, row), do: row["api_module"] == id
 
   defp matches?(:examples, dir, row),
     do: String.starts_with?(row["file"], [dir <> "/", "test/" <> dir <> "/"])

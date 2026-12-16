@@ -14,10 +14,8 @@ defmodule Plumbline.API do
         }
 
   @doc "Compare the names and contents of API tests with the accepted digest."
-  @spec contracts(String.t() | nil) :: contracts()
-  def contracts(accepted) do
-    files = files()
-
+  @spec contracts(String.t() | nil, [{Path.t(), String.t()}]) :: contracts()
+  def contracts(accepted, files \\ files()) do
     digest =
       if files != [], do: :crypto.hash(:sha256, :erlang.term_to_binary(files)) |> Base.encode16()
 
@@ -35,22 +33,41 @@ defmodule Plumbline.API do
   @doc "Select the same contract files for the CI check and the lock."
   @spec files() :: [{Path.t(), String.t()}]
   def files do
-    for path <- Path.wildcard("test/plumbline/**/*_test.exs") |> Enum.sort(),
-        body = File.read!(path),
-        contract?(body),
-        do: {path, body}
+    {files, _errors} = discover()
+    files
   end
 
-  defp contract?(body) do
-    with true <- String.contains?(body, "Plumbline.APICase"),
-         {:ok, ast} <- Code.string_to_quoted(body) do
-      Enum.any?(Macro.prewalker(ast), fn
-        {:use, _, [{:__aliases__, _, [:Plumbline, :APICase]} | _]} -> true
-        _ -> false
-      end)
-    else
-      _ -> false
+  @doc "Keep invalid candidates in the plan and digest so a parse error cannot disable the check."
+  @spec discover() :: {[{Path.t(), String.t()}], [String.t()]}
+  def discover do
+    for path <- Path.wildcard("test/plumbline/**/*_test.exs") |> Enum.sort(:desc),
+        body = File.read!(path),
+        String.contains?(body, "Plumbline.APICase"),
+        reduce: {[], []} do
+      acc -> collect(path, body, acc)
     end
+  end
+
+  defp collect(path, body, {files, errors} = acc) do
+    case Code.string_to_quoted(body) do
+      {:ok, ast} ->
+        if contract?(ast), do: {[{path, body} | files], errors}, else: acc
+
+      {:error, {location, reason, _}} ->
+        message = if is_tuple(reason), do: elem(reason, 0), else: reason
+        issue = "#{path}:#{location[:line]} invalid API contract: #{message}"
+        {[{path, body} | files], [issue | errors]}
+    end
+  end
+
+  defp contract?(ast) do
+    Enum.any?(Macro.prewalker(ast), fn
+      {:use, _, [{:__aliases__, _, parts} | _]} ->
+        parts in [[:Plumbline, :APICase], [:"Elixir", :Plumbline, :APICase]]
+
+      _ ->
+        false
+    end)
   end
 
   @doc "Return the declarations for a public_api block, in deterministic order."

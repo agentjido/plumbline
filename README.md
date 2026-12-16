@@ -400,6 +400,12 @@ Plumbline finds `*_test.exs` files that use `Plumbline.APICase` under
 `MIX_ENV=test`, even with `coverage: false`. It excludes those tests from the
 coverage run. A normal `mix test` still runs both groups.
 
+CI and `mix plumbline --only api` require a passing contract in each selected
+file. A second contract in one file cannot cover a missing contract in another.
+If a candidate file contains a syntax error, fix the reported file and line.
+For `api: [enabled: true, required: [...]]`, use the full module names.
+Plumbline checks the module that each alias resolves to.
+
 `mix plumbline --report` reports the file count, lock status and last matching check result.
 The status `protected · failed` means the approved test files match the lock
 and the API check failed. Run `mix test test/plumbline` to inspect the diff.
@@ -496,8 +502,24 @@ Elixir version, ordered standards, effective checks and selected project files.
 The report stores each check failure before it applies the lock. Changing
 only the lock lets you see how a new requirement affects the same evidence.
 Changed source or settings require a new run. The last numeric coverage total in
-`cover/plumbline.txt` can come from a failed run. CI always runs fresh checks.
+`cover/plumbline.txt` can come from a failed run. Plumbline uses that file
+only for display when there is no matching report. CI always runs fresh
+checks and uses the coverage total from its own run.
 Do not commit either local report.
+
+Run `mix plumbline.ci` once after an evidence format change. Older records
+cannot support a proposal. The accepted `plumbline.lock` format stays the same.
+
+When formatting is enabled, the fingerprint includes files selected by
+`:inputs`, `:excludes` and `:subdirectories` in formatter configurations.
+The reader uses literal patterns without executing the configuration.
+If the patterns require evaluation, fresh checks still run, but saved results
+remain stale. Use literal file patterns to enable report reuse.
+The inventory and component checks also track local pages linked in `components.md`.
+
+External checks share the plan and project fingerprint. Plumbline cannot
+infer extra files, environment variables or services that a plugin reads.
+Run fresh CI before proposing a lock if those inputs can change.
 
 ## Add checks
 
@@ -573,5 +595,8 @@ end
 
 Plumbline reads the compiled modules of direct dependencies in the current
 environment. It discovers plugins by their behaviour. No registration is needed.
+An independent command keeps the plugin module name in reports and failures.
+It remains required even when it runs the same Mix task as a built-in check.
+Plugins that return Credo rules share the `credo.extra` check.
 A plugin can implement `check/1` to accept custom settings. Use the module name
 as the override key, for example `[{MyChecks.PublicAPI, false}]`.

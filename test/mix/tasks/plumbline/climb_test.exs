@@ -48,6 +48,21 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert credo =~ "Readable"
   end
 
+  test "standalone tool guidance comes before standard and practice repairs" do
+    File.write!(".plumbline.exs", "[ex_dna: true, covenant: true, reach: true, examples: true]")
+    record(~w(examples format ex_dna covenant.check reach.check ex_dna))
+
+    assert climb([]) == [
+             "Inspect duplicate blocks with mix ex_dna --max-clones 0.",
+             "Trace missing or failing obligation IDs with mix covenant.check.",
+             "Inspect forbidden dependencies with mix reach.check --arch.",
+             "Build · Run mix format and review the diff.",
+             "Inspect examples with mix plumbline --only examples --agent."
+           ]
+
+    assert climb(["--limit", "2"]) == Enum.take(climb([]), 2)
+  end
+
   test "available protection does not consume a repair slot" do
     File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
     record(~w(doctor dialyzer), ["Fix module A.", "Fix module A.", "Fix module B."])
@@ -115,10 +130,10 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   end
 
   test "a Doctor failure without module details gives a single repair" do
-    File.mkdir_p!("cover")
-    key = Evidence.fingerprint(Plan.current())
-    data = %{key: key, failures: ["doctor"], coverage: 96.0}
-    File.write!("cover/plumbline-run.json", JSON.encode!(data))
+    record(["doctor"])
+    path = "cover/plumbline-run.json"
+    data = path |> File.read!() |> JSON.decode!() |> Map.delete("doctor")
+    File.write!(path, JSON.encode!(data))
     assert [only] = climb([])
     assert only =~ "listed by doctor"
   end

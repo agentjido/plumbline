@@ -5,14 +5,13 @@ defmodule Plumbline.DoctorReporter do
   alias Doctor.Reporters.Full
 
   @doc "Collect the child task's findings for this run only."
-  @spec collect((String.t() -> [String.t()])) :: {[String.t()], [String.t()]}
+  @spec collect((String.t() -> result)) :: {result, [String.t()]} when result: term()
   def collect(run) do
     id = Base.encode16(:crypto.strong_rand_bytes(16))
 
     try do
-      failures = run.(id)
-      details = if "doctor" in failures, do: read(id), else: []
-      {failures, details}
+      result = run.(id)
+      {result, read(id)}
     after
       File.rm(path(id))
     end

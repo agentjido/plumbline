@@ -5,9 +5,11 @@ defmodule Plumbline.LadderTest do
   alias Mix.Tasks.Plumbline, as: Report
   alias Mix.Tasks.Plumbline.Ci
   alias Mix.Tasks.Plumbline.Climb
+  alias Plumbline.API
   alias Plumbline.Evidence
   alias Plumbline.Ladder
   alias Plumbline.Plan
+  alias Plumbline.Plugins.Coverage
   alias Plumbline.Runner
   alias Plumbline.Standards
 
@@ -20,6 +22,103 @@ defmodule Plumbline.LadderTest do
     File.touch!("mix.lock")
     on_exit(fn -> File.cd!(previous) end)
     :ok
+  end
+
+  test "identical assessment inputs give the same result when contract files change" do
+    plan = Plan.current()
+    measurement = {:measured, [], 95.0}
+    empty = Ladder.assess(plan, measurement, nil)
+    File.mkdir_p!("test/plumbline")
+    path = "test/plumbline/demo_test.exs"
+    File.write!(path, "use Plumbline.APICase")
+    assert Plumbline.report().api.count == 1
+    assert Ladder.assess(plan, measurement, nil) == empty
+
+    active = Plan.current()
+    lock = %{through: :build, floor: nil, api: API.contracts(nil).digest}
+    contracts = API.contracts(lock.api)
+    report = Ladder.assess(active, measurement, lock, [], contracts)
+    assert %{api: %{status: :protected, result: :passed}, failures: []} = report
+
+    File.rm!(path)
+    assert Ladder.assess(active, measurement, lock, [], contracts) == report
+
+    assert Ladder.assess(active, measurement, lock, [], API.contracts(lock.api)).failures == [
+             "api.lock"
+           ]
+
+    assert Ladder.assess(active, measurement, lock).failures == ["api.lock"]
+  end
+
+  test "a standalone plugin that runs Credo cannot become advisory or lower Readable" do
+    command = ~w(credo --config-file team.exs)
+    plan = [{TeamChecks, "dependency team", {command, "team rules"}} | Plan.current()]
+    status = fn args -> if args == command, do: 1, else: 0 end
+
+    for protected <- [nil, :build] do
+      if protected, do: File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
+
+      capture_io(fn ->
+        report = Runner.run(plan, fn "mix", args, _ -> {"| 96.00% | Total |", status.(args)} end)
+        assert report.failures == ["TeamChecks"]
+        assert report.measured == :type_checked
+        assert report.advisories == []
+        assert report.next =~ "TeamChecks"
+        assert {:error, _} = Plumbline.Lock.candidate(report)
+      end)
+
+      assert Plumbline.review(status, plan) == ["TeamChecks"]
+      assert {{:measured, ["TeamChecks"], 96.0}, []} = Evidence.read(plan)
+    end
+  end
+
+  test "a second run cannot replace the first run's coverage before assessment" do
+    File.write!("plumbline.lock", "plumbline 1\nthrough tested\ncoverage 95\n")
+    plan = Plan.current()
+
+    capture_io(fn ->
+      first =
+        Runner.run(plan, fn
+          "mix", ["plumbline.coverage", _], _ ->
+            {"| 91.00% | Total |", 0}
+
+          "mix", ["dialyzer" | _], _ ->
+            second = Runner.run(plan, fn _, _, _ -> {"| 99.00% | Total |", 0} end)
+            assert second.coverage == 99.0
+            assert second.failures == []
+            {"", 0}
+
+          "mix", _, _ ->
+            {"", 0}
+        end)
+
+      assert Coverage.measurement() == 99.0
+      assert first.coverage == 91.0
+      assert first.failures == ["standard.lock"]
+      assert first == Plumbline.report()
+      assert capture_io(fn -> Report.run(["--report"]) end) =~ "last CI 91.00%"
+      assert {:error, _} = Plumbline.climb(propose: true)
+    end)
+  end
+
+  test "missing and malformed totals cannot reuse a previous measurement" do
+    plan = Plan.current()
+
+    for output <- ["", "| 101.00% | Total |", "| 96% | Total |\n| 9.9.3% | Total |"] do
+      File.mkdir_p!("cover")
+      File.write!("cover/plumbline.txt", "100%")
+
+      capture_io(:stderr, fn ->
+        capture_io(fn ->
+          result = Runner.run(plan, fn _, _, _ -> {output, 0} end)
+          assert result.failures == ["coverage"]
+          assert result.measured == :readable
+          assert result.coverage == nil
+          assert Coverage.measurement() == nil
+          assert result == Plumbline.report()
+        end)
+      end)
+    end
   end
 
   test "CI, report, climb and proposal share one plan and matching results" do

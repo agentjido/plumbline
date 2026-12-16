@@ -94,8 +94,11 @@ defmodule Plumbline.PracticesTest do
     File.mkdir_p!("test/plumbline")
     file = "test/plumbline/demo_test.exs"
     File.write!(file, "use Plumbline.APICase")
-    cmd = events([%{file: file, name: "test public API of Demo"}])
+    row = %{file: file, name: "test public API of Demo"}
+    assert Practices.run(:api, [], events([row])).status == :fail
+    cmd = events([Map.put(row, :api_module, "Demo")])
     assert Practices.run(:api, ["Demo"], cmd).status == :pass
+    assert Practices.run(:api, [file], cmd).status == :fail
     assert ["missing passing test Gone"] = Practices.run(:api, ["Demo", "Gone"], cmd).findings
     assert Practices.run(:api, [], events([])).status == :fail
   end

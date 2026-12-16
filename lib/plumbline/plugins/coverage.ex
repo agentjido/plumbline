@@ -23,10 +23,8 @@ defmodule Plumbline.Plugins.Coverage do
   @doc "Read the numeric total recorded by the coverage command."
   @spec measurement() :: number() | nil
   def measurement do
-    with {:ok, value} <- File.read(@result),
-         {number, "%"} <- Float.parse(String.trim(value)) do
-      number
-    else
+    case File.read(@result) do
+      {:ok, value} -> percentage(String.trim(value))
       _ -> nil
     end
   end
@@ -43,18 +41,32 @@ defmodule Plumbline.Plugins.Coverage do
   @doc "Record the total from Mix's summary for display only. Mix enforces the threshold."
   @spec record(String.t(), non_neg_integer()) :: non_neg_integer()
   def record(output, status) do
+    {code, _} = capture(output, status)
+    code
+  end
+
+  @doc "Return this run's exit code and numeric total. The file is only for display."
+  @spec capture(String.t(), non_neg_integer()) :: {non_neg_integer(), float() | nil}
+  def capture(output, status) do
     plain = String.replace(output, ~r/\e\[[0-9;]*m/, "")
 
-    case Regex.scan(~r/^\|\s*([\d.]+%)\s*\|\s*Total\s*\|/m, plain) |> List.last() do
-      [_, percent] ->
-        File.mkdir_p!(Path.dirname(@result))
-        File.write!(@result, percent <> "\n")
-        status
-
-      nil ->
+    with [_, percent] <- Regex.scan(~r/^\|\s*([^|\s]+)\s*\|\s*Total\s*\|/m, plain) |> List.last(),
+         number when is_float(number) <- percentage(percent) do
+      File.mkdir_p!(Path.dirname(@result))
+      File.write!(@result, percent <> "\n")
+      {status, number}
+    else
+      _ ->
         File.rm(@result)
         Mix.shell().error("No line coverage total from mix test --cover.")
-        1
+        {if(status == 0, do: 1, else: status), nil}
+    end
+  end
+
+  defp percentage(value) do
+    case Float.parse(value) do
+      {number, "%"} when number >= 0 and number <= 100 -> number
+      _ -> nil
     end
   end
 end

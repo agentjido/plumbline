@@ -7,6 +7,7 @@ defmodule Plumbline.Plan do
 
   @type entry :: {atom(), String.t(), Plugin.check() | nil}
   @type t :: [entry()]
+  @type execution :: %{id: String.t(), args: nonempty_list(String.t()), description: String.t()}
 
   @doc "Read the current Mix environment, project files and overrides."
   @spec current() :: t()
@@ -16,7 +17,7 @@ defmodule Plumbline.Plan do
 
     defaults = Enum.map(Standards.keys(), &default(&1, lockfile))
     packs = for app <- Plugin.credo_packages(), do: {app, app in deps, "direct dependency"}
-    tools = for app <- [:ex_dna, :covenant, :reach], do: {app, app in deps, "direct dependency"}
+    tools = for {app, _, _} <- Standards.tools(), do: {app, app in deps, "direct dependency"}
     candidates = defaults ++ packs ++ tools ++ discover(deps)
     overrides = overrides(candidates)
 
@@ -130,4 +131,77 @@ defmodule Plumbline.Plan do
         {enabled, settings, reason}
     end
   end
+
+  @doc "Use the plan key for commands. Credo packs share a single strict run."
+  @spec id(entry()) :: String.t()
+  def id({_, _, {:credo, _, _}}), do: "credo.extra"
+  def id({key, _, _}), do: Standards.task(key)
+
+  @doc "Preserve check IDs when preparing the commands for execution."
+  @spec executions(t()) :: [execution()]
+  def executions(plan) do
+    tasks =
+      for {_, _, {args, description}} = entry <- plan do
+        %{id: id(entry), args: args, description: description}
+      end
+
+    packs = for {_, _, {:credo, app, checks}} <- plan, do: "#{app} (#{length(checks)})"
+
+    case packs do
+      [] ->
+        tasks
+
+      _ ->
+        [
+          %{id: "credo.extra", args: extra_credo_args(), description: Enum.join(packs, ", ")}
+          | tasks
+        ]
+    end
+  end
+
+  @doc "Return the check name for a Mix command."
+  @spec name(nonempty_list(String.t())) :: String.t()
+  def name(["credo" | _] = args) do
+    if args == extra_credo_args(), do: "credo.extra", else: "credo"
+  end
+
+  def name(["plumbline.step", step | _]), do: step
+  def name(["plumbline.api.check" | _]), do: "api"
+  def name(["plumbline.coverage", _]), do: "coverage"
+  def name([name | _]), do: name
+
+  defp extra_credo_args do
+    path = Application.app_dir(:plumbline, "priv/credo.exs")
+    ["credo", "--strict", "--format", "oneline", "--config-file", path]
+  end
+
+  @doc "Validate and deduplicate the Credo modules selected by the effective plan."
+  @spec rules_for(t()) :: [{module(), keyword()}]
+  def rules_for(plan) do
+    for {_, _, {:credo, app, checks}} <- plan, check <- checks, uniq: true do
+      unless Code.ensure_loaded?(check) and function_exported?(check, :base_priority, 0) do
+        Mix.raise(
+          "Missing Credo check #{inspect(check)}. Add or update #{inspect(app)} in mix.exs."
+        )
+      end
+
+      # Credo assigns exit status zero to unknown categories such as :refactoring.
+      {check, exit_status: 1}
+    end
+  end
+
+  @doc "Build a standalone preview of the baseline and selected plugins."
+  @spec preview([atom()]) :: t()
+  def preview(plugins) when is_list(plugins) do
+    baseline =
+      Enum.map(
+        Standards.keys() -- [:format, :compile, :unused_deps, :package_rules, :inventory],
+        &Plugin.module/1
+      )
+
+    extra = plugins |> Enum.map(&Plugin.module/1) |> Enum.uniq()
+    for plugin <- (extra -- baseline) ++ baseline, do: {plugin, "preview", Plugin.resolve(plugin)}
+  end
+
+  def preview(_), do: Mix.raise("Expected a list of Plumbline plugins.")
 end
