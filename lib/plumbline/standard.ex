@@ -86,7 +86,7 @@ defmodule Plumbline.Standard do
         dimension: :conformance,
         metric: :missing,
         unit: :obligations,
-        required: Enum.sort(scope.covenants ++ scope.missing ++ names),
+        required: Enum.sort(Map.keys(scope.covenants) ++ scope.missing ++ names),
         preserve: :passing_cases
       }
     ]

@@ -29,6 +29,35 @@ defmodule Plumbline.TestEvidenceTest do
              TestEvidence.measure(:obligation_tests, [], events([{:pass, "I1", nil}]))
   end
 
+  test "each Covenant proof uses only its own section, even when a test or scope is missing" do
+    File.mkdir_p!("test/contracts")
+
+    File.write!("test/contracts/demo.obligations.md", """
+    ---
+    modules:
+      - Demo
+    ---
+    ### I1
+    - **scope:** Demo.lookup/1
+      and Demo.lookup/2
+      - **target:** Demo
+    - **must:** Reject aliases.
+      - **kind:** functional
+    ### I2
+    - **must:** Keep the canonical ID.
+    """)
+
+    result = TestEvidence.measure(:obligation_tests, [], events([{:pass, "I2", nil}]))
+
+    assert [missing, passed] = result.cases
+    assert missing["status"] == "missing"
+    assert missing["boundary"] == "Demo.lookup/1 and Demo.lookup/2"
+    assert missing["expected"] == "Reject aliases."
+
+    assert %{"boundary" => nil, "expected" => "Keep the canonical ID.", "status" => "pass"} =
+             passed
+  end
+
   test "one passing proof cannot hide a failed or unexecuted proof for the same ID" do
     declare(~w(I1 I2 I3 I4))
 

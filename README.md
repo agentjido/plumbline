@@ -115,6 +115,19 @@ mix plumbline --only obligations --agent
   directory must also match a declared case. Covenant declarations in
   `test/contracts` keep their own IDs. Configured IDs add requirements.
 
+Tune reports `boundary` and `must` for both native and Covenant declarations.
+It uses the Covenant `scope` as the boundary and removes enclosing backticks.
+Without a scope, the boundary is `null`. In `obligation_tests`, each proof
+has the same boundary. Its `expected` value is the native case outcome or
+the Covenant `must` text. Match proofs to declarations by obligation ID.
+
+To see the declarations and proof results for one boundary, filter a full report.
+
+```sh
+jq '.objectives[] | select(.id == "obligations" or .id == "obligation_tests")
+    | .evidence.cases[] | select(.boundary == "Catalog.lookup/2")' /tmp/full.json
+```
+
 Keep shared fixtures under `test/plumbline/fixtures/`. A
 [lock proposal](#protect-an-improvement) can include a separate `behavior`
 digest of the declaration and all files under `test/plumbline/behavior/`

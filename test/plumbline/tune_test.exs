@@ -78,6 +78,53 @@ defmodule Plumbline.TuneTest do
     assert_raise Mix.Error, fn -> Tune.run(through: "build", only: "compile") end
   end
 
+  test "Covenant and native evidence share a boundary and keep their own promises" do
+    File.write!(@declaration, """
+    ---
+    modules:
+      - Demo
+    ---
+    ### demo.lookup.I1 — Exact lookup
+    - **scope:** `Demo.lookup/1`
+    - **must:** Reject an alias
+      with `:not_found`.
+    - **kind:** functional
+    """)
+
+    File.mkdir_p!("test/plumbline")
+
+    File.write!("test/plumbline/standard.exs", """
+    [%Plumbline.Standard.Requirement{
+      id: "demo.lookup.I2", boundary: "Demo.lookup/1", must: "Accept a canonical ID.",
+      cases: %{"canonical" => "Return the matching row."}
+    }]
+    """)
+
+    assert [step] = Tune.run(only: "obligations")["objectives"]
+    assert step["status"] == "pass"
+
+    [covenant, native] = step["evidence"]["cases"]
+    assert covenant["id"] == "demo.lookup.I1"
+    assert covenant["boundary"] == "Demo.lookup/1"
+    assert covenant["must"] == "Reject an alias with `:not_found`."
+    assert native["id"] == "demo.lookup.I2"
+    assert native["boundary"] == covenant["boundary"]
+    assert native["must"] == "Accept a canonical ID."
+
+    assert [proofs] = Tune.run(only: "obligation_tests", command: command())["objectives"]
+    assert proofs["status"] == "unverified"
+
+    [missing, passed] = proofs["evidence"]["cases"]
+    assert missing["status"] == "missing"
+    assert missing["obligation"] == native["id"]
+    assert missing["boundary"] == native["boundary"]
+    assert missing["expected"] == "Return the matching row."
+    assert passed["status"] == "pass"
+    assert passed["obligation"] == covenant["id"]
+    assert passed["boundary"] == covenant["boundary"]
+    assert passed["expected"] == covenant["must"]
+  end
+
   test "Readable keeps standalone requirements and never claims full completion" do
     File.write!(".plumbline.exs", "[performance: true, obligations: true]")
     report = Tune.run(through: "readable", command: command())

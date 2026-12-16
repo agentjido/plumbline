@@ -181,7 +181,14 @@ defmodule Plumbline.DefectChallengeTest do
   end
 
   test "a matching report cannot supply its own obligation or proof", %{ref: ref, event: event} do
-    for {key, value} <- [{"obligation", "missing.I0"}, {"test_id", "other"}] do
+    copy = "test/fixtures/copy.obligations.md"
+    write(copy, File.read!(ref["declaration"]))
+
+    for {key, value} <- [
+          {"obligation", "missing.I0"},
+          {"test_id", "other"},
+          {"declaration", copy}
+        ] do
       changed = Map.put(ref, key, value)
       write(@reference, JSON.encode!(changed))
       unverified(report(changed), event)

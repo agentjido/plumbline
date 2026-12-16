@@ -5,7 +5,7 @@ defmodule Plumbline.Plugins.DefectChallenge do
   """
 
   alias Plumbline.Contract.Observation
-  alias Plumbline.Plugins.{Inventory, Obligations}
+  alias Plumbline.Plugins.Obligations
 
   @paths ~w(script fixture declaration proof)
   @labels ~w(defect obligation test_id expected_failure)
@@ -85,11 +85,7 @@ defmodule Plumbline.Plugins.DefectChallenge do
   end
 
   defp declared?(ref, scope) do
-    path = ref["declaration"]
-    {ids, issues} = Inventory.obligations_in({path, File.read!(path)})
-
-    issues == [] and path in Path.wildcard("test/contracts/**/*.obligations.md") and
-      ref["obligation"] in ids and ref["obligation"] in scope.covenants
+    get_in(scope.covenants, [ref["obligation"], :path]) == ref["declaration"]
   end
 
   defp bound?(row, ref) do

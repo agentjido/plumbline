@@ -104,7 +104,11 @@ defmodule Plumbline.Plugins.Inventory do
       ".." not in Path.split(path)
   end
 
-  @must ~r/^- \*\*must:\*\*\h+\S/m
+  # Two spaces continue a field, unless the next line starts another field.
+  @value ~S"\S[^\r\n]*(?:\R[ \t]{2,}(?![-*+]\h+\*\*[a-z_]+:\*\*)\S[^\r\n]*)*"
+  @must ~r/^- \*\*must:\*\*\h+(#{@value})/m
+  @scope ~r/^\h*[-*+]\h+\*\*scope:\*\*\h*(#{@value})/m
+
   defp contracts do
     for path <- Path.wildcard("test/contracts/**/*.obligations.md"), do: {path, read(path)}
   end
@@ -123,21 +127,22 @@ defmodule Plumbline.Plugins.Inventory do
     for id <- Enum.uniq(required) -- owners, do: "covenant_missing #{id}"
   end
 
-  @doc "Return the contract test directories, obligation IDs and missing records."
-  @spec obligations([String.t()]) :: {[Path.t()], [String.t()], [String.t()]}
+  @type covenant :: %{path: Path.t(), boundary: String.t() | nil, must: String.t() | nil}
+
+  @doc "Return the contract test directories, declarations by ID and any issues."
+  @spec obligations([String.t()]) :: {[Path.t()], %{String.t() => covenant()}, [String.t()]}
   def obligations(ids) do
     files = contracts()
     {groups, issues} = Enum.unzip(Enum.map(files, &obligations_in/1))
-    names = List.flatten(groups)
+    entries = List.flatten(groups)
+    names = Enum.map(entries, &elem(&1, 0))
     missing = for id <- Enum.uniq(ids) -- names, do: "test/contracts missing obligation #{id}"
     duplicates = for {id, n} <- Enum.frequencies(names), n > 1, do: "duplicate obligation #{id}"
     dirs = if files == [], do: [], else: ["test/contracts"]
-    {dirs, names, missing ++ duplicates ++ List.flatten(issues)}
+    {dirs, Map.new(entries), missing ++ duplicates ++ List.flatten(issues)}
   end
 
-  @doc "Return the obligation IDs and declaration issues in one Covenant file."
-  @spec obligations_in({Path.t(), String.t()}) :: {[String.t()], [String.t()]}
-  def obligations_in({path, text}) do
+  defp obligations_in({path, text}) do
     header = ~r/\A---\Rmodules:\R(?:\h+-\h+\S+\h*\R)+---(?:\R|\z)/
 
     sections =
@@ -148,12 +153,24 @@ defmodule Plumbline.Plugins.Inventory do
       {sections != [], "#{path} missing obligation ID"}
     ]
 
-    missing =
-      for [id, body] <- sections,
-          not Regex.match?(@must, body),
-          do: "#{path} #{id} missing must statement"
+    entries =
+      for [id, body] <- sections do
+        {id, %{path: path, boundary: boundary(body), must: field(body, @must)}}
+      end
 
-    {Enum.map(sections, &hd/1), missing ++ for({false, message} <- issues, do: message)}
+    missing = for {id, %{must: nil}} <- entries, do: "#{path} #{id} missing must statement"
+    {entries, missing ++ for({false, message} <- issues, do: message)}
+  end
+
+  defp field(body, pattern) do
+    case Regex.run(pattern, body) do
+      [_, value] -> value |> String.trim() |> String.replace(~r/\h*\R\h+/, " ")
+      nil -> nil
+    end
+  end
+
+  defp boundary(body) do
+    if value = field(body, @scope), do: String.replace(value, ~r/^`([^`]+)`$/, "\\1")
   end
 
   @doc "Check only consumer instructions and package inclusion."

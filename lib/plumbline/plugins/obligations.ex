@@ -6,11 +6,11 @@ defmodule Plumbline.Plugins.Obligations do
   alias Plumbline.Plugins.Inventory
   alias Plumbline.Standard.Requirement
 
-  defstruct requirements: [], covenants: [], missing: [], issues: [], tests: [], paths: []
+  defstruct requirements: [], covenants: %{}, missing: [], issues: [], tests: [], paths: []
 
   @type t :: %__MODULE__{
           requirements: [Requirement.t()],
-          covenants: [String.t()],
+          covenants: %{String.t() => Inventory.covenant()},
           missing: [String.t()],
           issues: [String.t()],
           tests: [Path.t()],
@@ -22,7 +22,8 @@ defmodule Plumbline.Plugins.Obligations do
   def resolve(required) do
     {requirements, tests, errors} = Behavior.load()
     local = Enum.map(requirements, & &1.id)
-    {paths, declared, issues} = Inventory.obligations(Enum.uniq(required) -- local)
+    {paths, covenants, issues} = Inventory.obligations(Enum.uniq(required) -- local)
+    declared = Map.keys(covenants)
     duplicates = for id <- local, id in declared, do: "duplicate obligation #{id}"
     issues = errors ++ issues ++ duplicates
     missing = Enum.uniq(required) -- (local ++ declared)
@@ -30,7 +31,7 @@ defmodule Plumbline.Plugins.Obligations do
 
     %__MODULE__{
       requirements: requirements,
-      covenants: Enum.sort(Enum.uniq(declared) -- local),
+      covenants: Map.drop(covenants, local),
       missing: Enum.sort(missing),
       issues: if(empty, do: ["No declared obligations"], else: Enum.sort(issues)),
       tests: tests,
@@ -41,30 +42,29 @@ defmodule Plumbline.Plugins.Obligations do
   @doc "Return stable obligation IDs, including missing declarations."
   @spec ids(t()) :: [String.t()]
   def ids(scope) do
-    Enum.sort(scope.covenants ++ scope.missing ++ Enum.map(scope.requirements, & &1.id))
+    Enum.sort(Map.keys(scope.covenants) ++ scope.missing ++ Enum.map(scope.requirements, & &1.id))
   end
 
   @doc "Report structural specification gaps separately from execution."
   @spec declarations(t()) :: Observation.t()
   def declarations(scope) do
-    local =
-      for r <- scope.requirements do
-        %{
-          "id" => r.id,
-          "boundary" => r.boundary,
-          "must" => r.must,
-          "cases" => r.cases,
-          "status" => "declared"
-        }
-      end
-
-    covenants = for id <- scope.covenants, do: %{"id" => id, "status" => "declared"}
+    local = for r <- scope.requirements, do: Map.put(declaration(r.id, r), "cases", r.cases)
+    covenants = for {id, c} <- Enum.sort(scope.covenants), do: declaration(id, c)
     missing = for id <- scope.missing, do: %{"id" => id, "status" => "missing"}
 
     %Observation{
       metrics: %{issues: length(scope.issues)},
       findings: scope.issues,
       cases: local ++ covenants ++ missing
+    }
+  end
+
+  defp declaration(id, requirement) do
+    %{
+      "id" => id,
+      "boundary" => requirement.boundary,
+      "must" => requirement.must,
+      "status" => "declared"
     }
   end
 
@@ -80,7 +80,7 @@ defmodule Plumbline.Plugins.Obligations do
 
     unexpected =
       for row <- other,
-          row["obligation"] not in scope.covenants,
+          not Map.has_key?(scope.covenants, row["obligation"]),
           row["status"] in ~w(fail unverified),
           do: finding(row)
 
@@ -144,8 +144,13 @@ defmodule Plumbline.Plugins.Obligations do
   defp covenant_proofs(scope, rows) do
     groups = Enum.group_by(rows, & &1["obligation"])
 
-    declared = Enum.flat_map(scope.covenants, &Map.get(groups, &1, [absent(&1)]))
-    Enum.map(declared, &proof_status/1) ++ Enum.map(scope.missing, &absent/1)
+    declared =
+      for {id, c} <- Enum.sort(scope.covenants),
+          row <- Map.get(groups, id, [absent(id)]) do
+        Map.merge(proof_status(row), %{"boundary" => c.boundary, "expected" => c.must})
+      end
+
+    declared ++ Enum.map(scope.missing, &absent/1)
   end
 
   defp absent(id), do: %{"id" => id, "obligation" => id, "status" => "missing"}
