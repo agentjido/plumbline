@@ -2,16 +2,16 @@ defmodule Plumbline.CatalogTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
   alias Plumbline.Catalog
+  alias Plumbline.Contract.Spec
   alias Plumbline.Executor
   alias Plumbline.Plan
   alias Plumbline.Plugin
-  alias Plumbline.Plugin.Spec
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
   @moduletag :tmp_dir
 
-  test "the 21 original providers resolve to ordered commands or rule contributions", %{
+  test "each enabled provider produces one ordered command", %{
     tmp_dir: dir
   } do
     File.cd!(dir, fn ->
@@ -27,33 +27,32 @@ defmodule Plumbline.CatalogTest do
       checks = Plan.executions(plan)
 
       assert Enum.map(checks, & &1.id) ==
-               ~w(credo.extra compile format deps.unlock xref credo coverage doctor plumbline.package_rules plumbline.inventory dialyzer ex_dna covenant.check reach.check components)
+               ~w(compile format deps.unlock xref credo plumbline_credo coverage doctor plumbline.package_rules plumbline.inventory dialyzer ex_dna covenant.check reach.check components)
 
-      for {key, _, _} = entry <- plan do
+      for {key, _, %Spec{}} <- plan do
         assert Catalog.provider(key) |> Code.ensure_loaded?()
 
         assert Plugin in List.flatten(
                  Keyword.get_values(Catalog.provider(key).__info__(:attributes), :behaviour)
                )
 
-        assert Enum.count(checks, &(&1.id == Catalog.id(entry))) == 1
+        assert Enum.count(checks, &(&1.id == Standards.task(key))) == 1
       end
 
-      assert length(Enum.uniq_by(plan, &Catalog.provider(elem(&1, 0)))) == 21
-      assert Enum.count(plan, &match?({_, _, {:credo, _, _}}, &1)) == 7
+      assert length(Enum.uniq_by(plan, &Catalog.provider(elem(&1, 0)))) == 15
+      assert length(plan) == length(checks)
 
       bindings = Map.new(plan, fn {key, _, _} -> {Standards.task(key), Catalog.provider(key)} end)
 
       for %{id: id, spec: %Spec{} = spec, provider: provider} <- checks do
         assert provider == Map.fetch!(bindings, id)
         assert Spec.validate!(spec, provider) == spec
-        assert id == Plumbline.name(spec.args)
       end
 
       assert %{provider: Plugins.Practice, spec: %{settings: %{required: ["probe"]}}} =
                List.last(checks)
 
-      assert Standards.owner("credo.extra") == :readable
+      assert Standards.owner("plumbline_credo") == :readable
     end)
   end
 

@@ -10,7 +10,7 @@ defmodule Plumbline.Runner do
   alias Plumbline.Report
   alias Plumbline.Standards
 
-  @type result :: Plumbline.Plugin.Observation.result()
+  @type result :: Plumbline.Contract.Observation.result()
 
   @doc "Run all checks in the resolved plan, then assess the package against the ladder."
   @spec run(Plan.t(), function()) :: Ladder.report()

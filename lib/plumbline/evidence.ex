@@ -2,8 +2,8 @@ defmodule Plumbline.Evidence do
   @moduledoc "Local CI observations for read-only reports. CI never uses these to pass a check."
 
   alias Plumbline.Catalog
+  alias Plumbline.Contract.{Observation, Spec}
   alias Plumbline.Plan
-  alias Plumbline.Plugin.{Observation, Spec}
   alias Plumbline.Standards
 
   @inputs ~w(mix.exs mix.lock .*.exs config/**/* lib/**/* priv/**/* test/**/* maintainer/lib/**/* guides/**/* examples/**/* docs/components/**/* *.md)
@@ -107,5 +107,15 @@ defmodule Plumbline.Evidence do
 
   defp row(_, _), do: nil
 
-  defp valid?(result), do: Observation.valid?(result) and Standards.valid_result?(result)
+  defp valid?(result) do
+    {id, metric} = Standards.floor_metric()
+    Observation.valid?(result) and (result.id != id or valid_percent?(result, metric))
+  end
+
+  defp valid_percent?(result, metric) do
+    case Map.fetch(result.metrics, metric) do
+      :error -> result.exit_code != 0
+      {:ok, percent} -> is_number(percent) and percent >= 0 and percent <= 100
+    end
+  end
 end

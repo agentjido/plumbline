@@ -28,7 +28,7 @@ defmodule Plumbline.PracticesTest do
 
     plan = Plan.current()
 
-    assert Enum.take(Enum.map(Plumbline.checks(), fn {args, _} -> Plumbline.name(args) end), -6) ==
+    assert Enum.take(Enum.map(Plan.executions(Plan.current()), & &1.id), -6) ==
              ~w(api examples usage_rules components obligations performance)
 
     report = EvidenceHelper.assess(plan, ["performance", "components"], 98.0)

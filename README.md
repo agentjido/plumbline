@@ -151,8 +151,8 @@ lock, all enabled checks are required.
 | Build | `:format` | `.formatter.exs` present | `mix format --check-formatted` finds no differences. |
 | Build | `:unused_deps` | Lockfile present | `mix deps.unlock --check-unused` finds no unused entries. |
 | Build | `:xref` | Default | The compile-connected dependency graph has no cycles. |
-| Readable | `:credo` | Default | `mix credo --strict` passes the project rules. Enabled rule packs must also pass. |
-| Readable | `:plumbline_credo` (alias `:maintainability`) | Default | The `plumbline.credo` rules pass. The first rule allows up to 1,500 lines per file, except files with a first-line `# @generated` header. |
+| Readable | `:credo` | Default | `mix credo --strict` passes the project rules. |
+| Readable | `:plumbline_credo` | Default | The `plumbline_credo` rules pass. The first rule allows up to 1,500 lines per file, except files with a first-line `# @generated` header. |
 | Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native Mix line coverage meets the threshold, 90% by default. |
 | Documented | `:doctor` | Default | The standard policy requires complete module docs, function docs, specs and struct types. |
 | Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples meet the [package rules](docs/quality-ladder.md#package-structure-rules). |
@@ -164,12 +164,6 @@ lock, all enabled checks are required.
 | Independent | `:components` | Opt in | Each required component has a unique row, ownership text and a local documentation page in the `components.md` inventory. |
 | Independent | `:obligations` | Opt in | Each required ID exists. Every declared obligation has a written requirement and a passing test tagged with its ID. |
 | Independent | `:performance` | Opt in | Separate tests tagged `:load` and `:bench` under `test/perf` pass their assertions. |
-| Readable | `:credo_contrib` | Direct dependency | The 3 selected CredoContrib rules report no findings. |
-| Readable | `:credo_naming` | Direct dependency | The selected naming rule finds no mismatch between module names and filenames. |
-| Readable | `:ex_slop` | Direct dependency | The 10 selected ExSlop rules report no findings. |
-| Readable | `:jump_credo_checks` | Direct dependency | The 5 selected Jump rules report no findings. |
-| Readable | `:lex_credo` | Direct dependency | The 4 selected LexCredo rules report no findings. |
-| Readable | `:oeditus_credo` | Direct dependency | The 5 selected OeditusCredo rules report no findings. |
 | Independent | `:ex_dna` | Direct dependency | `mix ex_dna --max-clones 0` finds no duplicate blocks under the project settings. |
 | Independent | `:covenant` | Direct dependency | `mix covenant.check` verifies the active obligations against the contract tests. |
 | Independent | `:reach` | Direct dependency | `mix reach.check --arch` finds no violations of the configured architecture rules. |
@@ -183,7 +177,7 @@ and Reach, use the Mix commands in the table.
 
 ### Credo rules
 
-The [`plumbline.credo` pack](docs/credo.md#local-rules) runs by default at
+The [`plumbline_credo` pack](docs/credo.md#local-rules) runs by default at
 Readable. Its first rule, `MaxFileLength`, counts physical lines, including
 comments, documentation and blank lines. A final newline adds no line.
 A file with 1,500 lines passes. At 1,501 lines or more, the rule reports the
@@ -193,17 +187,19 @@ first line over the limit once per file.
 lib/parser.ex:1501 File has 1842 lines (limit 1500, 342 over). Review module responsibilities before splitting the file.
 ```
 
-The project's strict `credo` run uses the project's own configuration.
-Plumbline combines the local pack and any selected upstream packs in one
-strict `credo.extra` run. Six optional packages supply [28 rules](docs/credo.md).
-Plumbline skips the extra run when no rules remain.
+The `credo` step runs the project configuration. The `plumbline_credo` step
+runs the local rules and selected rules from direct dependencies in a single
+strict command. Six optional packages supply [28 rules](docs/credo.md).
+Each step has its own result and switch in `.plumbline.exs`.
 
-- Set `[plumbline_credo: false]` to disable all local rules and keep upstream packs.
-  The original `[maintainability: false]` has the same effect. Supply only one key.
-- Use `exclude:` with check modules to remove individual rules from a pack.
-  Disable the pack to remove its last rule. See [adding a rule](docs/credo.md#add-a-local-rule).
-- Set `[credo: false]` to disable both runs. This prevents the package from
-  meeting Readable. A failed enabled extra run also prevents Readable.
+- `[credo: false]` disables only the project check. Readable requires strict project Credo.
+- `[plumbline_credo: false]` disables the Plumbline check, including dependency rules.
+- `[plumbline_credo: [packages: [ex_slop: false]]]` skips one package.
+  Use `true` to require its rules even without automatic detection.
+- Use `rules:` to add compiled check modules and `exclude:` to omit individual
+  selected rules. Disable the step to omit the last rule.
+
+A failure in either enabled step prevents Readable.
 
 ### Check optional tools
 
@@ -559,7 +555,7 @@ these two dependencies enable 15 checks after `mix deps.get`.
 ]
 ```
 
-The strict `credo.extra` run uses Credo's default file selection.
+The strict `plumbline_credo` run uses Credo's default file selection.
 The regular `credo` pass still uses your
 `.credo.exs`, including its file exclusions. A missing rule is a configuration error.
 
@@ -610,14 +606,14 @@ list. Combine the following overrides with `plugins:` as needed.
   xref: [max_cycles: 2],
   coverage: [threshold: 95],
   credo: [strict: false],
-  ex_slop: [exclude: [ExSlop.Check.Readability.StepComment]]
+  plumbline_credo: [exclude: [ExSlop.Check.Readability.StepComment]]
 ]
 ```
 
 Use `false` to disable a check or `true` to require it. Settings alone keep
 automatic detection. Add `enabled: true` to the settings to require a check.
-The host must supply the required dependencies. `credo: false` disables both
-Credo passes. `strict: false` leaves strictness to the regular project's config.
+The host must supply the required dependencies.
+`strict: false` leaves strictness to the regular project's config.
 The coverage threshold accepts a percentage from 0 to 100. It applies only
 to the Plumbline run. Set `coverage: false` to skip the coverage suite when
 another CI job handles it. API checks stay active when contracts exist.
@@ -626,10 +622,18 @@ A lower setting cannot reduce a requirement in an approved lock.
 ## Write a plugin
 
 Use one [`Plumbline.Plugin` behaviour](lib/plumbline/plugin.ex). Supply
-`check/0` for a simple command or Credo pack, or `plan/2` for a command with
+`check/0` for a simple command, or `plan/2` for a command with
 its own inputs, settings, environment or result handling. The resolver
 requires at least one of these callbacks. If both exist, it calls only
-`plan/2`. Keep all callbacks free of side effects.
+`plan/2`. Keep planning, decoding and formatting free of side effects.
+
+The plan key sets the check ID. Two plugins can use the same Mix command.
+To support a separate run, implement the optional `focused(key, spec, agent?)`
+callback. Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
+module name. The callback runs the check, prints the result and returns `:ok`
+or raises on failure. Leave full CI evidence unchanged. The optional
+`progress/1` and `detail/1` callbacks provide display text. Checks in a
+cumulative standard can also implement `gap/3` and `summary/1`.
 
 ### Return a simple command
 
@@ -662,7 +666,7 @@ decoder receives the captured output even when the task fails.
 defmodule MyRepo.Checks.DocLinks do
   @moduledoc "Check local documentation with the project link checker."
   @behaviour Plumbline.Plugin
-  alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()} | {:error, String.t()}
@@ -730,23 +734,14 @@ To extend an existing command, add `plan/2` to the same module. Return a
 `Spec` and move option validation into `plan/2`. Add `decode/2` only when the
 exit code alone cannot describe the result.
 
-### Contribute rules to the extra Credo run
+### Add project rules
 
-A dependency can return the source package and its selected check modules.
-This example requires the corresponding upstream package.
+Run `mix compile` first for project rules. Add compiled Credo check modules to the `plumbline_credo` step in
+`.plumbline.exs`. The plugin removes duplicates and validates each selected rule.
 
 ```elixir
-defmodule MyChecks.Async do
-  @moduledoc "Check for tasks that the caller does not await."
-  @behaviour Plumbline.Plugin
-
-  @impl true
-  def check do
-    {:credo, :oeditus_credo, [OeditusCredo.Check.Refactoring.AvoidUnawaitedTaskAsync]}
-  end
-end
+[plumbline_credo: [rules: [Credo.Check.Warning.IoInspect]]]
 ```
 
-These rules share the `credo.extra` ID. A standalone command that calls
-`mix credo` keeps its independent ID. To add a Plumbline-owned rule to the
-default pack, use the [local rule procedure](docs/credo.md#add-a-local-rule).
+A separate plugin that calls `mix credo` keeps its own ID. To add a rule
+to Plumbline itself, use the [local rule procedure](docs/credo.md#add-a-local-rule).

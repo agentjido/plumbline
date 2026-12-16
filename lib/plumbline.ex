@@ -2,7 +2,6 @@ defmodule Plumbline do
   @moduledoc "Measure the quality of a Mix project and protect its progress."
 
   alias Plumbline.API
-  alias Plumbline.Catalog
   alias Plumbline.Evidence
   alias Plumbline.Ladder
   alias Plumbline.Lock
@@ -46,18 +45,8 @@ defmodule Plumbline do
   @doc "Collect nonzero statuses from an arguments-only callback. Use ci/0 for plugin results."
   @spec review(([String.t()] -> non_neg_integer()), Plan.t()) :: [String.t()]
   def review(run, plan \\ Plan.current()) do
-    for {_, _, check} = entry <- Catalog.commands(plan),
-        check != nil,
-        run.(args(check)) != 0,
-        do: Catalog.id(entry)
+    for %{id: id, spec: spec} <- Plan.executions(plan), run.(spec.args) != 0, do: id
   end
-
-  defp args({args, _description}), do: args
-  defp args(%{args: args}), do: args
-
-  @doc "Return the check name for a Mix command."
-  @spec name(nonempty_list(String.t())) :: String.t()
-  defdelegate name(args), to: Catalog
 
   @doc "Return the commands and standards that apply to this project."
   @spec checks() :: [Plugin.command()]
@@ -70,16 +59,4 @@ defmodule Plumbline do
   defp commands(plan) do
     for item <- Plan.executions(plan), do: {item.spec.args, item.spec.description}
   end
-
-  @doc "Build the selected Credo rules for the separate strict pass."
-  @spec credo_rules() :: [{module(), keyword()}]
-  def credo_rules, do: rules_for(Plan.current())
-
-  @doc "Build rules from a specific selection of plugins."
-  @spec credo_rules([atom()]) :: [{module(), keyword()}]
-  def credo_rules(plugins), do: rules_for(Plan.preview(plugins))
-
-  @doc "Validate and deduplicate the Credo modules selected by the effective plan."
-  @spec rules_for(Plan.t()) :: [{module(), keyword()}]
-  defdelegate rules_for(plan), to: Catalog
 end

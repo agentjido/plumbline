@@ -19,7 +19,8 @@ defmodule PlumblineTest do
         if hd(args) == "doctor", do: 0, else: 1
       end)
 
-    assert failures == ~w(credo.extra compile format deps.unlock xref credo coverage dialyzer api)
+    assert failures ==
+             ~w(compile format deps.unlock xref credo plumbline_credo coverage dialyzer api)
 
     assert_received {:check, ["credo", "--strict", "--format", "oneline", "--config-file", path]}
     assert path == Application.app_dir(:plumbline, "priv/credo.exs")
@@ -38,13 +39,12 @@ defmodule PlumblineTest do
   end
 
   test "project plugins add checks once and leave the baseline intact" do
-    [pack | baseline] = Plumbline.checks([])
-    assert length(baseline) == 5
+    baseline = Plumbline.checks([])
+    assert length(baseline) == 6
 
     plugins = [:format, :compile, :unused_deps, ExamplePlugin, :format]
 
     assert [
-             ^pack,
              {~w(format --check-formatted), _},
              {~w(compile --warnings-as-errors), _},
              {~w(deps.unlock --check-unused), _},

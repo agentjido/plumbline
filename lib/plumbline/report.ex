@@ -3,11 +3,9 @@ defmodule Plumbline.Report do
 
   alias Plumbline.API
   alias Plumbline.Catalog
-  alias Plumbline.Credo
+  alias Plumbline.Contract.Observation
   alias Plumbline.Lock
   alias Plumbline.Plan
-  alias Plumbline.Plugin.Observation
-  alias Plumbline.Plugins.Doctor
   alias Plumbline.Repairs
   alias Plumbline.Standards
 
@@ -32,21 +30,22 @@ defmodule Plumbline.Report do
 
   @doc "Show a configured minimum when a check provides it."
   @spec progress(Plan.execution()) :: String.t()
-  def progress(%{id: "coverage", spec: %{settings: %{threshold: value}}}),
-    do: " · minimum #{value}%"
-
-  def progress(_), do: ""
+  def progress(%{provider: provider, spec: spec}) do
+    if function_exported?(provider, :progress, 1), do: provider.progress(spec), else: ""
+  end
 
   @doc "Format the verdict and select guidance without changing the assessment."
   @spec complete(map(), [Observation.result()]) :: t()
   def complete(assessment, history) do
     {standards, summaries} = Enum.map_reduce(assessment.standards, %{}, &standard/2)
 
+    {id, metric} = Standards.floor_metric()
+
     report =
       Map.merge(assessment, %{
         standards: standards,
         summaries: summaries,
-        coverage: get_in(assessment.observations, ["coverage", :metrics, "line_percent"]),
+        coverage: get_in(assessment.observations, [id, :metrics, metric]),
         practices: practices(assessment.practices)
       })
 
@@ -55,8 +54,8 @@ defmodule Plumbline.Report do
     report =
       Map.merge(report, %{next: List.first(actions, "No repairs needed."), suggestions: actions})
 
-    case Enum.find(history, &(&1.id == "coverage")) do
-      %{metrics: %{"line_percent" => pct}} -> Map.put(report, :previous_coverage, pct)
+    case Enum.find(history, &(&1.id == id)) do
+      %{metrics: %{^metric => pct}} -> Map.put(report, :previous_coverage, pct)
       _ -> report
     end
   end
@@ -74,49 +73,34 @@ defmodule Plumbline.Report do
     {{id, title, actions}, Map.put(summaries, id, text)}
   end
 
-  defp summary({"doctor", actions}), do: Doctor.summary(actions)
-  defp summary({_, actions}), do: Enum.join(actions, " ")
+  defp summary({key, actions}) do
+    provider = Catalog.provider(key)
 
-  @doc "Identify project settings and tools for the human report."
-  @spec detected(keyword(), [atom()]) :: [String.t() | atom()]
-  def detected(project, deps) do
-    files =
-      Enum.filter(
-        ~w(.plumbline.exs .formatter.exs .credo.exs config/.credo.exs .doctor.exs),
-        &File.regular?/1
-      )
-
-    settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
-
-    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
-
-    files ++ settings ++ tools
+    if function_exported?(provider, :summary, 1),
+      do: provider.summary(actions),
+      else: Enum.join(actions, " ")
   end
 
-  @doc "Present the public command or contribution and its selection reason."
+  @doc "Present the command and its selection reason."
   @spec describe(Plan.entry(), t()) :: String.t()
   def describe({key, reason, nil}, _), do: "  off  #{label(key)} #{reason}#{detail(key, nil)}"
 
-  def describe({key, reason, check} = entry, report) do
+  def describe({key, reason, check}, report) do
     role =
-      if Standards.advisory?(Catalog.id(entry), report.protected),
+      if Standards.advisory?(Standards.task(key), report.protected),
         do: "advisory",
         else: "required"
 
-    "  on   #{label(key)} #{description(check)} · #{reason}#{detail(key, report)} · #{role}"
+    "  on   #{label(key)} #{check.description} · #{reason}#{detail(key, report)} · #{role}"
   end
 
-  defp description({:credo, _, rules}), do: Credo.description(rules)
-  defp description(%{description: text}), do: text
+  defp detail(key, report) do
+    provider = Catalog.provider(key)
 
-  defp detail(:coverage, %{} = report), do: " · #{coverage_summary(report)}"
-  defp detail(:maintainability, _), do: " · #{Credo.label(:maintainability)}"
-  defp detail(_, _), do: ""
-
-  defp coverage_summary(%{previous_coverage: pct}), do: total(pct) <> " (stale)"
-  defp coverage_summary(%{coverage: nil}), do: "no local measurement"
-  defp coverage_summary(%{coverage: pct}), do: total(pct)
-  defp total(pct), do: "last CI " <> :erlang.float_to_binary(pct * 1.0, decimals: 2) <> "%"
+    if Code.ensure_loaded?(provider) and function_exported?(provider, :detail, 1),
+      do: provider.detail(report),
+      else: ""
+  end
 
   defp label(key), do: key |> inspect() |> String.trim_leading(":") |> String.pad_trailing(17)
 

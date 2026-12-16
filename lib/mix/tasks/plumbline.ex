@@ -36,7 +36,8 @@ defmodule Mix.Tasks.Plumbline do
           mix plumbline.ci                       Fail on required findings
           mix plumbline.climb                    List repairs from local evidence
 
-          Steps: #{Enum.join(Catalog.steps(), " ")}
+          Built-in steps: #{Enum.join(Catalog.steps(), " ")}
+          For a configured plugin with focused/3, use its module name.
           """
       )
 
@@ -66,7 +67,7 @@ defmodule Mix.Tasks.Plumbline do
       summary(report),
       "Adoption   #{adoption(package, deps)}",
       "CI refs    #{references(aliases)}",
-      "Detected   #{summarize(Report.detected(project, deps))}",
+      "Detected   #{summarize(Catalog.detected(project, deps))}",
       "Checks and settings",
       Enum.map(report.plan, &Report.describe(&1, report))
     ]

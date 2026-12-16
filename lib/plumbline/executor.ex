@@ -1,7 +1,7 @@
 defmodule Plumbline.Executor do
   @moduledoc "Execute one isolated Mix command and bind its observations to its planned ID."
 
-  alias Plumbline.Plugin.{Execution, Observation, Spec}
+  alias Plumbline.Contract.{Execution, Observation, Spec}
 
   @type check :: %{id: String.t(), provider: module() | nil, spec: Spec.t()}
 

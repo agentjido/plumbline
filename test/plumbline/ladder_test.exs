@@ -6,11 +6,11 @@ defmodule Plumbline.LadderTest do
   alias Mix.Tasks.Plumbline.Ci
   alias Mix.Tasks.Plumbline.Climb
   alias Plumbline.API
+  alias Plumbline.Contract.Spec
   alias Plumbline.Evidence
   alias Plumbline.EvidenceHelper
   alias Plumbline.Ladder
   alias Plumbline.Plan
-  alias Plumbline.Plugin.Spec
   alias Plumbline.Runner
   alias Plumbline.Standards
 
@@ -484,7 +484,7 @@ defmodule Plumbline.LadderTest do
           {"deps.unlock", nil},
           {"xref", nil},
           {"compile", nil},
-          {"credo.extra", :build},
+          {"plumbline_credo", :build},
           {"credo", :build},
           {"coverage", :readable},
           {"doctor", :tested},

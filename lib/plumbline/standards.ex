@@ -39,8 +39,7 @@ defmodule Plumbline.Standards do
     {:readable, "Readable",
      [
        {:credo, "credo", "Resolve the findings from mix credo --strict."},
-       {:maintainability, "credo.extra",
-        "Resolve the credo.extra findings from the enabled rule packs."}
+       {:plumbline_credo, "plumbline_credo", "Resolve the findings from plumbline_credo."}
      ]},
     {:tested, "Tested",
      [
@@ -83,47 +82,13 @@ defmodule Plumbline.Standards do
   @spec ordered() :: [entry()]
   def ordered, do: @entries
 
-  @doc "A passing measured check must contain the metric that the standard requires."
-  @spec valid_result?(Plumbline.Plugin.Observation.result()) :: boolean()
-  def valid_result?(%{id: "coverage", exit_code: code, metrics: metrics}) do
-    case Map.fetch(metrics, "line_percent") do
-      :error -> code != 0
-      {:ok, percent} -> is_number(percent) and percent >= 0 and percent <= 100
-    end
-  end
+  @doc "Return the check and metric used for the approved percentage floor."
+  @spec floor_metric() :: {String.t(), String.t()}
+  def floor_metric, do: {task(:coverage), "line_percent"}
 
-  def valid_result?(_), do: true
-
-  @doc "Check the required settings and metrics independently of task arguments or labels."
-  @spec gap(atom(), {String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
-  def gap(:unused_deps, {".plumbline.exs", nil}, _, _), do: "Enable the unused dependency check."
-
-  def gap(key, _, _, _) when key in [:unused_deps, :maintainability, :package_rules, :inventory],
-    do: nil
-
-  def gap(:xref, {_, %{settings: %{max_cycles: 0}}}, _, _), do: nil
-  def gap(:xref, _, _, _), do: "Enable xref with zero compile-connected cycles."
-  def gap(:credo, {_, %{settings: %{strict: true}}}, _, _), do: nil
-  def gap(:credo, _, _, _), do: "Enable strict Credo."
-
-  def gap(:doctor, {_, %{settings: %{standard: false}}}, _, _),
-    do: "Use the standard Doctor policy to verify documentation."
-
-  def gap(key, nil, _, _), do: "Enable #{key}."
-  def gap(key, {_, nil}, _, _), do: "Enable #{key}."
-
-  def gap(:coverage, {_, %{settings: %{threshold: threshold}}}, result, floor) do
-    minimum = max(floor || 90, threshold)
-    percent = get_in(result, [:metrics, "line_percent"])
-
-    cond do
-      is_nil(percent) -> "Check mix test and rerun mix plumbline.ci for a coverage total."
-      percent < minimum -> "Raise coverage from #{percent}% to at least #{minimum}%."
-      true -> nil
-    end
-  end
-
-  def gap(_, _, _, _), do: nil
+  @doc "Identify checks required even when absent from the plan."
+  @spec required?(atom()) :: boolean()
+  def required?(key), do: key not in [:unused_deps, :plumbline_credo, :package_rules, :inventory]
 
   @doc "Return each built-in plugin once in standard order."
   @spec keys() :: [atom()]

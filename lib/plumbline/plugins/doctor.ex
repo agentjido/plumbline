@@ -4,7 +4,7 @@ defmodule Plumbline.Plugins.Doctor do
   @behaviour Doctor.Reporter
 
   alias Doctor.Reporters.Full
-  alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
 
   @result_key "PLUMBLINE_DOCTOR_RUN"
 
@@ -41,6 +41,7 @@ defmodule Plumbline.Plugins.Doctor do
   def findings(rows), do: Enum.map(rows, &%{message: &1, repair: &1})
 
   @doc "Summarize just this check's module repairs."
+  @impl true
   @spec summary([String.t()]) :: String.t()
   def summary([action]), do: action
   def summary(actions), do: "#{length(actions)} modules need work · mix plumbline.climb"
@@ -99,4 +100,11 @@ defmodule Plumbline.Plugins.Doctor do
   defp describe(1, "struct type"), do: "a struct type"
   defp describe(1, kind), do: "1 #{kind} entry"
   defp describe(count, kind), do: "#{count} #{kind} entries"
+
+  @impl true
+  @spec gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
+  def gap({_, %{settings: %{standard: false}}}, _, _),
+    do: "Use the standard Doctor policy to verify documentation."
+
+  def gap(_, _, _), do: nil
 end

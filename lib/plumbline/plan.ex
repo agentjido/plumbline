@@ -2,13 +2,14 @@ defmodule Plumbline.Plan do
   @moduledoc "Resolve automatic checks and optional project overrides for the report and CI."
 
   alias Plumbline.Catalog
+  alias Plumbline.Contract.{Context, Spec}
   alias Plumbline.Plugin
-  alias Plumbline.Plugin.{Context, Resolver, Spec}
+  alias Plumbline.PluginResolver
   alias Plumbline.Standards
 
   @file_name ".plumbline.exs"
   @type selection :: {atom(), String.t(), keyword() | nil, boolean()}
-  @type entry :: {atom(), String.t(), Catalog.contribution() | Spec.t() | nil}
+  @type entry :: {atom(), String.t(), Spec.t() | nil}
   @type t :: [entry()]
   @type execution :: Plumbline.Executor.check()
 
@@ -29,7 +30,7 @@ defmodule Plumbline.Plan do
       for {key, _, _} = item <- ordered, do: entry(select(item, overrides, inline[key]), context)
 
     practices = for key <- steps, do: select({key, false, "explicit opt-in"}, overrides, nil)
-    Catalog.prepare(checks, practices, context)
+    checks ++ Catalog.practices(practices, context)
   rescue
     error in ArgumentError ->
       Mix.raise("Invalid Plumbline configuration. #{Exception.message(error)}")
@@ -38,7 +39,7 @@ defmodule Plumbline.Plan do
   defp entry({name, reason, nil, _}, _), do: {name, reason, nil}
 
   defp entry({name, reason, opts, required}, context) do
-    case Resolver.resolve(name, opts, context) do
+    case PluginResolver.resolve(name, opts, context) do
       {:disabled, why} when required -> Mix.raise("Required #{inspect(name)} is disabled: #{why}")
       {:disabled, why} -> {name, why, nil}
       check -> {name, reason, check}
@@ -67,8 +68,8 @@ defmodule Plumbline.Plan do
   @doc "Bind each executable specification to its stable ID and provider."
   @spec executions(t()) :: [execution()]
   def executions(plan) do
-    for {key, _, spec} = entry <- Catalog.commands(plan), spec != nil do
-      %{id: Catalog.id(entry), provider: Catalog.provider(key), spec: spec}
+    for {key, _, spec} <- plan, spec != nil do
+      %{id: Standards.task(key), provider: Catalog.provider(key), spec: spec}
     end
   end
 

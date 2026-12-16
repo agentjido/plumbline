@@ -134,7 +134,7 @@ defmodule Plumbline.EvidenceTest do
         ])
 
       {:ok,
-       %Plumbline.Plugin.Spec{args: ["docs.verify"], description: "Check links", inputs: inputs}}
+       %Plumbline.Contract.Spec{args: ["docs.verify"], description: "Check links", inputs: inputs}}
     end
   end
 

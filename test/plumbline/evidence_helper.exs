@@ -1,7 +1,7 @@
 defmodule Plumbline.EvidenceHelper do
   @moduledoc false
   alias Plumbline.{API, Evidence, Ladder, Plan}
-  alias Plumbline.Plugin.Observation
+  alias Plumbline.Contract.Observation
   alias Plumbline.Plugins.Doctor
 
   defmodule Custom do

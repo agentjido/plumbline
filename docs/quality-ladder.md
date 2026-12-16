@@ -29,7 +29,7 @@ Use LLMDB for the next package trial after the self-check works.
 | Standard | Evidence | What to try next |
 | --- | --- | --- |
 | Build | Formatting, compilation without warnings, no compile-connected cycles, no unused lock entries where applicable | Exercise supported Elixir and OTP pairs. |
-| Readable | Strict project Credo and the selected extra rules, including the default [`plumbline.credo` pack](credo.md#local-rules) | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
+| Readable | Strict project Credo and the selected extra rules, including the default [`plumbline_credo` pack](credo.md#local-rules) | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
 | Tested | The coverage suite passes and Mix line coverage reaches at least 90% | Keep property checks and replay cases beside examples. Use `mix plumbline --only coverage --agent` for missed lines. Reserve ExCoveralls for optional exports. |
 | Documented | Doctor checks module docs, public function docs, specs and struct types | Build docs with warnings as errors. Compile examples and check links. |
 | Type checked | Dialyzer passes | Track new and stale suppressions separately. A moved source line alone should not create a new warning. |
@@ -51,8 +51,8 @@ can supply a specific repair. A plugin cannot assign itself to a standard.
 - **Build** uses the configured Xref cycle limit. A limit above zero leaves
   a gap, even when the command exits successfully. A label change has no effect.
 - **Readable** requires strict project Credo. The [local pack](credo.md#local-rules)
-  and installed packs share one `credo.extra` run. A failed enabled pass loses
-  Readable. Opting out of the local pack alone does not invalidate Readable.
+  and installed packs share one `plumbline_credo` run. A failed enabled pass loses
+  Readable. Disabling the Plumbline step alone does not invalidate Readable.
   The lock records the level and does not pin a list of individual rules.
 - **Tested** uses the largest of 90%, the configured threshold and the
   protected floor. Only the total from this run counts.

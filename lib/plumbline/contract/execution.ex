@@ -1,6 +1,4 @@
-# Preserve the module name used by existing callers.
-# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
-defmodule Plumbline.Plugin.Execution do
+defmodule Plumbline.Contract.Execution do
   @moduledoc "Exit status, captured output and result file contents for one child process."
 
   @enforce_keys [:exit_code]

@@ -4,6 +4,8 @@ defmodule Plumbline.EngineBoundaryTest do
   @engine [
     Plumbline,
     Plumbline.Plan,
+    Plumbline.Plugin,
+    Plumbline.PluginResolver,
     Plumbline.Runner,
     Plumbline.Executor,
     Plumbline.Evidence,
@@ -14,20 +16,26 @@ defmodule Plumbline.EngineBoundaryTest do
     Mix.Tasks.Plumbline.Step
   ]
 
-  @tools ~w(compile format unused_deps deps.unlock xref credo credo.extra maintainability
+  @tools ~w(compile format unused_deps deps.unlock xref credo credo.extra
             plumbline_credo coverage doctor package_rules inventory dialyzer ex_dna covenant
             covenant.check reach reach.check plumbline.coverage plumbline.package_rules
             plumbline.inventory line_percent max_cycles --fail-above --strict --config-file
             PLUMBLINE_CREDO_RULES PLUMBLINE_DOCTOR_RUN PLUMBLINE_BASE_LOCK)
 
-  test "the flat source layout keeps the established module names" do
+  test "command arguments cannot supply a check identity" do
+    for module <- [Plumbline, Plumbline.Catalog] do
+      refute {:name, 1} in module.__info__(:functions)
+    end
+  end
+
+  test "module names match the flat source layout" do
     for {module, file} <- [
-          {Plumbline.Plugin.Context, "contract/context.ex"},
-          {Plumbline.Plugin.Execution, "contract/execution.ex"},
-          {Plumbline.Plugin.Observation, "contract/observation.ex"},
-          {Plumbline.Plugin.Spec, "contract/spec.ex"},
-          {Plumbline.Plugin.Resolver, "plugin_resolver.ex"},
-          {Plumbline.Credo.Check.Refactor.MaxFileLength, "credo/max_file_length.ex"}
+          {Plumbline.Contract.Context, "contract/context.ex"},
+          {Plumbline.Contract.Execution, "contract/execution.ex"},
+          {Plumbline.Contract.Observation, "contract/observation.ex"},
+          {Plumbline.Contract.Spec, "contract/spec.ex"},
+          {Plumbline.PluginResolver, "plugin_resolver.ex"},
+          {Plumbline.Credo.MaxFileLength, "credo/max_file_length.ex"}
         ] do
       source = to_string(module.module_info(:compile)[:source])
       assert Path.relative_to(source, Path.expand("../../lib/plumbline", __DIR__)) == file
@@ -35,7 +43,7 @@ defmodule Plumbline.EngineBoundaryTest do
   end
 
   test "the engine imports no concrete provider or reporter" do
-    for module <- @engine do
+    for module <- [Plumbline.Report | @engine] do
       for {dependency, _, _} <- imports(module) do
         refute concrete?(inspect(dependency)), "#{inspect(module)} calls #{inspect(dependency)}"
       end
@@ -92,7 +100,7 @@ defmodule Plumbline.EngineBoundaryTest do
       assert [_ | _] = violations(example), example
     end
 
-    assert violations("Plumbline.Catalog.id(entry)") == []
+    assert violations("Plumbline.Standards.task(key)") == []
     assert violations(~S|"checks passed · reach the next standard"|) == []
   end
 

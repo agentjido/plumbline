@@ -1,25 +1,25 @@
 defmodule Plumbline.Plugin do
   @moduledoc """
   Describe one project check. Implement `plan/2` for a command with
-  declared inputs, settings or output, or `check/0` for a simple command or
-  Credo rule contribution. Plumbline uses `plan/2` when both are present.
+  declared inputs, settings or output, or `check/0` for a simple command.
+  Plumbline uses `plan/2` when both are present.
 
-  The resolver requires one of these callbacks before execution. Keep callbacks
-  free of side effects. The runner owns process creation, identity, result files
-  and exit status. A decoder can add observations but cannot clear a failure.
+  The resolver requires one of these callbacks before execution.
+  Only focused/3 may run a check directly. During CI, the runner owns
+  process creation, identity, result files and exit status. A decoder can
+  add observations but cannot clear a failure.
   """
 
-  alias Plumbline.Catalog
-  alias Plumbline.Plugin.{Context, Execution, Observation, Resolver, Spec}
+  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
+  alias Plumbline.PluginResolver
 
   @type command :: {nonempty_list(String.t()), String.t()}
-  @type check :: command() | {:credo, atom(), nonempty_list(module())}
 
-  @doc "Return Mix arguments and a description or the source package and its Credo checks."
-  @callback check() :: check()
+  @doc "Return Mix arguments and a description."
+  @callback check() :: command()
 
   @doc "Apply settings from .plumbline.exs. Validate the options before using them."
-  @callback check(keyword()) :: check()
+  @callback check(keyword()) :: command()
 
   @doc "Validate the options and describe this check without running it."
   @callback plan(Context.t(), keyword()) ::
@@ -29,23 +29,37 @@ defmodule Plumbline.Plugin do
   @callback decode(Spec.t(), Execution.t()) ::
               {:ok, Observation.t()} | {:error, String.t()}
 
-  @optional_callbacks check: 0, check: 1, plan: 2, decode: 2
+  @doc "Describe the check in a report. A disabled check receives nil."
+  @callback detail(map() | nil) :: String.t()
 
-  @doc "List the optional packages with a curated selection of Credo rules."
-  @spec credo_packages() :: [atom()]
-  defdelegate credo_packages(), to: Catalog
+  @doc "Run only this check for the requested key, specification and agent mode."
+  @callback focused(atom(), Spec.t() | nil, boolean()) :: :ok
 
-  @doc "Resolve a built-in name or return the supplied plugin module."
-  @spec module(term()) :: module()
-  defdelegate module(plugin), to: Catalog
+  @doc "Explain an unmet standard using the plan entry, result and approved floor."
+  @callback gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
 
-  @doc "Return a public command or rule contribution for a required plugin."
-  @spec resolve(atom(), keyword()) :: check()
+  @doc "Describe the configured target before execution."
+  @callback progress(Spec.t()) :: String.t()
+
+  @doc "Summarize the repairs for this check."
+  @callback summary([String.t()]) :: String.t()
+
+  @optional_callbacks check: 0,
+                      check: 1,
+                      plan: 2,
+                      decode: 2,
+                      detail: 1,
+                      focused: 3,
+                      gap: 3,
+                      progress: 1,
+                      summary: 1
+
+  @doc "Return a command for a required plugin."
+  @spec resolve(atom(), keyword()) :: command()
   def resolve(name, settings \\ []) do
-    case Resolver.resolve(name, settings, Context.current()) do
+    case PluginResolver.resolve(name, settings, Context.current()) do
       %Spec{args: args, description: text} -> {args, text}
       {:disabled, reason} -> Mix.raise("Required #{inspect(name)} is disabled: #{reason}")
-      contribution -> contribution
     end
   end
 end

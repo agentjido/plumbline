@@ -2,7 +2,7 @@ defmodule Plumbline.Plugins.Xref do
   @moduledoc "Reject compile-connected cycles."
   @behaviour Plumbline.Plugin
 
-  alias Plumbline.Plugin.{Context, Spec}
+  alias Plumbline.Contract.{Context, Spec}
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
@@ -33,4 +33,9 @@ defmodule Plumbline.Plugins.Xref do
 
     {args, policy}
   end
+
+  @impl true
+  @spec gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
+  def gap({_, %{settings: %{max_cycles: 0}}}, _, _), do: nil
+  def gap(_, _, _), do: "Enable xref with zero compile-connected cycles."
 end

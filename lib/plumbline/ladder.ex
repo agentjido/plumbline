@@ -2,10 +2,11 @@ defmodule Plumbline.Ladder do
   @moduledoc "Measure consecutive standards and classify failures against the approved lock."
 
   alias Plumbline.API
+  alias Plumbline.Catalog
+  alias Plumbline.Contract.Spec
   alias Plumbline.Evidence
   alias Plumbline.Lock
   alias Plumbline.Plan
-  alias Plumbline.Plugin.Spec
   alias Plumbline.Report
   alias Plumbline.Standards
 
@@ -64,6 +65,18 @@ defmodule Plumbline.Ladder do
 
   defp protect_api(failed, _, _), do: failed
 
+  defp gap(key, entry, result, floor) do
+    provider = Catalog.provider(key)
+
+    reason =
+      if Code.ensure_loaded?(provider) and function_exported?(provider, :gap, 3),
+        do: provider.gap(entry, result, floor)
+
+    if is_nil(reason) and Standards.required?(key) and (is_nil(entry) or is_nil(elem(entry, 1))),
+      do: "Enable #{key}.",
+      else: reason
+  end
+
   defp measured([{id, _, []} | rest], _), do: measured(rest, id)
   defp measured(_, through), do: through
 
@@ -71,9 +84,9 @@ defmodule Plumbline.Ladder do
     problems =
       for {key, id, fallback} <- entry.checks,
           result <- [inputs.observations[id]],
-          gap <- [Standards.gap(key, inputs.entries[key], result, inputs.floor)],
+          gap <- [gap(key, inputs.entries[key], result, inputs.floor)],
           gap != nil or match?(%{exit_code: code} when code != 0, result) do
-        {id, result, fallback, gap}
+        {key, result, fallback, gap}
       end
 
     {entry.id, entry.title, problems}

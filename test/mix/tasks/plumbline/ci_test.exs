@@ -3,9 +3,9 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   import ExUnit.CaptureIO
 
   alias Mix.Tasks.Plumbline.Ci
+  alias Plumbline.Contract.Spec
   alias Plumbline.Evidence
   alias Plumbline.Plan
-  alias Plumbline.Plugin.Spec
 
   @moduletag :tmp_dir
 
@@ -24,7 +24,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     """)
 
     File.write!(Path.join(dir, ".plumbline.exs"), """
-    [xref: false, credo: false, doctor: false, dialyzer: false, coverage: false]
+    [xref: false, credo: false, plumbline_credo: false, doctor: false, dialyzer: false, coverage: false]
     """)
 
     File.write!(Path.join(dir, ".formatter.exs"), ~s([inputs: ["sample.exs"]]))
@@ -71,7 +71,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert {failure, 1} = mix(dir, "plumbline.ci")
     assert failure =~ "lib/length_probe.ex:1501"
     assert failure =~ "1501 lines (limit 1500, 1 over)"
-    assert failure =~ "failed checks: credo.extra"
+    assert failure =~ "failed checks: plumbline_credo"
 
     File.write!(path, String.duplicate("# example\n", 1_500))
     assert {output, 0} = mix(dir, "plumbline.ci")
@@ -210,7 +210,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     """)
 
     File.write!(Path.join(dir, ".plumbline.exs"), """
-    [credo: false, doctor: false, dialyzer: false, coverage: false]
+    [credo: false, plumbline_credo: false, doctor: false, dialyzer: false, coverage: false]
     """)
 
     File.write!(Path.join(dir, ".formatter.exs"), ~s([inputs: ["lib/*.ex"]]))
@@ -247,17 +247,20 @@ defmodule Mix.Tasks.Plumbline.CiTest do
         capture_io(fn ->
           assert :ok ==
                    Ci.run_plan(plan, fn "mix", args, opts ->
-                     send(self(), {Plumbline.name(args), opts[:env]})
+                     send(self(), {args, opts[:env]})
                      {"| 90.00% | Total |\n", 0}
                    end)
         end)
 
       assert output =~ "Plumbline passed all checks."
-      assert_received {"coverage", [{"MIX_ENV", "test"}]}
-      assert_received {"api", [{"MIX_ENV", "test"}]}
-      assert_received {"credo.extra", [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
-      assert length(String.split(rules, "\n")) == 28 + length(Plumbline.Credo.rules())
-      assert rules =~ "Plumbline.Credo.Check.Refactor.MaxFileLength"
+      assert_received {["plumbline.coverage" | _], [{"MIX_ENV", "test"}]}
+      assert_received {["plumbline.api.check" | _], [{"MIX_ENV", "test"}]}
+
+      assert_received {["credo", "--strict", "--format" | _],
+                       [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
+
+      assert length(String.split(rules, "\n")) == 29
+      assert rules =~ "Plumbline.Credo.MaxFileLength"
       assert {:measured, results} = Evidence.read(plan)
       assert Enum.find(results, &(&1.id == "coverage")).metrics["line_percent"] == 90.0
       refute File.exists?("cover/plumbline.txt")
@@ -300,14 +303,14 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       plan = Plan.current()
 
       check = fn "mix", args, _ ->
-        case Plumbline.name(args) do
-          "credo" ->
+        case args do
+          ["credo", "--strict"] ->
             {"", 16}
 
-          "coverage" ->
+          ["plumbline.coverage" | _] ->
             {"| 50.00% | Total |", 3}
 
-          "api" ->
+          ["plumbline.api.check" | _] ->
             send(self(), :checked_api)
             {"", 0}
 
@@ -342,7 +345,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   test "the CI entry point rejects a project with all checks disabled", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       File.write!(".plumbline.exs", """
-      [compile: false, xref: false, credo: false, doctor: false, dialyzer: false, coverage: false]
+      [compile: false, xref: false, credo: false, plumbline_credo: false, doctor: false, dialyzer: false, coverage: false]
       """)
 
       assert_raise Mix.Error, ~r/No Plumbline checks/, fn -> Ci.run([]) end
@@ -351,6 +354,47 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
   test "unexpected flags fail CI" do
     assert_raise Mix.Error, ~r/Usage/, fn -> Ci.run(["--skip"]) end
+  end
+
+  test "the Plumbline step loads a compiled project rule before running any checks", %{
+    tmp_dir: dir
+  } do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule MarkerProbe.MixProject do
+      use Mix.Project
+      def project, do: [app: :marker_probe, version: "0.1.0", prune_code_paths: false]
+    end
+    """)
+
+    File.mkdir_p!(Path.join(dir, "lib"))
+
+    File.write!(Path.join(dir, "lib/marker.ex"), """
+    defmodule MarkerProbe.Marker do
+      use Credo.Check, category: :refactor, explanations: [check: "Detect markers."]
+      @impl true
+      def run(%SourceFile{} = file, params) do
+        if String.starts_with?(SourceFile.source(file), "# marker") do
+          [format_issue(IssueMeta.for(file, params), line_no: 1, message: "Remove project marker.")]
+        else
+          []
+        end
+      end
+    end
+    """)
+
+    File.write!(Path.join(dir, "lib/trigger.ex"), "# marker")
+
+    File.write!(Path.join(dir, ".plumbline.exs"), """
+    [credo: false, plumbline_credo: [rules: [MarkerProbe.Marker]],
+     compile: false, xref: false, coverage: false, doctor: false, dialyzer: false]
+    """)
+
+    assert {missing, 1} = mix(dir, ["plumbline", "--report"])
+    assert missing =~ "Missing Credo check MarkerProbe.Marker"
+    assert {_, 0} = mix(dir, "compile")
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "Remove project marker."
+    assert failure =~ "failed checks: plumbline_credo"
   end
 
   test "a compiled project plugin is available to the CLI without running the project", %{
@@ -369,7 +413,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     defmodule LocalCheckProbe do
       @behaviour Plumbline.Plugin
       @impl true
-      def plan(_, _), do: {:ok, %Plumbline.Plugin.Spec{args: ["compile", "--warnings-as-errors"], description: "Local check"}}
+      def plan(_, _), do: {:ok, %Plumbline.Contract.Spec{args: ["compile", "--warnings-as-errors"], description: "Local check"}}
     end
     """)
 

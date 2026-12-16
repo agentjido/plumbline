@@ -1,8 +1,7 @@
 defmodule Plumbline.Catalog do
   @moduledoc "Built-in providers and activation rules shipped with this version of Plumbline."
 
-  alias Plumbline.Credo
-  alias Plumbline.Plugin.Context
+  alias Plumbline.Contract.Context
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
@@ -12,7 +11,7 @@ defmodule Plumbline.Catalog do
     reach: Plugins.Reach,
     xref: Plugins.Xref,
     credo: Plugins.Credo,
-    maintainability: Plugins.Maintainability,
+    plumbline_credo: Plugins.PlumblineCredo,
     doctor: Plugins.Doctor,
     package_rules: Plugins.PackageRules,
     inventory: Plugins.Inventory,
@@ -22,37 +21,24 @@ defmodule Plumbline.Catalog do
     coverage: Plugins.Coverage,
     unused_deps: Plugins.UnusedDeps
   ]
-  @credo_plugins [
-    credo_contrib: Plugins.CredoContrib,
-    credo_naming: Plugins.CredoNaming,
-    ex_slop: Plugins.ExSlop,
-    jump_credo_checks: Plugins.JumpCredoChecks,
-    lex_credo: Plugins.LexCredo,
-    oeditus_credo: Plugins.OeditusCredo
-  ]
-
   @practices Keyword.keys(Standards.practices())
 
-  @type contribution :: Credo.pack()
   @type candidate :: {atom(), boolean(), String.t()}
 
-  @doc "Identify loaded providers and rule implementations, including local path dependencies."
+  @doc "Identify loaded providers, including local path dependencies."
   @spec revisions(list()) :: [{module(), binary() | nil}]
   def revisions(plan) do
     providers = for {key, _, check} <- plan, check != nil, do: provider(key)
-    rules = for {_, _, {:credo, _, modules}} <- plan, mod <- modules, do: mod
 
-    for mod <- Enum.uniq([__MODULE__, Standards, Credo | providers ++ rules]) do
+    for mod <- Enum.uniq([__MODULE__, Standards | providers]) do
       {mod, if(Code.ensure_loaded?(mod), do: mod.module_info(:md5))}
     end
   end
 
   @doc "Resolve module aliases before selection so defaults and previews keep the same identity."
   @spec key(atom()) :: atom()
-  def key(:plumbline_credo), do: :maintainability
-
   def key(name) when is_atom(name) do
-    {key, _} = List.keyfind(@plugins ++ @credo_plugins, name, 1, {name, nil})
+    {key, _} = List.keyfind(@plugins, name, 1, {name, nil})
     key
   end
 
@@ -60,50 +46,28 @@ defmodule Plumbline.Catalog do
 
   @doc "Resolve a built-in name or return the external module."
   @spec module(term()) :: module()
-  def module(name), do: Keyword.get(@plugins ++ @credo_plugins, key(name), name)
+  def module(name), do: Keyword.get(@plugins, key(name), name)
 
   @doc "Identify the provider of a catalog entry, including independent practices."
   @spec provider(atom()) :: module()
   def provider(key) when key in @practices, do: Plugins.Practice
   def provider(key), do: module(key)
 
-  @doc "Apply the host policy and add independent checks in policy order."
-  @spec prepare(Plumbline.Plan.t(), [Plumbline.Plan.selection()], Context.t()) ::
-          Plumbline.Plan.t()
-  def prepare(entries, steps, context),
-    do: Credo.prepare(entries ++ Plugins.Practice.entries(steps, context))
+  @doc "Plan independent checks in policy order."
+  @spec practices([Plumbline.Plan.selection()], Context.t()) :: Plumbline.Plan.t()
+  defdelegate practices(steps, context), to: Plugins.Practice, as: :entries
 
-  @doc "Reduce all contributions to executable commands."
-  @spec commands(Plumbline.Plan.t()) :: Plumbline.Plan.t()
-  defdelegate commands(entries), to: Credo
+  @doc "List focused checks by their plan keys, including configured external providers."
+  @spec steps(Plumbline.Plan.t()) :: [atom()]
+  def steps(plan \\ []) do
+    configured = for {key, _, %Plumbline.Contract.Spec{}} <- plan, do: key
 
-  @doc "Project the public rule list without exposing contributions to the runner."
-  @spec rules_for(Plumbline.Plan.t()) :: [{module(), keyword()}]
-  defdelegate rules_for(plan), to: Credo
-
-  @doc "Resolve the trusted check ID, including shared rule contributions."
-  @spec id(Plumbline.Plan.entry()) :: String.t()
-  def id({_, _, {:credo, _, _}}), do: Standards.task(:maintainability)
-  def id({key, _, _}), do: Standards.task(key)
-
-  @doc "Return the traditional name for a public command. Execution uses the plan key."
-  @spec name(nonempty_list(String.t())) :: String.t()
-  def name(["credo" | _] = args) do
-    if args == Credo.args(), do: Standards.task(:maintainability), else: Standards.task(:credo)
+    for key <- Enum.uniq(Standards.keys() ++ @practices ++ configured),
+        mod = provider(key),
+        Code.ensure_loaded?(mod),
+        function_exported?(mod, :focused, 3),
+        do: key
   end
-
-  def name(["plumbline.step", step | _]), do: step
-  def name(["plumbline.api.check" | _]), do: "api"
-  def name(["plumbline.coverage", _]), do: "coverage"
-  def name([name | _]), do: name
-
-  @doc "Return the optional rule packages in discovery order."
-  @spec credo_packages() :: [atom()]
-  def credo_packages, do: Keyword.keys(@credo_plugins)
-
-  @doc "Return the available focused checks in help order."
-  @spec steps() :: [atom()]
-  def steps, do: [:coverage | @practices]
 
   @doc "Run an independent check with the exact requirements supplied by the parent."
   @spec step(String.t(), [String.t()]) :: :ok
@@ -111,22 +75,40 @@ defmodule Plumbline.Catalog do
 
   @doc "Run a requested focused check without saving full-plan evidence."
   @spec focused(String.t(), boolean(), Plumbline.Plan.t()) :: :ok
-  def focused("coverage", agent, plan) do
-    {_, _, spec} = List.keyfind(plan, :coverage, 0)
-    Plugins.Coverage.focused(spec, agent)
+  def focused(name, agent, plan) do
+    key =
+      Enum.find(steps(plan), &(Standards.task(&1) == name)) ||
+        Mix.raise("Unknown step #{name}.")
+
+    {_, _, spec} = List.keyfind(plan, key, 0, {key, nil, nil})
+    provider(key).focused(key, spec, agent)
   end
 
-  def focused(name, agent, plan), do: Plugins.Practice.focused(name, agent, plan)
+  @doc "Identify project settings and tools for the human report."
+  @spec detected(keyword(), [atom()]) :: [String.t() | atom()]
+  def detected(project, deps) do
+    files =
+      Enum.filter(
+        ~w(.plumbline.exs .formatter.exs .doctor.exs),
+        &File.regular?/1
+      )
+
+    settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
+
+    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
+
+    files ++ settings ++ tools
+  end
 
   @doc "Return the baseline and optional providers in policy order."
   @spec candidates(Context.t()) :: [candidate()]
   def candidates(context) do
     defaults = Enum.map(Standards.keys(), &default(&1, context.project[:lockfile] || "mix.lock"))
-    optional = credo_packages() ++ Enum.map(Standards.tools(), &elem(&1, 0))
+    optional = Enum.map(Standards.tools(), &elem(&1, 0))
     defaults ++ for app <- optional, do: {app, app in context.deps, "direct dependency"}
   end
 
-  @baseline [:xref, :credo, :maintainability, :coverage, :doctor, :dialyzer]
+  @baseline [:xref, :credo, :plumbline_credo, :coverage, :doctor, :dialyzer]
 
   @doc "Select the standalone baseline in standard order."
   @spec baseline() :: [atom()]

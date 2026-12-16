@@ -1,6 +1,4 @@
-# Preserve the module name used by existing callers.
-# credo:disable-for-next-line CredoNaming.Check.Consistency.ModuleFilename
-defmodule Plumbline.Plugin.Observation do
+defmodule Plumbline.Contract.Observation do
   @moduledoc """
   Measurements and diagnostics for one check. A finding can be a message or
   a map with a message and optional file, line, rule and repair. Metric names

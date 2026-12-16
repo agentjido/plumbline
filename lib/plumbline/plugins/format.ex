@@ -2,7 +2,7 @@ defmodule Plumbline.Plugins.Format do
   @moduledoc "Check formatting without editing files."
   @behaviour Plumbline.Plugin
 
-  alias Plumbline.Plugin.{Context, Spec}
+  alias Plumbline.Contract.{Context, Spec}
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}

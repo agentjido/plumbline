@@ -1,8 +1,10 @@
 defmodule Plumbline.PluginResolutionTest do
   use ExUnit.Case
+  alias Mix.Tasks.Plumbline, as: PlumblineTask
+  alias Plumbline.Contract.{Context, Spec}
   alias Plumbline.Plan
   alias Plumbline.Plugin
-  alias Plumbline.Plugin.{Context, Resolver, Spec}
+  alias Plumbline.PluginResolver
 
   defmodule Dual do
     @behaviour Plumbline.Plugin
@@ -12,15 +14,45 @@ defmodule Plumbline.PluginResolutionTest do
     @impl true
     def plan(%{root: root}, opts) do
       send(self(), {:plan, root, opts})
-      {:ok, struct!(Plumbline.Plugin.Spec, args: ["new"], description: "current")}
+      {:ok, struct!(Plumbline.Contract.Spec, args: ["new"], description: "current")}
     end
+  end
+
+  defmodule Focused do
+    @behaviour Plumbline.Plugin
+    @impl true
+    def check, do: {["plumbline.coverage", "90"], "team check"}
+
+    @impl true
+    def focused(key, spec, agent) do
+      send(self(), {:focused, key, spec.description, agent})
+      :ok
+    end
+  end
+
+  @tag :tmp_dir
+  test "only the configured provider handles its focused command", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      name = inspect(Focused)
+      File.write!(".plumbline.exs", "[plugins: [#{name}]]")
+      assert :ok = PlumblineTask.run(["--only", name, "--agent"])
+      assert_received {:focused, Focused, "team check", true}
+      refute File.exists?("cover/plumbline-run.json")
+      File.write!(".plumbline.exs", "[{#{name}, false}, plugins: [#{name}]]")
+
+      assert_raise Mix.Error, ~r/Unknown step/, fn ->
+        PlumblineTask.run(["--only", name])
+      end
+
+      refute_received {:focused, _, _, _}
+    end)
   end
 
   test "the public tuple and the execution plan both prefer plan/2" do
     assert Plugin.resolve(Dual) == {["new"], "current"}
     assert_received {:plan, _, []}
     refute_received {:plan, _, _}
-    assert %Spec{args: ["new"]} = Resolver.resolve(Dual, [], Context.current())
+    assert %Spec{args: ["new"]} = PluginResolver.resolve(Dual, [], Context.current())
     assert_received {:plan, _, []}
     refute_received {:plan, _, _}
   end
@@ -88,7 +120,12 @@ defmodule Plumbline.PluginResolutionTest do
              check: 0,
              check: 1,
              decode: 2,
-             plan: 2
+             detail: 1,
+             focused: 3,
+             gap: 3,
+             plan: 2,
+             progress: 1,
+             summary: 1
            ]
 
     assert_raise Mix.Error, ~r/Incomplete.*plan\/2.*check\/0/, fn ->
@@ -161,6 +198,6 @@ defmodule Plumbline.PluginResolutionTest do
   end
 
   test "automatically selected plugins can opt out with a reason" do
-    assert {:disabled, "missing input"} = Resolver.resolve(Optional, [], Context.current())
+    assert {:disabled, "missing input"} = PluginResolver.resolve(Optional, [], Context.current())
   end
 end

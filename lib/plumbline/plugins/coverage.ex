@@ -3,7 +3,7 @@ defmodule Plumbline.Plugins.Coverage do
   @behaviour Plumbline.Plugin
 
   alias Mix.Tasks.Test.Coverage, as: NativeCoverage
-  alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
 
   @marker "PLUMBLINE_COVERAGE "
   @test_env [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
@@ -47,10 +47,11 @@ defmodule Plumbline.Plugins.Coverage do
   end
 
   @doc "Run a focused test suite in the test environment without replacing full CI evidence."
-  @spec focused(Spec.t() | nil, boolean()) :: :ok
-  def focused(nil, _), do: Mix.raise("Coverage is disabled in .plumbline.exs.")
+  @impl true
+  @spec focused(atom(), Spec.t() | nil, boolean()) :: :ok
+  def focused(_, nil, _), do: Mix.raise("Coverage is disabled in .plumbline.exs.")
 
-  def focused(check, agent) do
+  def focused(_, check, agent) do
     {output, code} =
       System.cmd("mix", check.args ++ ["--detail"], env: check.env, stderr_to_stdout: true)
 
@@ -152,4 +153,34 @@ defmodule Plumbline.Plugins.Coverage do
 
     Enum.join([header | rows], "\n")
   end
+
+  @impl true
+  @spec gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
+  def gap({_, %{settings: %{threshold: threshold}}}, result, floor) do
+    minimum = max(floor || 90, threshold)
+    percent = get_in(result, [:metrics, "line_percent"])
+
+    cond do
+      is_nil(percent) -> "Check mix test and rerun mix plumbline.ci for a coverage total."
+      percent < minimum -> "Raise coverage from #{percent}% to at least #{minimum}%."
+      true -> nil
+    end
+  end
+
+  def gap(_, _, _), do: nil
+
+  @impl true
+  @spec progress(Spec.t()) :: String.t()
+  def progress(%{settings: %{threshold: value}}), do: " · minimum #{value}%"
+  def progress(_), do: ""
+
+  @impl true
+  @spec detail(map() | nil) :: String.t()
+  def detail(nil), do: ""
+  def detail(report), do: " · #{coverage_summary(report)}"
+
+  defp coverage_summary(%{previous_coverage: pct}), do: total(pct) <> " (stale)"
+  defp coverage_summary(%{coverage: nil}), do: "no local measurement"
+  defp coverage_summary(%{coverage: pct}), do: total(pct)
+  defp total(pct), do: "last CI " <> :erlang.float_to_binary(pct * 1.0, decimals: 2) <> "%"
 end

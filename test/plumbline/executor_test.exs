@@ -1,8 +1,8 @@
 defmodule Plumbline.ExecutorTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
+  alias Plumbline.Contract.{Execution, Observation, Spec}
   alias Plumbline.Executor
-  alias Plumbline.Plugin.{Execution, Observation, Spec}
 
   defmodule Check do
     @behaviour Plumbline.Plugin

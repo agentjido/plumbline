@@ -1,10 +1,7 @@
+# Set a nonzero exit status even for categories Credo does not recognize.
 rules =
-  case System.get_env("PLUMBLINE_CREDO_RULES") do
-    nil ->
-      Plumbline.credo_rules()
-
-    modules ->
-      for name <- String.split(modules, "\n"), do: {Module.concat([name]), exit_status: 1}
+  for name <- String.split(System.fetch_env!("PLUMBLINE_CREDO_RULES"), "\n") do
+    {Module.concat([name]), exit_status: 1}
   end
 
 %{configs: [%{name: "default", checks: %{enabled: rules}}]}

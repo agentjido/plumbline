@@ -3,7 +3,7 @@ defmodule Plumbline.Plugins.Practice do
   @behaviour Plumbline.Plugin
 
   alias Plumbline.API
-  alias Plumbline.Plugin.{Context, Spec}
+  alias Plumbline.Contract.{Context, Spec}
   alias Plumbline.Plugins.Inventory
   alias Plumbline.Plugins.PackageRules
   alias Plumbline.Standards
@@ -26,16 +26,10 @@ defmodule Plumbline.Plugins.Practice do
   }
 
   @doc "Use configured requirements directly for a focused practice check."
-  @spec focused(String.t(), boolean(), Plumbline.Plan.t()) :: :ok
-  def focused(name, agent, plan) do
-    key = resolve(name)
-
-    required =
-      case List.keyfind(plan, key, 0) do
-        {_, _, %Spec{settings: %{required: names}}} -> names
-        _ -> []
-      end
-
+  @impl true
+  @spec focused(atom(), Spec.t() | nil, boolean()) :: :ok
+  def focused(key, spec, agent) do
+    required = if spec, do: Map.get(spec.settings, :required, []), else: []
     execute(key, required, agent)
   end
 

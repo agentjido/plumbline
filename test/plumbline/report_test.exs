@@ -13,7 +13,7 @@ defmodule Plumbline.ReportTest do
     assert report =~ "API tests  0 · none · mix plumbline.api.generate MyModule"
     assert report =~ "no compile-connected cycles"
     assert report =~ ~r/off +format +no \.formatter.exs/
-    assert report =~ ~r/on +ex_slop +10 Credo rules · direct dependency/
+    assert report =~ ~r/on +plumbline_credo +29 Credo rules · baseline/
     assert report =~ ~r/on +compile +no compiler warnings/
     refute report =~ "project formatter and plugins"
     assert report =~ "strict"
@@ -32,13 +32,11 @@ defmodule Plumbline.ReportTest do
 
     Mix.Project.in_project(:bare_package, dir, fn _ ->
       output = capture_io(fn -> ReportTask.run(["--report"]) end)
-      assert output =~ ~r/off +ex_slop +no direct dependency/
-      assert output =~ ~r/on +maintainability +#{length(Plumbline.Credo.rules())} Credo rule/
+      assert output =~ ~r/on +plumbline_credo +1 Credo rule/
+      refute output =~ "ex_slop"
 
-      assert Plumbline.credo_rules() == Enum.map(Plumbline.Credo.rules(), &{&1, exit_status: 1})
-
-      File.write!(".plumbline.exs", "[maintainability: false]")
-      assert Plumbline.credo_rules() == []
+      File.write!(".plumbline.exs", "[plumbline_credo: false]")
+      assert {:plumbline_credo, _, nil} = List.keyfind(Plan.current(), :plumbline_credo, 0)
       assert {~w(credo --strict), "strict"} in Plumbline.checks()
     end)
   end
@@ -101,19 +99,18 @@ defmodule Plumbline.ReportTest do
     refute_received {:ran, ["compile" | _]}
   end
 
-  test "Credo overrides can filter a pack or disable all rules", %{tmp_dir: dir} do
+  test "rule options affect only the Plumbline command", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       File.write!(".plumbline.exs", """
-      [ex_slop: [enabled: true, exclude: [ExSlop.Check.Refactor.IdentityMap]]]
+      [plumbline_credo: [packages: [credo_contrib: false], exclude: [ExSlop.Check.Refactor.IdentityMap]]]
       """)
 
-      assert {:ex_slop, _, {:credo, :ex_slop, rules}} = List.keyfind(Plan.current(), :ex_slop, 0)
-      assert length(rules) == 9
-      refute ExSlop.Check.Refactor.IdentityMap in rules
-
-      File.write!(".plumbline.exs", "[credo: false, ex_slop: true]")
-      assert {:ex_slop, "credo disabled", nil} in Plan.current()
-      refute Enum.any?(Plumbline.checks(), fn {args, _} -> hd(args) == "credo" end)
+      assert {:plumbline_credo, _, spec} = List.keyfind(Plan.current(), :plumbline_credo, 0)
+      assert length(spec.settings.rules) == 25
+      refute Keyword.has_key?(spec.settings.rules, ExSlop.Check.Refactor.IdentityMap)
+      assert {~w(credo --strict), "strict"} in Plumbline.checks()
+      File.write!(".plumbline.exs", "[ex_slop: true]")
+      assert_raise Mix.Error, ~r/ex_slop/, &Plan.current/0
     end)
   end
 
@@ -132,7 +129,7 @@ defmodule Plumbline.ReportTest do
     File.cd!(dir, fn ->
       File.write!(".plumbline.exs", """
       [format: true, compile: false, unused_deps: false, xref: false,
-       credo: false, coverage: false, doctor: false, dialyzer: false]
+       credo: false, plumbline_credo: false, coverage: false, doctor: false, dialyzer: false]
       """)
 
       File.write!(".formatter.exs", ~s([inputs: ["lib/*.ex"]]))
@@ -160,7 +157,7 @@ defmodule Plumbline.ReportTest do
       output = capture_io(fn -> ReportTask.run(["--report"]) end)
       refute output =~ "modules need work"
       assert output =~ ~r/Documented +Inspect .*plumbline\.package_rules.*plumbline\.inventory/
-      assert output =~ "plumbline.credo"
+      assert output =~ "plumbline_credo"
 
       Plumbline.EvidenceHelper.record(~w(doctor plumbline.inventory), 98, [
         "Repair A.",
@@ -177,7 +174,7 @@ defmodule Plumbline.ReportTest do
 
   defmodule Links do
     @behaviour Plumbline.Plugin
-    alias Plumbline.Plugin.{Observation, Spec}
+    alias Plumbline.Contract.{Observation, Spec}
     @impl true
     def plan(_, _) do
       {:ok,

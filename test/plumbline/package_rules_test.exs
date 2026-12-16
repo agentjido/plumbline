@@ -82,7 +82,7 @@ defmodule Plumbline.PackageRulesTest do
       File.write!(".plumbline.exs", "[package_rules: true]")
       plan = Plan.current()
 
-      assert {:package_rules, _, %Plumbline.Plugin.Spec{args: ["plumbline.package_rules"]}} =
+      assert {:package_rules, _, %Plumbline.Contract.Spec{args: ["plumbline.package_rules"]}} =
                List.keyfind(plan, :package_rules, 0)
 
       assert {["plumbline.package_rules"], _} =

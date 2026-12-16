@@ -1,7 +1,7 @@
 defmodule Plumbline.Credo.MaxFileLengthTest do
   use ExUnit.Case, async: true
 
-  alias Plumbline.Credo.Check.Refactor.MaxFileLength
+  alias Plumbline.Credo.MaxFileLength
 
   setup_all do
     {:ok, _} = Application.ensure_all_started(:credo)
