@@ -112,7 +112,7 @@ defmodule Plumbline.Ladder do
   defp issue(:doctor, %{checks: %{doctor: {["doctor", "--config-file", ".doctor.exs" | _], _}}}),
     do: ["Use the standard Doctor policy to verify documentation."]
 
-  defp issue(key, _) when key in [:package_rules, :inventory], do: nil
+  defp issue(key, _) when key in [:maintainability, :package_rules, :inventory], do: nil
 
   defp issue(key, inputs) do
     if is_nil(inputs.checks[key]), do: ["Enable #{key}."]

@@ -32,7 +32,8 @@ defmodule Plumbline.Standards do
     {:readable, "Readable",
      [
        {:credo, "credo", "Resolve the findings from mix credo --strict."},
-       {:credo, "credo.extra", "Resolve the credo.extra findings from the enabled rule packs."}
+       {:maintainability, "credo.extra",
+        "Resolve the credo.extra findings from the enabled rule packs."}
      ]},
     {:tested, "Tested",
      [

@@ -38,12 +38,13 @@ defmodule PlumblineTest do
   end
 
   test "project plugins add checks once and leave the baseline intact" do
-    baseline = Plumbline.checks([])
+    [pack | baseline] = Plumbline.checks([])
     assert length(baseline) == 5
 
     plugins = [:format, :compile, :unused_deps, ExamplePlugin, :format]
 
     assert [
+             ^pack,
              {~w(format --check-formatted), _},
              {~w(compile --warnings-as-errors), _},
              {~w(deps.unlock --check-unused), _},

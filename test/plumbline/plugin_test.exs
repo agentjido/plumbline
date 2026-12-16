@@ -2,6 +2,7 @@ defmodule Plumbline.PluginTest do
   use ExUnit.Case, async: true
 
   alias Credo.Check.Warning.IoInspect
+  alias Plumbline.Credo.Check.Refactor.MaxFileLength
   alias Plumbline.Plugin
   alias Plumbline.Plugins
 
@@ -24,7 +25,17 @@ defmodule Plumbline.PluginTest do
   end
 
   test "all built-ins implement the same behaviour" do
-    commands = [:xref, :credo, :doctor, :dialyzer, :coverage, :format, :compile, :unused_deps]
+    commands = [
+      :xref,
+      :credo,
+      :maintainability,
+      :doctor,
+      :dialyzer,
+      :coverage,
+      :format,
+      :compile,
+      :unused_deps
+    ]
 
     for name <- commands ++ Plugin.credo_packages() do
       plugin = Plugin.module(name)
@@ -34,7 +45,7 @@ defmodule Plumbline.PluginTest do
   end
 
   test "Plumbline runs all 28 published checks from its six direct Credo packages" do
-    rules = Plumbline.credo_rules()
+    assert [{MaxFileLength, exit_status: 1} | rules] = Plumbline.credo_rules()
     assert length(rules) == 28
 
     assert MapSet.new(Keyword.keys(rules), &Application.get_application/1) ==
@@ -47,7 +58,7 @@ defmodule Plumbline.PluginTest do
   end
 
   test "packs share a single strict command without replacing the host's Credo run" do
-    baseline = Plumbline.checks([])
+    [{_, "maintainability (1)"} | baseline] = Plumbline.checks([])
 
     assert [{args, policy} | ^baseline] =
              Plumbline.checks([:ex_slop, :oeditus_credo, Plugins.ExSlop])
@@ -65,12 +76,15 @@ defmodule Plumbline.PluginTest do
              "team.exs"
            ]) == "credo"
 
-    assert policy == "ex_slop (10), oeditus_credo (5)"
+    assert policy == "ex_slop (10), oeditus_credo (5), maintainability (1)"
   end
 
   test "a project can supply Credo checks without a registry entry" do
-    assert Plumbline.credo_rules([LocalRules]) == [{IoInspect, exit_status: 1}]
-    assert Plumbline.credo_rules([]) == []
+    assert Plumbline.credo_rules([]) == [{MaxFileLength, exit_status: 1}]
+
+    assert Plumbline.credo_rules([LocalRules]) == [
+             {IoInspect, exit_status: 1} | Plumbline.credo_rules([])
+           ]
   end
 
   test "the optional Credo pass rejects missing rules and names their package" do

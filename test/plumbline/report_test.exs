@@ -33,6 +33,13 @@ defmodule Plumbline.ReportTest do
     Mix.Project.in_project(:bare_package, dir, fn _ ->
       output = capture_io(fn -> ReportTask.run(["--report"]) end)
       assert output =~ ~r/off +ex_slop +no direct dependency/
+      assert output =~ ~r/on +maintainability +1 Credo rule/
+
+      assert Plumbline.credo_rules() == [
+               {Plumbline.Credo.Check.Refactor.MaxFileLength, exit_status: 1}
+             ]
+
+      File.write!(".plumbline.exs", "[maintainability: false]")
       assert Plumbline.credo_rules() == []
       assert {~w(credo --strict), "strict"} in Plumbline.checks()
     end)

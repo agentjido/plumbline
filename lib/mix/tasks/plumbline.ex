@@ -176,6 +176,9 @@ defmodule Mix.Tasks.Plumbline do
   defp description({:coverage, reason, {_, policy}}),
     do: "  on   #{label(:coverage)} #{policy} · #{reason} · #{Coverage.last_result()}"
 
+  defp description({key, reason, {:credo, _, [_]}}),
+    do: "  on   #{label(key)} 1 Credo rule · #{reason}"
+
   defp description({key, reason, {:credo, _, rules}}),
     do: "  on   #{label(key)} #{length(rules)} Credo rules · #{reason}"
 

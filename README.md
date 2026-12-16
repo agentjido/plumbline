@@ -132,7 +132,8 @@ Run `mix plumbline --report` after CI to read its result without repeating it.
 
 ## Quality steps
 
-Plumbline v0.5.0 has **25 built-in configuration keys**. Use these atoms in
+This checkout has **26 built-in configuration keys**. The v0.5.0 tag has 25.
+The new key is `:maintainability`. Use these atoms in
 `.plumbline.exs`. The table groups them by level and purpose. Several keys
 share a command, so the number of commands depends on the package.
 
@@ -147,6 +148,7 @@ lock, all enabled checks are required.
 | Build | `:unused_deps` | Lockfile present | `mix deps.unlock --check-unused` finds no unused entries. |
 | Build | `:xref` | Default | The compile-connected dependency graph has no cycles. |
 | Readable | `:credo` | Default | `mix credo --strict` passes the project rules. Enabled rule packs must also pass. |
+| Readable | `:maintainability` | Default in this checkout | Each file that Credo checks has at most 1,500 lines. Files with a `# @generated` header are exempt. |
 | Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native Mix line coverage meets the threshold, 90% by default. |
 | Documented | `:doctor` | Default | The standard policy requires complete module docs, function docs, specs and struct types. |
 | Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples meet the [package rules](docs/quality-ladder.md#package-structure-rules). |
@@ -175,9 +177,19 @@ Run `mix plumbline --only STEP` for `coverage`, `api`, `examples`, `usage_rules`
 JSON. A focused run leaves the full report unchanged. For ExDNA, Covenant
 and Reach, use the Mix commands in the table.
 
-### Optional Credo rules
+### Credo rules
 
-The six packs contribute [28 selected rules](docs/credo.md). Plumbline
+The built-in [maintainability pack](docs/credo.md#local-rules) checks file length
+without extra dependencies. It counts physical lines, including comments,
+documentation and blank lines. A final newline does not add a line. At 1,501
+lines the check reports one finding at the first line over the limit.
+
+```console
+lib/parser.ex:1501 File has 1842 lines (limit 1500, 342 over). Review module responsibilities before splitting the file.
+```
+
+Use `[maintainability: false]` in `.plumbline.exs` to disable only the local
+pack. The six optional packs contribute [28 selected rules](docs/credo.md). Plumbline
 runs the enabled rules together in one strict `credo.extra` pass. The
 regular Credo pass uses the project configuration. Disabling Credo also
 disables the extra pass.

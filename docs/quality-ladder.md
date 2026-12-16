@@ -29,7 +29,7 @@ Use LLMDB for the next package trial after the self-check works.
 | Standard | Evidence | What to try next |
 | --- | --- | --- |
 | Build | Formatting, compilation without warnings, no compile-connected cycles, no unused lock entries where applicable | Exercise supported Elixir and OTP pairs. |
-| Readable | Strict Credo plus detected rule packs | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
+| Readable | Strict Credo, the [local file length rule](credo.md#local-rules) and detected rule packs | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
 | Tested | The coverage suite passes and Mix line coverage reaches at least 90% | Keep property checks and replay cases beside examples. Use `mix plumbline --only coverage --agent` for missed lines. Reserve ExCoveralls for optional exports. |
 | Documented | Doctor checks module docs, public function docs, specs and struct types | Build docs with warnings as errors. Compile examples and check links. |
 | Type checked | Dialyzer passes | Track new and stale suppressions separately. A moved source line alone should not create a new warning. |

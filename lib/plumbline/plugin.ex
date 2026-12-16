@@ -13,6 +13,7 @@ defmodule Plumbline.Plugin do
     reach: Plugins.Reach,
     xref: Plugins.Xref,
     credo: Plugins.Credo,
+    maintainability: Plugins.Maintainability,
     doctor: Plugins.Doctor,
     package_rules: Plugins.PackageRules,
     inventory: Plugins.Inventory,

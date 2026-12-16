@@ -6,7 +6,7 @@ defmodule Plumbline.MixProject do
       app: :plumbline,
       version: "0.5.0",
       elixir: "~> 1.20",
-      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal]],
+      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo]],
       deps: deps()
     ]
   end

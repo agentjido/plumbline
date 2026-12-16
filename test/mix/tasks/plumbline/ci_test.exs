@@ -54,6 +54,29 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert File.read!(evidence) == recorded
   end
 
+  test "a bare project fails the Readable check only above the local file limit", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule LengthProbe.MixProject do
+      use Mix.Project
+      def project, do: [app: :length_probe, version: "0.1.0"]
+    end
+    """)
+
+    File.mkdir_p!(Path.join(dir, "lib"))
+    path = Path.join(dir, "lib/length_probe.ex")
+    config = Path.join(dir, ".plumbline.exs")
+    File.write!(config, "[coverage: false, doctor: false, dialyzer: false]")
+    File.write!(path, String.duplicate("# example\n", 1_501))
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "lib/length_probe.ex:1501"
+    assert failure =~ "1501 lines (limit 1500, 1 over)"
+    assert failure =~ "failed checks: credo.extra"
+
+    File.write!(path, String.duplicate("# example\n", 1_500))
+    assert {output, 0} = mix(dir, "plumbline.ci")
+    assert output =~ "Plumbline passed all checks."
+  end
+
   # Load this checkout's compiled tasks in a clean Mix project without fetching packages.
   defp mix(dir, task) do
     libs = Path.dirname(Application.app_dir(:plumbline))
@@ -153,7 +176,8 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert_received {"coverage", [{"MIX_ENV", "test"}]}
       assert_received {"api", [{"MIX_ENV", "test"}]}
       assert_received {"credo.extra", [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
-      assert length(String.split(rules, "\n")) == 28
+      assert length(String.split(rules, "\n")) == 29
+      assert rules =~ "Plumbline.Credo.Check.Refactor.MaxFileLength"
       assert Coverage.last_result() == "last CI 90.00%"
     end)
   end
