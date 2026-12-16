@@ -67,6 +67,11 @@ defmodule Plumbline.InventoryTest do
         "[inventory: [enabled: true, components: [\"Demo\"], usage_rules: true]]"
       )
 
+      {:inventory, _, spec} = List.keyfind(Plumbline.Plan.current(), :inventory, 0)
+      assert %{"components" => ["Demo"], "usage_rules" => true, "bench" => false} = spec.settings
+      assert ["plumbline.inventory", json] = spec.args
+      assert JSON.decode!(json) == spec.settings
+
       assert_raise Mix.Error, ~r/component_map/, fn -> Mix.Tasks.Plumbline.Inventory.run([]) end
       assert_raise Mix.Error, fn -> Plumbline.Plugins.Inventory.check(load: :bad) end
       assert_raise Mix.Error, fn -> Plumbline.Plugins.Inventory.check(components: [123]) end

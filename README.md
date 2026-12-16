@@ -83,8 +83,10 @@ Run the focused check again, then run `mix plumbline` for the whole package.
 
 Use `mix plumbline --agent` for a fresh assessment. To save a test run, use
 `mix plumbline --report --agent` when the last assessment still matches.
-Ask for details on the failed step. Here is the same coverage example with
-the JSON formatted for reading.
+Both full views include `observations` keyed by check ID. Each entry has an
+exit code, metrics and findings. The full report omits raw command output
+and child environment settings. Use a focused check for details. This example
+shows coverage in JSON.
 
 ```sh
 mix plumbline --only coverage --agent
@@ -132,10 +134,12 @@ Run `mix plumbline --report` after CI to read its result without repeating it.
 
 ## Quality steps
 
-This checkout has **26 built-in configuration keys**. The v0.5.0 tag has 25.
-The new key is `:maintainability`. Use these atoms in
-`.plumbline.exs`. The table groups them by level and purpose. Several keys
-share a command, so the number of commands depends on the package.
+This checkout has **26 built-in selections**. The [catalog](lib/plumbline/catalog.ex)
+ships with Plumbline. With no configuration file, it selects the defaults below
+and checks direct dependencies in the active Mix environment. A repository can
+[add a plugin in one line](#add-a-project-plugin) with `plugins:` in
+`.plumbline.exs`. This key adds to the defaults. Several selections share one
+command.
 
 The five levels are cumulative. A package must pass every earlier level to
 reach the next one. Independent checks can fail CI at any level. Without a
@@ -148,7 +152,7 @@ lock, all enabled checks are required.
 | Build | `:unused_deps` | Lockfile present | `mix deps.unlock --check-unused` finds no unused entries. |
 | Build | `:xref` | Default | The compile-connected dependency graph has no cycles. |
 | Readable | `:credo` | Default | `mix credo --strict` passes the project rules. Enabled rule packs must also pass. |
-| Readable | `:maintainability` | Default in this checkout | Each file that Credo checks has at most 1,500 lines. Files with a `# @generated` header are exempt. |
+| Readable | `:plumbline_credo` (alias `:maintainability`) | Default | The `plumbline.credo` rules pass. The first rule allows up to 1,500 lines per file, except files with a first-line `# @generated` header. |
 | Tested | `:coverage` | Default | The ordinary ExUnit suite passes and native Mix line coverage meets the threshold, 90% by default. |
 | Documented | `:doctor` | Default | The standard policy requires complete module docs, function docs, specs and struct types. |
 | Documented | `:package_rules` | Opt in | Module groups, guide navigation and numbered examples meet the [package rules](docs/quality-ladder.md#package-structure-rules). |
@@ -179,20 +183,27 @@ and Reach, use the Mix commands in the table.
 
 ### Credo rules
 
-The built-in [maintainability pack](docs/credo.md#local-rules) checks file length
-without extra dependencies. It counts physical lines, including comments,
-documentation and blank lines. A final newline does not add a line. At 1,501
-lines the check reports one finding at the first line over the limit.
+The [`plumbline.credo` pack](docs/credo.md#local-rules) runs by default at
+Readable. Its first rule, `MaxFileLength`, counts physical lines, including
+comments, documentation and blank lines. A final newline adds no line.
+A file with 1,500 lines passes. At 1,501 lines or more, the rule reports the
+first line over the limit once per file.
 
 ```console
 lib/parser.ex:1501 File has 1842 lines (limit 1500, 342 over). Review module responsibilities before splitting the file.
 ```
 
-Use `[maintainability: false]` in `.plumbline.exs` to disable only the local
-pack. The six optional packs contribute [28 selected rules](docs/credo.md). Plumbline
-runs the enabled rules together in one strict `credo.extra` pass. The
-regular Credo pass uses the project configuration. Disabling Credo also
-disables the extra pass.
+The project's strict `credo` run uses the project's own configuration.
+Plumbline combines the local pack and any selected upstream packs in one
+strict `credo.extra` run. Six optional packages supply [28 rules](docs/credo.md).
+Plumbline skips the extra run when no rules remain.
+
+- Set `[plumbline_credo: false]` to disable all local rules and keep upstream packs.
+  The original `[maintainability: false]` has the same effect. Supply only one key.
+- Use `exclude:` with check modules to remove individual rules from a pack.
+  Disable the pack to remove its last rule. See [adding a rule](docs/credo.md#add-a-local-rule).
+- Set `[credo: false]` to disable both runs. This prevents the package from
+  meeting Readable. A failed enabled extra run also prevents Readable.
 
 ### Check optional tools
 
@@ -479,6 +490,7 @@ report.protected                  # Approved standard, e.g. :build, or nil
 report.standards                  # Ordered {id, title, issues} rows
 report.api.status                 # :none, :unprotected, :protected or :changed
 report.api.result                 # :unverified, :passed or :failed
+report.observations               # Raw metrics and findings by stable check ID
 report.next                       # First action shown by mix plumbline
 report.suggestions                # All distinct actions in priority order
 Plumbline.climb()                 # Preview protection and up to five repairs
@@ -496,30 +508,32 @@ Use the same Mix environment locally and in CI. CI runs tests with `MIX_ENV=test
 
 ### Evidence and stale results
 
-`mix plumbline` shows which checks are enabled and why. Full runs write a local report
-to `cover/plumbline-run.json`. The report matches the project name, Mix environment,
-Elixir version, ordered standards, effective checks and selected project files.
-The report stores each check failure before it applies the lock. Changing
-only the lock lets you see how a new requirement affects the same evidence.
-Changed source or settings require a new run. The last numeric coverage total in
-`cover/plumbline.txt` can come from a failed run. Plumbline uses that file
-only for display when there is no matching report. CI always runs fresh
-checks and uses the coverage total from its own run.
-Do not commit either local report.
+Full runs write version 3 evidence to `cover/plumbline-run.json`. This file
+contains a fingerprint, run order and the exit code, metrics and findings for
+each check ID. The parent applies the current lock after it reads the results.
+A lock-only change can reuse the same observations. CI always runs new checks.
+A focused check leaves the full report intact.
 
-Run `mix plumbline.ci` once after an evidence format change. Older records
-cannot support a proposal. The accepted `plumbline.lock` format stays the same.
+The fingerprint covers the project, Mix environment and target, the Elixir,
+OTP and Plumbline versions, ordered standards, effective settings, provider
+and rule revisions and project files.
+The common file set includes `mix.exs`, `mix.lock`, root `.*.exs` and Markdown
+files, and files under `config`, `lib`, `priv`, `test`, `maintainer/lib`, `guides`,
+`examples` and `docs/components`. Plumbline excludes `cover/`, the accepted
+lock and generated contract coverage reports.
 
-When formatting is enabled, the fingerprint includes files selected by
-`:inputs`, `:excludes` and `:subdirectories` in formatter configurations.
-The reader uses literal patterns without executing the configuration.
-If the patterns require evaluation, fresh checks still run, but saved results
-remain stale. Use literal file patterns to enable report reuse.
-The inventory and component checks also track local pages linked in `components.md`.
+The formatter adds its literal inputs, exclusions and subdirectories. The
+reader does not execute formatter code. Inventory and component checks track
+the files linked in `components.md`. A simple `check/0` plugin gets the common
+file set. Use [`plan/2`](#declare-inputs-and-results) to declare additional
+files, patterns or environment variables. If inputs cannot be determined,
+fresh checks can run but saved results stay stale.
 
-External checks share the plan and project fingerprint. Plumbline cannot
-infer extra files, environment variables or services that a plugin reads.
-Run fresh CI before proposing a lock if those inputs can change.
+After changes to inputs or the evidence format, run `mix plumbline.ci`.
+Old, incomplete, invalid and stale results cannot support a proposal. The
+accepted `plumbline 1` lock format stays the same. The last total in
+`cover/plumbline.txt` is for display only and can come from a failed run.
+Keep both local reports out of Git.
 
 ## Add checks
 
@@ -536,14 +550,49 @@ these two dependencies enable 15 checks after `mix deps.get`.
 ]
 ```
 
-In the current checkout, CI runs the selected rules together as `credo.extra`. This strict pass uses
-Credo's default file selection. The regular `credo` pass still uses your
+The strict `credo.extra` run uses Credo's default file selection.
+The regular `credo` pass still uses your
 `.credo.exs`, including its file exclusions. A missing rule is a configuration error.
+
+## Add a project plugin
+
+Plumbline scans compiled direct dependencies for [`Plumbline.Plugin`](lib/plumbline/plugin.ex)
+once per plan. It reads BEAM attributes without starting applications.
+Installed plugins need no registration. To add a module from the project
+itself, compile it with `mix compile` in the same environment. Add one line
+to `.plumbline.exs` in the project root.
+
+```elixir
+[plugins: [MyRepo.Checks.DocLinks]]
+```
+
+To supply options, pair the module with a keyword list.
+
+```elixir
+[plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]]
+```
+
+`plugins: []` adds nothing. The resolver keeps the catalog and discovery order,
+then adds new modules in declaration order. An explicit entry for a discovered
+module keeps its position and runs once. A top-level override wins for each
+option it supplies. For example, this selects only pages under `guides`.
+
+```elixir
+[
+  {MyRepo.Checks.DocLinks, [paths: ["guides/**/*.md"]]},
+  plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]
+]
+```
+
+The project must supply the plugin and Mix task. Plumbline does not install
+dependencies. Duplicate explicit entries, conflicting aliases, unavailable
+modules and invalid plans stop the run before the first check. See
+[`DocLinks`](#declare-inputs-and-results) for the implementation.
 
 ## Override defaults
 
-Create `.plumbline.exs` in the host root only to change defaults. The tasks
-evaluate this file as Elixir. Return a keyword list.
+Plumbline evaluates `.plumbline.exs` as Elixir once per plan. Return a keyword
+list. Combine the following overrides with `plugins:` as needed.
 
 ```elixir
 [
@@ -562,28 +611,124 @@ The host must supply the required dependencies. `credo: false` disables both
 Credo passes. `strict: false` leaves strictness to the regular project's config.
 The coverage threshold accepts a percentage from 0 to 100. It applies only
 to the Plumbline run. Set `coverage: false` to skip the coverage suite when
-another CI job handles it. API checks stay active and have no disable option.
+another CI job handles it. API checks stay active when contracts exist.
+A lower setting cannot reduce a requirement in an approved lock.
 
 ## Write a plugin
 
-Each built-in and external plugin implements [Plumbline.Plugin](lib/plumbline/plugin.ex).
-Put the module in a dependency available to Mix. Return the task and arguments
-as strings, plus a short description. Keep `check/0` free of side effects.
+Use one [`Plumbline.Plugin` behaviour](lib/plumbline/plugin.ex). Supply
+`check/0` for a simple command or Credo pack, or `plan/2` for a command with
+its own inputs, settings, environment or result handling. The resolver
+requires at least one of these callbacks. If both exist, it calls only
+`plan/2`. Keep all callbacks free of side effects.
+
+### Return a simple command
+
+Existing `check/0` and `check/1` implementations continue to work. Return Mix
+arguments as strings and a short description. An optional `check/1` receives
+nonempty settings. The project supplies the command in this example.
 
 ```elixir
 defmodule MyChecks.PublicAPI do
+  @moduledoc "Check the project's public exports."
   @behaviour Plumbline.Plugin
 
   @impl true
-  def check, do: {~w(api.check --strict), "check public exports"}
+  def check, do: {~w(api.check --strict), "Check public exports"}
 end
 ```
 
-The host must supply the example `mix api.check` task. For a Credo plugin,
-return the source package and its check modules instead.
+An independent check keeps its module name as the ID, even if its command
+matches a built-in check. It remains required at every lock level. Use the
+module name in a top-level override such as `[{MyChecks.PublicAPI, false}]`.
+
+### Declare inputs and results
+
+The following plugin expects a project task named `mix docs.links`. The task
+accepts glob patterns, prints a line such as `Checked 4 files` and exits with
+a nonzero status for a broken link. Plumbline runs the task once. The optional
+decoder receives the captured output even when the task fails.
+
+```elixir
+defmodule MyRepo.Checks.DocLinks do
+  @moduledoc "Check local documentation with the project link checker."
+  @behaviour Plumbline.Plugin
+  alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+
+  @impl true
+  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()} | {:error, String.t()}
+  def plan(_context, opts) do
+    paths = Keyword.validate!(opts, paths: ["docs/**/*.md"])[:paths]
+
+    if is_list(paths) and paths != [] and Enum.all?(paths, &is_binary/1) do
+      {:ok,
+       %Spec{
+         args: ["docs.links" | paths],
+         description: "Check documentation links",
+         output: :capture,
+         inputs: Enum.map(paths, &{:glob, &1}),
+         settings: %{paths: paths}
+       }}
+    else
+      {:error, "Expected a nonempty list of path patterns."}
+    end
+  end
+
+  @impl true
+  @spec decode(Spec.t(), Execution.t()) :: {:ok, Observation.t()} | {:error, String.t()}
+  def decode(_spec, execution) do
+    case Regex.run(~r/^Checked (\d+) files$/m, execution.output) do
+      [_, count] ->
+        findings =
+          if execution.exit_code == 0,
+            do: [],
+            else: [%{message: "Broken link", repair: "Restore the missing link target."}]
+
+        {:ok, %Observation{metrics: %{files: String.to_integer(count)}, findings: findings}}
+
+      nil ->
+        {:error, "Missing file count from mix docs.links."}
+    end
+  end
+end
+```
+
+- [`Context`](lib/plumbline/plugin/context.ex) supplies the project root, Mix
+  environment, direct dependency names and project configuration.
+- Return `{:ok, spec}`, `{:disabled, reason}` or `{:error, reason}`. A disabled
+  automatic selection displays its reason. Explicitly requiring it makes a
+  disabled result a configuration error.
+- [`Spec`](lib/plumbline/plugin/spec.ex) streams output by default. Use
+  `output: :capture` for parsing. Use `env: [{"MODE", "strict"}, {"DEBUG", nil}]`
+  to set or remove variables in the child. The check cannot choose its own
+  ID or standard.
+- Use `inputs: :project` for the common files, or list additional inputs such
+  as `[{:path, "pages/a[1].md"}, {:glob, "docs/**/*.md"}, {:env, "MODE"}]`.
+  A path is literal. Changes to glob membership or file contents invalidate
+  saved results. The fingerprint includes the environment values. The report
+  does not store those values. Use `inputs: :unknown` for untracked inputs.
+- Set `result_file: {"MY_RESULT", :required}` or use `:optional`. The runner
+  passes a unique path in the named variable, reads the contents and removes
+  the file after the run. [`Execution`](lib/plumbline/plugin/execution.ex)
+  contains the exit code, captured output and file contents when present.
+- [`Observation`](lib/plumbline/plugin/observation.ex) accepts numeric metrics
+  and findings. Each finding needs a message. It can include a rule, file,
+  line and repair. Keep sensitive values out of findings. A decoder cannot
+  clear a process failure. An invalid observation, missing required file or
+  decoder error fails the check.
+
+To extend an existing command, add `plan/2` to the same module. Return a
+`Spec` and move option validation into `plan/2`. Add `decode/2` only when the
+exit code alone cannot describe the result.
+
+### Contribute rules to the extra Credo run
+
+A dependency can return the source package and its selected check modules.
+This example requires the corresponding upstream package.
 
 ```elixir
 defmodule MyChecks.Async do
+  @moduledoc "Check for tasks that the caller does not await."
   @behaviour Plumbline.Plugin
 
   @impl true
@@ -593,10 +738,6 @@ defmodule MyChecks.Async do
 end
 ```
 
-Plumbline reads the compiled modules of direct dependencies in the current
-environment. It discovers plugins by their behaviour. No registration is needed.
-An independent command keeps the plugin module name in reports and failures.
-It remains required even when it runs the same Mix task as a built-in check.
-Plugins that return Credo rules share the `credo.extra` check.
-A plugin can implement `check/1` to accept custom settings. Use the module name
-as the override key, for example `[{MyChecks.PublicAPI, false}]`.
+These rules share the `credo.extra` ID. A standalone command that calls
+`mix credo` keeps its independent ID. To add a Plumbline-owned rule to the
+default pack, use the [local rule procedure](docs/credo.md#add-a-local-rule).

@@ -2,6 +2,22 @@ defmodule Plumbline.Plugins.Format do
   @moduledoc "Check formatting without editing files."
   @behaviour Plumbline.Plugin
 
+  alias Plumbline.Plugin.{Context, Spec}
+
+  @impl true
+  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
+  def plan(_, opts) do
+    Keyword.validate!(opts, [])
+
+    selected =
+      case inputs() do
+        {:ok, paths} -> Enum.map(paths, &{:path, Path.relative_to_cwd(&1)})
+        :unknown -> :unknown
+      end
+
+    {:ok, %{Spec.command(check()) | inputs: selected}}
+  end
+
   @impl true
   @spec check() :: Plumbline.Plugin.command()
   def check do

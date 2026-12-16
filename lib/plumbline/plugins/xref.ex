@@ -2,6 +2,15 @@ defmodule Plumbline.Plugins.Xref do
   @moduledoc "Reject compile-connected cycles."
   @behaviour Plumbline.Plugin
 
+  alias Plumbline.Plugin.{Context, Spec}
+
+  @impl true
+  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
+  def plan(_, opts) do
+    command = check(opts)
+    {:ok, %{Spec.command(command) | settings: %{max_cycles: Keyword.get(opts, :max_cycles, 0)}}}
+  end
+
   @impl true
   @spec check() :: Plumbline.Plugin.command()
   def check, do: check([])

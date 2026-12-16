@@ -45,8 +45,11 @@ defmodule Plumbline.PackageRulesTest do
       File.write!(".plumbline.exs", "[package_rules: true]")
       plan = Plumbline.Plan.current()
 
-      assert {:package_rules, _, {["plumbline.package_rules"], _}} =
+      assert {:package_rules, _, %Plumbline.Plugin.Spec{args: ["plumbline.package_rules"]}} =
                List.keyfind(plan, :package_rules, 0)
+
+      assert {:package_rules, _, {["plumbline.package_rules"], _}} =
+               List.keyfind(Plumbline.Plan.public(plan), :package_rules, 0)
 
       report = Plumbline.Ladder.assess(plan, {:measured, ["plumbline.package_rules"], 95.0}, nil)
       assert report.measured == :tested

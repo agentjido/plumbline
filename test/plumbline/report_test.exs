@@ -33,11 +33,9 @@ defmodule Plumbline.ReportTest do
     Mix.Project.in_project(:bare_package, dir, fn _ ->
       output = capture_io(fn -> ReportTask.run(["--report"]) end)
       assert output =~ ~r/off +ex_slop +no direct dependency/
-      assert output =~ ~r/on +maintainability +1 Credo rule/
+      assert output =~ ~r/on +maintainability +#{length(Plumbline.Credo.rules())} Credo rule/
 
-      assert Plumbline.credo_rules() == [
-               {Plumbline.Credo.Check.Refactor.MaxFileLength, exit_status: 1}
-             ]
+      assert Plumbline.credo_rules() == Enum.map(Plumbline.Credo.rules(), &{&1, exit_status: 1})
 
       File.write!(".plumbline.exs", "[maintainability: false]")
       assert Plumbline.credo_rules() == []
@@ -150,5 +148,108 @@ defmodule Plumbline.ReportTest do
 
   defp report(dir) do
     File.cd!(dir, fn -> capture_io(fn -> ReportTask.run(["--report"]) end) end)
+  end
+
+  test "documentation repairs remain attached to their own checks", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.touch!(".formatter.exs")
+      File.write!(".plumbline.exs", "[inventory: true, package_rules: true]")
+      Plumbline.EvidenceHelper.record(~w(plumbline.package_rules plumbline.inventory), 98)
+      output = capture_io(fn -> ReportTask.run(["--report"]) end)
+      refute output =~ "modules need work"
+      assert output =~ ~r/Documented +Inspect .*plumbline\.package_rules.*plumbline\.inventory/
+      assert output =~ "plumbline.credo"
+
+      Plumbline.EvidenceHelper.record(~w(doctor plumbline.inventory), 98, [
+        "Repair A.",
+        "Repair B."
+      ])
+
+      mixed = capture_io(fn -> ReportTask.run(["--report"]) end)
+      assert mixed =~ ~r/Documented +2 modules need work .*plumbline\.inventory/
+      assert [first, second, inventory] = Plumbline.report().suggestions
+      assert [first, second] == ["Documented · Repair A.", "Documented · Repair B."]
+      assert inventory =~ "plumbline.inventory"
+    end)
+  end
+
+  defmodule Links do
+    @behaviour Plumbline.Plugin
+    alias Plumbline.Plugin.{Observation, Spec}
+    @impl true
+    def plan(_, _) do
+      {:ok,
+       %Spec{
+         args: ["compile", "--warnings-as-errors"],
+         description: "Links",
+         env: [{"DOC_MODE", "do-not-persist"}],
+         output: :capture
+       }}
+    end
+
+    @impl true
+    def decode(_, _),
+      do:
+        {:ok,
+         %Observation{
+           metrics: %{links: 4},
+           findings: [
+             %{
+               rule: "Links",
+               message: "Broken link",
+               repair: "Restore the target.",
+               file: "docs/page.md",
+               line: 4
+             }
+           ]
+         }}
+  end
+
+  test "agent results keep independent IDs, metrics and repairs without environment or raw output",
+       %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.touch!(".formatter.exs")
+      File.write!(".plumbline.exs", "[plugins: [#{inspect(Links)}]]")
+      File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
+
+      capture_io(fn ->
+        report =
+          Plumbline.Runner.run(Plan.current(), fn "mix", _, opts ->
+            if Map.new(opts[:env])["DOC_MODE"],
+              do: {"unfiltered", 7},
+              else: {"| 97.0% | Total |", 0}
+          end)
+
+        assert report == Plumbline.report()
+        assert report.failures == [inspect(Links)]
+        assert report.advisories == []
+        assert report.measured == :type_checked
+        assert report.next == "Restore the target."
+        assert {:error, _} = Plumbline.climb(propose: true)
+      end)
+
+      json = capture_io(fn -> ReportTask.run(["--report", "--agent"]) end)
+      rows = JSON.decode!(json)["observations"]
+      assert %{"exit_code" => 0} = rows["compile"]
+
+      assert %{
+               "exit_code" => 7,
+               "metrics" => %{"links" => 4},
+               "findings" => [%{"line" => 4, "rule" => "Links"}]
+             } = rows[inspect(Links)]
+
+      assert Plumbline.climb() =~ "Restore the target."
+      refute json =~ "unfiltered"
+      refute json =~ "do-not-persist"
+      refute File.read!("cover/plumbline-run.json") =~ "do-not-persist"
+    end)
+  end
+
+  test "a diagnostic without a repair uses the standard action" do
+    diagnostic = %{exit_code: 1, findings: [%{"message" => "No result."}]}
+
+    assert Plumbline.Repairs.actions_for(diagnostic, "Run the check again.", nil) == [
+             "Run the check again."
+           ]
   end
 end

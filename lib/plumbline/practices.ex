@@ -49,6 +49,28 @@ defmodule Plumbline.Practices do
     end
   end
 
+  @doc "Run an independent step and show its static or test evidence."
+  @spec execute(atom(), [String.t()], boolean()) :: :ok
+  def execute(key, ids, agent) do
+    result = run(key, ids)
+
+    evidence = if key in [:components, :usage_rules], do: "static", else: "#{result.tests} tests"
+
+    message =
+      if agent,
+        do: JSON.encode!(result),
+        else:
+          Enum.join(
+            ["#{result.step} #{result.status} · #{evidence}" | result.findings] ++
+              List.wrap(result.hint),
+            "\n"
+          )
+
+    Mix.shell().info(message)
+    if result.status == :fail, do: Mix.raise("#{key} failed", exit_status: 1)
+    :ok
+  end
+
   @doc "Check one step and return sorted diagnostics plus its executed test count."
   @spec run(atom(), [String.t()], function()) :: map()
   def run(key, ids, command \\ &System.cmd/3)

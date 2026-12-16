@@ -45,7 +45,9 @@ defmodule Plumbline.PluginTest do
   end
 
   test "Plumbline runs all 28 published checks from its six direct Credo packages" do
-    assert [{MaxFileLength, exit_status: 1} | rules] = Plumbline.credo_rules()
+    {local, rules} = Enum.split(Plumbline.credo_rules(), length(Plumbline.Credo.rules()))
+    assert [{MaxFileLength, exit_status: 1} | _] = local
+    assert Keyword.keys(local) == Plumbline.Credo.rules()
     assert length(rules) == 28
 
     assert MapSet.new(Keyword.keys(rules), &Application.get_application/1) ==
@@ -57,8 +59,16 @@ defmodule Plumbline.PluginTest do
              Plumbline.checks([:format])
   end
 
+  test "preview and review keep the canonical baseline IDs" do
+    preview = Plumbline.Plan.preview([:xref, Plugins.Xref, :doctor, Plugins.Doctor])
+
+    assert Plumbline.review(fn _ -> 1 end, preview) ==
+             ~w(credo.extra xref credo coverage doctor dialyzer)
+  end
+
   test "packs share a single strict command without replacing the host's Credo run" do
-    [{_, "maintainability (1)"} | baseline] = Plumbline.checks([])
+    label = "maintainability (#{length(Plumbline.Credo.rules())})"
+    [{_, ^label} | baseline] = Plumbline.checks([])
 
     assert [{args, policy} | ^baseline] =
              Plumbline.checks([:ex_slop, :oeditus_credo, Plugins.ExSlop])
@@ -66,6 +76,8 @@ defmodule Plumbline.PluginTest do
     assert ["credo", "--strict", "--format", "oneline", "--config-file", path] = args
     assert File.regular?(path)
     assert Plumbline.name(args) == "credo.extra"
+    assert Plumbline.Plan.name(args) == Plumbline.name(args)
+    assert Plumbline.Plan.rules_for(Plumbline.Plan.preview([])) == Plumbline.credo_rules([])
 
     assert Plumbline.name([
              "credo",
@@ -76,11 +88,11 @@ defmodule Plumbline.PluginTest do
              "team.exs"
            ]) == "credo"
 
-    assert policy == "ex_slop (10), oeditus_credo (5), maintainability (1)"
+    assert policy == "ex_slop (10), oeditus_credo (5), #{label}"
   end
 
   test "a project can supply Credo checks without a registry entry" do
-    assert Plumbline.credo_rules([]) == [{MaxFileLength, exit_status: 1}]
+    assert Plumbline.credo_rules([]) == Enum.map(Plumbline.Credo.rules(), &{&1, exit_status: 1})
 
     assert Plumbline.credo_rules([LocalRules]) == [
              {IoInspect, exit_status: 1} | Plumbline.credo_rules([])

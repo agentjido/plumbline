@@ -1,9 +1,10 @@
 defmodule Mix.Tasks.Plumbline do
   use Mix.Task
   alias Mix.Tasks.Plumbline.Step
+  alias Plumbline.Catalog
   alias Plumbline.Climb
   alias Plumbline.Plan
-  alias Plumbline.Plugins.Coverage
+  alias Plumbline.Report
   alias Plumbline.Standards
 
   @shortdoc "Assess the current project and report quality gaps"
@@ -37,7 +38,7 @@ defmodule Mix.Tasks.Plumbline do
           mix plumbline.ci                       Fail on required findings
           mix plumbline.climb                    List repairs from local evidence
 
-          Steps: coverage api examples usage_rules components obligations performance
+          Steps: #{Enum.join(Catalog.steps(), " ")}
           """
       )
 
@@ -67,7 +68,7 @@ defmodule Mix.Tasks.Plumbline do
       summary(report),
       "Adoption   #{adoption(package, deps)}",
       "CI refs    #{references(aliases)}",
-      "Detected   #{detected(project, deps)}",
+      "Detected   #{summarize(Catalog.detected(project, deps))}",
       "Checks and settings",
       Enum.map(report.plan, &describe(&1, report))
     ]
@@ -75,19 +76,7 @@ defmodule Mix.Tasks.Plumbline do
     lines |> List.flatten() |> Enum.join("\n") |> Mix.shell().info()
   end
 
-  defp agent(report) do
-    IO.puts(
-      JSON.encode!(%{
-        state: report.state,
-        measured: report.measured,
-        coverage: report.coverage,
-        advisories: report.advisories,
-        failures: report.failures,
-        next: report.next,
-        steps: report.practices
-      })
-    )
-  end
+  defp agent(report), do: IO.puts(JSON.encode!(Report.agent(report)))
 
   defp summary(report) do
     rows =
@@ -155,60 +144,21 @@ defmodule Mix.Tasks.Plumbline do
     end
   end
 
-  defp result(id, problems, _) do
-    if id == Standards.owner("doctor") and length(problems) > 1,
-      do: "#{length(problems)} modules need work · mix plumbline.climb",
-      else: Enum.join(problems, " ")
-  end
+  defp result(id, _, report), do: Map.fetch!(report.summaries, id)
 
-  defp describe({key, reason, nil}, _), do: "  off  #{label(key)} #{reason}"
+  defp describe({_, _, nil} = entry, report), do: Report.describe(entry, report)
 
   defp describe(entry, report) do
     role =
       if Standards.advisory?(Plan.id(entry), report.protected), do: "advisory", else: "required"
 
-    "#{description(entry, report)} · #{role}"
+    "#{Report.describe(entry, report)} · #{role}"
   end
-
-  defp description({:coverage, reason, {_, policy}}, report),
-    do: "  on   #{label(:coverage)} #{policy} · #{reason} · #{coverage_result(report)}"
-
-  defp description({key, reason, {:credo, _, [_]}}, _),
-    do: "  on   #{label(key)} 1 Credo rule · #{reason}"
-
-  defp description({key, reason, {:credo, _, rules}}, _),
-    do: "  on   #{label(key)} #{length(rules)} Credo rules · #{reason}"
-
-  defp description({key, reason, {_, policy}}, _),
-    do: "  on   #{label(key)} #{policy} · #{reason}"
-
-  defp coverage_result(%{state: :measured, coverage: nil}), do: "no local measurement"
-
-  defp coverage_result(%{state: :measured, coverage: pct}),
-    do: "last CI #{:erlang.float_to_binary(pct * 1.0, decimals: 2)}%"
-
-  defp coverage_result(_), do: Coverage.last_result()
-
-  defp label(key), do: key |> inspect() |> String.trim_leading(":") |> String.pad_trailing(17)
 
   defp adoption(:plumbline, _), do: "self"
 
   defp adoption(_, deps) do
     if :plumbline in deps, do: "direct dependency", else: "no direct dependency"
-  end
-
-  defp detected(project, deps) do
-    files =
-      Enum.filter(
-        ~w(.plumbline.exs .formatter.exs .credo.exs config/.credo.exs .doctor.exs),
-        &File.regular?/1
-      )
-
-    settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
-
-    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
-
-    summarize(files ++ settings ++ tools)
   end
 
   defp references(aliases) do

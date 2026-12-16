@@ -2,10 +2,11 @@
 
 ## Local rules
 
-Plumbline contributors wrote the [maintainability pack](../lib/plumbline/plugins/maintainability.ex)
-for this repository. The checkout has no separate license file for these rules.
-The pack runs by default in the Readable level, even when the project has no
-optional Credo dependencies.
+Plumbline contributors maintain the [`plumbline.credo` pack](../lib/plumbline/credo.ex).
+The checkout has no separate license file for these rules. The pack runs by
+default at Readable, including in projects with no optional Credo dependencies.
+The [original provider](../lib/plumbline/plugins/maintainability.ex) still returns
+`{:credo, :maintainability, Plumbline.Credo.rules()}`.
 
 | Rule and source | Pass criterion | What to review |
 | --- | --- | --- |
@@ -14,6 +15,38 @@ optional Credo dependencies.
 The diagnostic gives the file, first excess line, total, limit and excess.
 A file with several modules gets one finding. Comments, docs and blank lines
 count. Both LF and CRLF end a line. A final newline adds no extra line.
+
+Use `[plumbline_credo: false]` in `.plumbline.exs` to disable the whole local
+pack, including rules added later. The legacy key `:maintainability` has the
+same effect. Using both keys is an error. A pack accepts `exclude:` with
+a list of its rule modules. Unknown rules and removal of the last rule
+are errors. With one local rule, disable its pack to omit it.
+
+The project runs its own strict Credo configuration separately. Plumbline
+validates the selected modules, keeps the first occurrence of each rule and
+sends the ordered names to the [child configuration](../priv/credo.exs) in
+`PLUMBLINE_CREDO_RULES`. All selected packs share one `credo.extra` result.
+Each check gets `exit_status: 1` so a finding fails the extra run. Plumbline
+skips this run if there are no rules. `[credo: false]` disables both runs.
+
+## Add a local rule
+
+1. Implement a `Credo.Check` under `lib/plumbline/credo/check/<category>/`.
+   Give the issue a location and an action a maintainer can take.
+2. Add its module once to [`Plumbline.Credo.rules/0`](../lib/plumbline/credo.ex).
+   This list defines local rule order. Keep third-party checks in their
+   package providers. The existing plugin and command run the new rule.
+3. Add passing, failing and boundary cases under `test/plumbline/credo/`.
+   Check the rule ID, location, message and suggested action. See the
+   [file length tests](../test/plumbline/credo/max_file_length_test.exs) and
+   [two-rule pack test](../test/plumbline/credo_test.exs).
+4. Run `mix test test/plumbline/credo test/plumbline/credo_test.exs` and
+   `mix plumbline.ci`. In a separate consumer, trigger only the new rule,
+   exclude it by module and disable the local pack. Check that an upstream
+   pack still runs after the opt-out.
+5. Record scope, rationale, examples, source, author and license here.
+   Review the effect on existing Readable consumers before release. New
+   default rules can introduce findings during a package upgrade.
 
 ## Optional packages
 

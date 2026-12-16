@@ -5,6 +5,6 @@ defmodule Plumbline.Plugins.Maintainability do
   @impl true
   @spec check() :: Plumbline.Plugin.check()
   def check do
-    {:credo, :maintainability, [Plumbline.Credo.Check.Refactor.MaxFileLength]}
+    {:credo, :maintainability, Plumbline.Credo.rules()}
   end
 end

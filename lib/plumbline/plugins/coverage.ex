@@ -2,6 +2,44 @@ defmodule Plumbline.Plugins.Coverage do
   @moduledoc "Require minimum line coverage from the package test suite."
   @behaviour Plumbline.Plugin
 
+  alias Plumbline.Plugin.{Context, Execution, Observation, Spec}
+
+  @impl true
+  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
+  def plan(_, opts) do
+    {:ok, specification(check(opts), Keyword.get(opts, :threshold, 90))}
+  end
+
+  @doc "Restore capture and threshold settings for a public command tuple."
+  @spec from_command(Plumbline.Plugin.command()) :: Spec.t()
+  def from_command({[_, value], _} = command) do
+    {number, ""} = Float.parse(value)
+    specification(command, if(number == trunc(number), do: trunc(number), else: number))
+  end
+
+  defp specification(command, threshold) do
+    %{
+      Spec.command(command)
+      | output: :capture,
+        env: [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}],
+        settings: %{threshold: threshold}
+    }
+  end
+
+  @impl true
+  @spec decode(Spec.t(), Execution.t()) :: {:ok, Observation.t()} | {:error, String.t()}
+  def decode(_, %{output: output}) do
+    with [_, percent] <-
+           Regex.scan(~r/^\|([^|\r\n]*)\|\s*Total\s*\|/m, strip(output)) |> List.last(),
+         number when is_float(number) <- percentage(String.trim(percent)) do
+      {:ok, %Observation{metrics: %{line_percent: number}}}
+    else
+      _ -> {:error, "No line coverage total from mix test --cover."}
+    end
+  end
+
+  defp strip(output), do: String.replace(output, ~r/\e\[[0-9;]*m/, "")
+
   @result "cover/plumbline.txt"
 
   @impl true
@@ -19,6 +57,12 @@ defmodule Plumbline.Plugins.Coverage do
 
     {["plumbline.coverage", to_string(threshold)], "test line coverage >= #{threshold}%"}
   end
+
+  @doc "Show only the current assessment's total when it is available."
+  @spec summary(map()) :: String.t()
+  def summary(%{state: :measured, coverage: nil}), do: "no local measurement"
+  def summary(%{state: :measured, coverage: pct}), do: "last CI #{format(pct)}"
+  def summary(_), do: last_result()
 
   @doc "Read the numeric total recorded by the coverage command."
   @spec measurement() :: number() | nil
@@ -45,23 +89,34 @@ defmodule Plumbline.Plugins.Coverage do
     code
   end
 
-  @doc "Return this run's exit code and numeric total. The file is only for display."
+  @doc "Parse and store a display value for callers of the original helper."
   @spec capture(String.t(), non_neg_integer()) :: {non_neg_integer(), float() | nil}
   def capture(output, status) do
-    plain = String.replace(output, ~r/\e\[[0-9;]*m/, "")
+    case decode(Spec.command(check()), %Execution{output: output, exit_code: status}) do
+      {:ok, %{metrics: %{line_percent: number}}} ->
+        display(number)
+        {status, number}
 
-    with [_, percent] <- Regex.scan(~r/^\|\s*([^|\s]+)\s*\|\s*Total\s*\|/m, plain) |> List.last(),
-         number when is_float(number) <- percentage(percent) do
-      File.mkdir_p!(Path.dirname(@result))
-      File.write!(@result, percent <> "\n")
-      {status, number}
-    else
-      _ ->
-        File.rm(@result)
-        Mix.shell().error("No line coverage total from mix test --cover.")
-        {if(status == 0, do: 1, else: status), nil}
+      {:error, message} ->
+        display(nil)
+        Mix.shell().error(message)
+        {max(1, status), nil}
     end
   end
+
+  @doc "Update the optional display file independently of assessment."
+  @spec display(number() | nil) :: :ok
+  def display(nil) do
+    File.rm(@result)
+    :ok
+  end
+
+  def display(number) do
+    File.mkdir_p!(Path.dirname(@result))
+    File.write!(@result, format(number) <> "\n")
+  end
+
+  defp format(number), do: :erlang.float_to_binary(number * 1.0, decimals: 2) <> "%"
 
   defp percentage(value) do
     case Float.parse(value) do

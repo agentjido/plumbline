@@ -14,9 +14,9 @@ defmodule Plumbline do
   @spec report() :: Ladder.report()
   def report do
     plan = Plan.current()
-    {measurement, doctor} = Evidence.read(plan)
+    measurement = Evidence.read(plan)
     lock = Lock.read()
-    Ladder.assess(plan, measurement, lock, doctor, API.contracts(lock[:api]))
+    Ladder.evaluate(plan, measurement, lock, API.contracts(lock[:api]))
   end
 
   @doc "Measure all enabled checks. Return blocking failures and advisory findings separately."
@@ -43,7 +43,7 @@ defmodule Plumbline do
   @doc "Run every enabled check and return the names of the checks that failed."
   @spec review(([String.t()] -> non_neg_integer()), Plan.t()) :: [String.t()]
   def review(run, plan \\ Plan.current()) do
-    for item <- Plan.executions(plan), run.(item.args) != 0, do: item.id
+    for item <- Plan.executions(plan), run.(item.spec.args) != 0, do: item.id
   end
 
   @doc "Return the check name for a Mix command."
@@ -59,7 +59,7 @@ defmodule Plumbline do
   def checks(plugins), do: commands(Plan.preview(plugins))
 
   defp commands(plan) do
-    for item <- Plan.executions(plan), do: {item.args, item.description}
+    for item <- Plan.executions(plan), do: {item.spec.args, item.spec.description}
   end
 
   @doc "Build the selected Credo rules for the separate strict pass."

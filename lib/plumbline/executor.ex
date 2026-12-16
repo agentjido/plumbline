@@ -1,0 +1,91 @@
+defmodule Plumbline.Executor do
+  @moduledoc "Execute one isolated Mix command and bind its observations to its planned ID."
+
+  alias Plumbline.Plugin.{Execution, Observation, Spec}
+
+  @type check :: %{id: String.t(), provider: module() | nil, spec: Spec.t()}
+
+  @doc "Run the command once and clean up the result file even if execution fails."
+  @spec run(check(), function()) :: Observation.result()
+  def run(%{id: id, spec: spec} = check, command) do
+    path = if spec.result_file, do: result_path()
+
+    try do
+      {output, code} = execute(spec, command, path)
+      decode(check, %Execution{exit_code: code, output: output}, path)
+    rescue
+      error -> failure(id, 1, Exception.message(error))
+    after
+      if path, do: File.rm(path)
+    end
+  end
+
+  defp result_path do
+    File.mkdir_p!("cover")
+    Path.join("cover", ".plumbline-#{Base.encode16(:crypto.strong_rand_bytes(16))}.json")
+  end
+
+  defp execute(spec, command, path) do
+    opts = [env: environment(spec, path), stderr_to_stdout: true]
+
+    case spec.output do
+      :capture ->
+        {output, status} = command.("mix", spec.args, opts)
+        IO.binwrite(output)
+        {output, status}
+
+      :stream ->
+        {_, status} =
+          command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(:stdio, :line)))
+
+        {nil, status}
+    end
+  end
+
+  defp environment(spec, path) do
+    env =
+      if List.keymember?(spec.env, "MIX_ENV", 0),
+        do: spec.env,
+        else: [{"MIX_ENV", to_string(Mix.env())} | spec.env]
+
+    env = Enum.reject(env, fn {key, value} -> is_nil(value) and is_nil(System.get_env(key)) end)
+    if path, do: env ++ [{elem(spec.result_file, 0), path}], else: env
+  end
+
+  defp read(_, nil), do: nil
+
+  defp read(%{result_file: {_, mode}}, path) do
+    case File.read(path) do
+      {:ok, data} -> data
+      {:error, :enoent} when mode == :optional -> nil
+      {:error, error} -> raise "Cannot read check result file: #{:file.format_error(error)}"
+    end
+  end
+
+  defp decode(%{id: id, provider: provider, spec: spec}, execution, path) do
+    code = execution.exit_code
+    execution = %{execution | result_file: read(spec, path)}
+
+    if function_exported?(provider, :decode, 2) do
+      case provider.decode(spec, execution) do
+        {:ok, %Observation{} = observation} -> Observation.result(id, code, observation)
+        {:error, reason} when is_binary(reason) and reason != "" -> failure(id, code, reason)
+        _ -> failure(id, code, "Invalid decoder response.")
+      end
+    else
+      Observation.result(id, code, %Observation{})
+    end
+  rescue
+    error -> failure(id, execution.exit_code, Exception.message(error))
+  catch
+    kind, _ -> failure(id, execution.exit_code, "Decoder failed (#{kind}).")
+  end
+
+  defp failure(id, status, message) do
+    message =
+      if String.valid?(message) and message != "", do: message, else: "Invalid check result."
+
+    Mix.shell().error("Plumbline · #{id}: #{message}")
+    Observation.result(id, max(status, 1), %Observation{findings: [message]})
+  end
+end

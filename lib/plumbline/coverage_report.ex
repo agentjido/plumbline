@@ -11,10 +11,9 @@ defmodule Plumbline.CoverageReport do
   def run(agent) do
     {_, _, check} = List.keyfind(Plan.current(), :coverage, 0)
     if is_nil(check), do: Mix.raise("Coverage is disabled in .plumbline.exs.")
-    {args, _} = check
 
     {output, code} =
-      System.cmd("mix", args ++ ["--detail"], env: [{"MIX_ENV", "test"}], stderr_to_stdout: true)
+      System.cmd("mix", check.args ++ ["--detail"], env: check.env, stderr_to_stdout: true)
 
     line = output |> String.split("\n") |> Enum.find(&String.starts_with?(&1, @marker))
     unless line, do: Mix.raise("No coverage detail. Run mix test --cover.\n" <> output)

@@ -68,7 +68,9 @@ defmodule Plumbline.LadderTest do
       end)
 
       assert Plumbline.review(status, plan) == ["TeamChecks"]
-      assert {{:measured, ["TeamChecks"], 96.0}, []} = Evidence.read(plan)
+      assert {:measured, rows} = Evidence.read(plan)
+      assert Enum.map(Enum.reject(rows, &(&1.exit_code == 0)), & &1.id) == ["TeamChecks"]
+      assert Enum.find(rows, &(&1.id == "coverage")).metrics == %{"line_percent" => 96.0}
     end
   end
 
@@ -104,7 +106,12 @@ defmodule Plumbline.LadderTest do
   test "missing and malformed totals cannot reuse a previous measurement" do
     plan = Plan.current()
 
-    for output <- ["", "| 101.00% | Total |", "| 96% | Total |\n| 9.9.3% | Total |"] do
+    for output <- [
+          "",
+          "| 101.00% | Total |",
+          "| 96% | Total |\n| 9.9.3% | Total |",
+          "| 96% | Total |\n|  | Total |"
+        ] do
       File.mkdir_p!("cover")
       File.write!("cover/plumbline.txt", "100%")
 
@@ -308,9 +315,17 @@ defmodule Plumbline.LadderTest do
     end
 
     File.write!("plumbline.lock", "plumbline 1\nthrough build\n")
-    record(["custom", "credo"], 95.0)
-    assert %{measured: :build, failures: ["custom"], advisories: ["credo"]} = Plumbline.report()
-    assert Plumbline.climb() =~ "custom"
+    File.write!(".plumbline.exs", "[plugins: [Plumbline.EvidenceHelper.Custom]]")
+    record(["Plumbline.EvidenceHelper.Custom", "credo"], 95.0)
+
+    assert %{
+             measured: :build,
+             failures: ["Plumbline.EvidenceHelper.Custom"],
+             advisories: ["credo"]
+           } =
+             Plumbline.report()
+
+    assert Plumbline.climb() =~ "Plumbline.EvidenceHelper.Custom"
     assert {:error, _} = Plumbline.climb(propose: true)
   end
 
@@ -408,8 +423,9 @@ defmodule Plumbline.LadderTest do
       assert report.next =~ failed
     end
 
-    record(["custom"], 97.0)
-    assert Plumbline.climb() =~ "custom"
+    File.write!(".plumbline.exs", "[plugins: [Plumbline.EvidenceHelper.Custom]]")
+    record(["Plumbline.EvidenceHelper.Custom"], 97.0)
+    assert Plumbline.climb() =~ "Plumbline.EvidenceHelper.Custom"
     assert {:error, _} = Plumbline.climb(propose: true)
     record(["coverage"], nil)
     assert Plumbline.report().measured == :readable
@@ -578,6 +594,22 @@ defmodule Plumbline.LadderTest do
   end
 
   defp record(failures, pct) do
-    Evidence.save(Evidence.fingerprint(Plan.current()), failures, pct)
+    Plumbline.EvidenceHelper.record(failures, pct)
+  end
+
+  test "the configured limit decides Build independently of the Xref label" do
+    for {max, expected} <- [{0, :type_checked}, {1, nil}] do
+      File.write!(".plumbline.exs", "[xref: [max_cycles: #{max}]]")
+      plan = Plan.current()
+
+      renamed =
+        Enum.map(plan, fn
+          {:xref, reason, spec} -> {:xref, reason, %{spec | description: spec.description <> "."}}
+          entry -> entry
+        end)
+
+      assert Ladder.assess(plan, {:measured, [], 98.0}, nil).measured == expected
+      assert Ladder.assess(renamed, {:measured, [], 98.0}, nil).measured == expected
+    end
   end
 end

@@ -29,10 +29,42 @@ Use LLMDB for the next package trial after the self-check works.
 | Standard | Evidence | What to try next |
 | --- | --- | --- |
 | Build | Formatting, compilation without warnings, no compile-connected cycles, no unused lock entries where applicable | Exercise supported Elixir and OTP pairs. |
-| Readable | Strict Credo, the [local file length rule](credo.md#local-rules) and detected rule packs | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
+| Readable | Strict project Credo and the selected extra rules, including the default [`plumbline.credo` pack](credo.md#local-rules) | Use ExSlop to catch common generated-code mistakes. Try ExDNA with a baseline of existing clones. Reject new clone pairs by identity. |
 | Tested | The coverage suite passes and Mix line coverage reaches at least 90% | Keep property checks and replay cases beside examples. Use `mix plumbline --only coverage --agent` for missed lines. Reserve ExCoveralls for optional exports. |
 | Documented | Doctor checks module docs, public function docs, specs and struct types | Build docs with warnings as errors. Compile examples and check links. |
 | Type checked | Dialyzer passes | Track new and stale suppressions separately. A moved source line alone should not create a new warning. |
+
+## How plugins affect a standard
+
+[Standards](../lib/plumbline/standards.ex) owns check IDs, order, requirements
+and default repairs. The [catalog](../lib/plumbline/catalog.ex) binds providers
+and activation conditions to those keys. The default selection ships with
+the package version. A consumer can [add a project check](../README.md#add-a-project-plugin)
+without repeating the defaults.
+
+Use [`Plumbline.Plugin`](../lib/plumbline/plugin.ex) for every provider. The
+resolver selects `plan/2` when present. It also accepts the original `check/0`
+and `check/1` forms. The engine binds each command to its planned ID and
+records its exit code, metrics and findings. The optional `decode/2` callback
+can supply a specific repair. A plugin cannot assign itself to a standard.
+
+- **Build** uses the configured Xref cycle limit. A limit above zero leaves
+  a gap, even when the command exits successfully. A label change has no effect.
+- **Readable** requires strict project Credo. The [local pack](credo.md#local-rules)
+  and installed packs share one `credo.extra` run. A failed enabled pass loses
+  Readable. Opting out of the local pack alone does not invalidate Readable.
+  The lock records the level and does not pin a list of individual rules.
+- **Tested** uses the largest of 90%, the configured threshold and the
+  protected floor. Only the total from this run counts.
+- **Documented** uses the selected Doctor policy. Module actions, package
+  rules and inventory findings keep their own sources.
+- **Standalone checks** keep their module IDs even when two commands have
+  identical arguments. These checks and the API contracts remain required.
+
+Version 3 [evidence](../README.md#evidence-and-stale-results) stores the
+observations before lock classification. Report and climb read this evidence
+without running checks. A lock-only change can reclassify the observations.
+A changed declared input requires new evidence before a proposal.
 
 ## Decide what to protect
 
@@ -307,7 +339,7 @@ current findings. The JSON line includes a step ID, verdict, selected test
 count, sorted findings and a repair hint on failure. Static checks have zero
 tests. A focused failure returns a nonzero exit code. Run full CI after edits.
 
-## Optional checks in the current runner
+## Optional checks in the catalog
 
 Direct dependencies enable ExDNA, Covenant and Reach in this order. Each is
 a separate blocking check. The [commands](../README.md#check-optional-tools)

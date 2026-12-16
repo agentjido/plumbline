@@ -4,27 +4,14 @@ defmodule Plumbline.DoctorReporter do
 
   alias Doctor.Reporters.Full
 
-  @doc "Collect the child task's findings for this run only."
-  @spec collect((String.t() -> result)) :: {result, [String.t()]} when result: term()
-  def collect(run) do
-    id = Base.encode16(:crypto.strong_rand_bytes(16))
-
-    try do
-      result = run.(id)
-      {result, read(id)}
-    after
-      File.rm(path(id))
-    end
-  end
-
   @impl true
   @spec generate_report([Doctor.ModuleReport.t()], Doctor.Config.t()) :: :ok
   def generate_report(modules, config) do
     Full.generate_report(modules, config)
 
-    id = System.get_env("PLUMBLINE_DOCTOR_RUN", "")
+    path = System.get_env("PLUMBLINE_DOCTOR_RUN", "")
 
-    if Regex.match?(~r/\A[0-9A-F]{32}\z/, id) do
+    if Regex.match?(~r"\Acover/\.plumbline-[0-9A-F]{32}\.json\z", path) do
       findings =
         modules
         |> Enum.reject(&Doctor.ReportUtils.module_passed_validation?(&1, config))
@@ -33,22 +20,11 @@ defmodule Plumbline.DoctorReporter do
 
       if findings != [] do
         File.mkdir_p!("cover")
-        File.write(path(id), JSON.encode!(findings), [:exclusive])
+        File.write!(path, JSON.encode!(findings), [:exclusive])
       end
     end
 
     :ok
-  end
-
-  defp path(id), do: Path.join("cover", ".plumbline-doctor-#{id}.json")
-
-  defp read(id) do
-    with {:ok, text} <- File.read(path(id)),
-         {:ok, rows} when is_list(rows) <- JSON.decode(text) do
-      rows
-    else
-      _ -> []
-    end
   end
 
   defp repair(row) do

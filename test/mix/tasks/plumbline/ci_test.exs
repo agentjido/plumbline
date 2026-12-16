@@ -255,7 +255,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert_received {"coverage", [{"MIX_ENV", "test"}]}
       assert_received {"api", [{"MIX_ENV", "test"}]}
       assert_received {"credo.extra", [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
-      assert length(String.split(rules, "\n")) == 29
+      assert length(String.split(rules, "\n")) == 28 + length(Plumbline.Credo.rules())
       assert rules =~ "Plumbline.Credo.Check.Refactor.MaxFileLength"
       assert Coverage.last_result() == "last CI 90.00%"
     end)
@@ -346,5 +346,37 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
   test "unexpected flags fail CI" do
     assert_raise Mix.Error, ~r/Usage/, fn -> Ci.run(["--skip"]) end
+  end
+
+  test "a compiled project plugin is available to the CLI without running the project", %{
+    tmp_dir: dir
+  } do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule LocalCheckProbe.MixProject do
+      use Mix.Project
+      def project, do: [app: :local_check_probe, version: "0.1.0", prune_code_paths: false]
+    end
+    """)
+
+    File.mkdir_p!(Path.join(dir, "lib"))
+
+    File.write!(Path.join(dir, "lib/local_check_probe.ex"), """
+    defmodule LocalCheckProbe do
+      @behaviour Plumbline.Plugin
+      @impl true
+      def plan(_, _), do: {:ok, %Plumbline.Plugin.Spec{args: ["compile", "--warnings-as-errors"], description: "Local check"}}
+    end
+    """)
+
+    File.write!(Path.join(dir, ".plumbline.exs"), "[plugins: [LocalCheckProbe]]")
+
+    assert {missing, 1} = mix(dir, ["plumbline", "--report"])
+    assert missing =~ "LocalCheckProbe"
+    refute missing =~ "Compiling 1 file"
+    assert {_, 0} = mix(dir, "compile")
+    assert {output, 0} = mix(dir, ["plumbline", "--report"])
+    assert output =~ ~r/on +LocalCheckProbe +Local check/
+    refute output =~ "Compiling 1 file"
+    refute File.exists?(Path.join(dir, "cover/plumbline-run.json"))
   end
 end

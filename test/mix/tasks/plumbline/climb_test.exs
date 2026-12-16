@@ -3,7 +3,6 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   import ExUnit.CaptureIO
 
   alias Mix.Tasks.Plumbline.Climb
-  alias Plumbline.Evidence
   alias Plumbline.Plan
   alias Plumbline.Runner
 
@@ -40,11 +39,20 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   test "a failed API and distinct standalone checks precede ladder work" do
     File.mkdir_p!("test/plumbline")
     File.write!("test/plumbline/sample_test.exs", "use Plumbline.APICase")
-    record(~w(credo lint lint api custom))
+
+    File.write!(
+      ".plumbline.exs",
+      "[plugins: [Plumbline.EvidenceHelper.Lint, Plumbline.EvidenceHelper.Custom]]"
+    )
+
+    record(
+      ~w(credo Plumbline.EvidenceHelper.Lint Plumbline.EvidenceHelper.Lint api Plumbline.EvidenceHelper.Custom)
+    )
+
     [api, lint, custom, credo] = climb([])
     assert api =~ "Review the API diff"
-    assert lint =~ "Fix lint"
-    assert custom =~ "Fix custom"
+    assert lint =~ "Fix Plumbline.EvidenceHelper.Lint"
+    assert custom =~ "Fix Plumbline.EvidenceHelper.Custom"
     assert credo =~ "Readable"
   end
 
@@ -122,7 +130,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert large =~ "Large (lib/Large.ex) · Add 3 @doc entries, 1 @moduledoc entry, a struct type"
     assert small =~ "Small (lib/Small.ex) · Add 1 @doc"
     assert Plumbline.report().next == large
-    assert Path.wildcard("cover/.plumbline-doctor-*.json") == []
+    assert Path.wildcard("cover/.plumbline-*.json") == []
     record([])
     assert [] == climb([])
     assert Plumbline.climb() =~ "No repairs needed."
@@ -131,9 +139,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
 
   test "a Doctor failure without module details gives a single repair" do
     record(["doctor"])
-    path = "cover/plumbline-run.json"
-    data = path |> File.read!() |> JSON.decode!() |> Map.delete("doctor")
-    File.write!(path, JSON.encode!(data))
+    assert Plumbline.report().observations["doctor"].findings == []
     assert [only] = climb([])
     assert only =~ "listed by doctor"
   end
@@ -166,7 +172,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
   end
 
   defp record(failures, details \\ []) do
-    Evidence.save(Evidence.fingerprint(Plan.current()), failures, 95.0, details)
+    Plumbline.EvidenceHelper.record(failures, 95.0, details)
   end
 
   defp row(name, docs) do
