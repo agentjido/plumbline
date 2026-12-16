@@ -5,6 +5,7 @@ defmodule Plumbline.Plugins.Practice do
   alias Plumbline.API
   alias Plumbline.Behavior
   alias Plumbline.Contract.{Context, Spec}
+  alias Plumbline.Digest
   alias Plumbline.Plugins.Inventory
   alias Plumbline.Plugins.{Obligations, PackageRules, TestEvidence}
   alias Plumbline.Standards
@@ -80,8 +81,17 @@ defmodule Plumbline.Plugins.Practice do
     spec = Spec.command(check(opts))
     env = if opts[:step] == :api, do: @test_env, else: []
     inputs = if opts[:step] == :components, do: Inventory.pages(), else: :project
-    {:ok, %{spec | inputs: inputs, env: env, settings: Map.new(opts)}}
+    {:ok, %{spec | inputs: inputs, env: env, settings: settings(Map.new(opts))}}
   end
+
+  defp settings(%{step: :obligations} = settings) do
+    scope = Obligations.resolve(Map.get(settings, :required, []))
+
+    files = Path.wildcard("test/contracts/**/*{.obligations.md,_test.exs}")
+    Map.merge(settings, %{scope: scope, contracts: Digest.files(files)})
+  end
+
+  defp settings(settings), do: settings
 
   @impl true
   @spec check() :: no_return()

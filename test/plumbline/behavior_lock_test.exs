@@ -51,7 +51,8 @@ defmodule Plumbline.BehaviorLockTest do
              Plumbline.report().behavior
 
     assert {:ok, text} = Plumbline.climb(propose: :build)
-    assert text == @build <> "behavior #{digest}\n"
+    assert String.starts_with?(text, "plumbline 2\nthrough build\nbehavior #{digest}\ncheck ")
+    assert text =~ "obligation lookup.I1\n"
     assert File.read!(@lock) == @build
     File.write!(@lock, text)
     assert Plumbline.climb() =~ "Protected  Build + Behavior"
@@ -86,7 +87,7 @@ defmodule Plumbline.BehaviorLockTest do
     File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
     EvidenceHelper.record([], 95.0)
     assert {:ok, text} = Plumbline.climb(propose: :tested)
-    assert text =~ ~r/coverage 95\napi [0-9A-F]{64}\nbehavior [0-9A-F]{64}\n\z/
+    assert text =~ ~r/coverage 95\napi [0-9A-F]{64}\nbehavior [0-9A-F]{64}\ncheck /
     File.write!(@lock, text)
     File.touch!("test/plumbline/unrelated_test.exs")
     EvidenceHelper.record([], 96.0)

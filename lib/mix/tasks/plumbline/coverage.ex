@@ -37,7 +37,7 @@ defmodule Mix.Tasks.Plumbline.Coverage do
       filters =
         Enum.flat_map(API.files(), fn {path, _} -> ["--exclude", "plumbline_api:#{path}"] end)
 
-      runner.("test", ["--cover" | filters])
+      runner.("test", ["--cover", "--seed", "0" | filters])
       :ok
     after
       Mix.ProjectStack.merge_config(test_coverage: original)

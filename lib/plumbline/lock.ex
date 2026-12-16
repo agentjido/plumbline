@@ -1,15 +1,20 @@
 defmodule Plumbline.Lock do
   @moduledoc """
-  Preserve accepted standards, API and behavior digests, and any coverage floor.
+  Preserve required checks, contracts and the approved coverage floor.
   Measurements read the project lock. Only an explicit write updates it for review.
   """
 
+  alias Plumbline.Digest
+  alias Plumbline.Plan
+  alias Plumbline.Plugins.Obligations
   alias Plumbline.Standards
 
   @path "test/plumbline/standard.lock"
   @legacy "plumbline.lock"
 
+  @type policy :: %{String.t() => String.t() | nil}
   @type t :: %{
+          optional(:policy) => policy(),
           optional(:api) => String.t(),
           optional(:behavior) => String.t(),
           through: atom(),
@@ -29,8 +34,11 @@ defmodule Plumbline.Lock do
     if path = System.get_env("PLUMBLINE_BASE_LOCK") do
       baseline = read!(path)
 
-      unless preserves?(local, baseline) do
-        Mix.raise("Restore the approved #{@path} (#{Standards.title(baseline.through)}).")
+      changes = changes(baseline, local[:policy] || %{})
+
+      unless changes == [] and preserves?(local, baseline) do
+        reason = "Restore the approved #{@path} (#{Standards.title(baseline.through)})."
+        Mix.raise(Enum.join([reason | changes], "\n"))
       end
     end
 
@@ -52,6 +60,43 @@ defmodule Plumbline.Lock do
     Standards.covers?(local.through, baseline.through) and
       (local.floor || 0) >= (baseline.floor || 0) and
       Enum.all?([:api, :behavior], &(is_nil(baseline[&1]) or local[&1] == baseline[&1]))
+  end
+
+  @doc "Identify the required checks and proof files at a proposed or protected step."
+  @spec policy(Plan.t(), atom() | nil) :: policy()
+  def policy(plan, through) do
+    priv = Application.app_dir(:plumbline, "priv") <> "/"
+
+    for %{id: id, spec: spec} <- Plan.executions(plan),
+        not Standards.advisory?(id, through),
+        reduce: %{} do
+      rows ->
+        {settings, details} = settings(id, spec.settings)
+        args = Enum.map(spec.args, &String.replace_prefix(&1, priv, "priv/"))
+        digest = Digest.hash({args, spec.env, settings})
+        rows |> Map.merge(details) |> Map.put("check " <> URI.encode(id), digest)
+    end
+  end
+
+  defp settings("obligations", %{scope: scope, contracts: files} = settings) do
+    names = Map.new(Obligations.ids(scope), &{"obligation " <> URI.encode(&1), nil})
+    rows = for {path, digest} <- files, into: names, do: {"contract " <> URI.encode(path), digest}
+    {Map.drop(settings, [:scope, :contracts]), rows}
+  end
+
+  # Rule names are the policy. The compiler-specific revisions belong to run evidence.
+  defp settings("plumbline_credo", %{rules: rules} = settings),
+    do: {%{settings | rules: Keyword.keys(rules)}, %{}}
+
+  defp settings(_, settings), do: {settings, %{}}
+
+  @doc "List lost protection. New checks can be added without replacing existing approvals."
+  @spec changes(t() | nil, policy()) :: [String.t()]
+  def changes(lock, policy) do
+    for {key, value} <- Enum.sort(lock[:policy] || %{}),
+        Map.fetch(policy, key) != {:ok, value} do
+      if Map.has_key?(policy, key), do: "Changed #{key}", else: "Missing #{key}"
+    end
   end
 
   @doc "Generate the candidate text for the measured standard or a smaller step."
@@ -91,11 +136,11 @@ defmodule Plumbline.Lock do
   def candidate(_, _),
     do: {:error, "Run mix plumbline.ci and meet the first standard before proposing a lock."}
 
+  defp check_results(%{api: %{status: :changed}}, _),
+    do: {:error, "Restore the approved API tests or request review of the API change."}
+
   defp check_results(report, through) do
     cond do
-      report.api.status == :changed ->
-        {:error, "Restore the approved API tests or request review of the API change."}
-
       report.api.count > 0 and report.api.result != :passed ->
         {:error, "Pass the API check with mix plumbline.ci before proposing a lock."}
 
@@ -104,6 +149,13 @@ defmodule Plumbline.Lock do
 
       report.behavior.count > 0 and report.behavior.result != :passed ->
         {:error, "Pass the obligations check with mix plumbline.ci before proposing a lock."}
+
+      report.policy_changes != [] ->
+        {:error,
+         Enum.join(
+           ["Restore the approved checks or request review." | report.policy_changes],
+           "\n"
+         )}
 
       not Enum.all?(report.failures, &Standards.advisory?(&1, report.measured)) ->
         {:error, "Resolve the required checks before proposing a lock."}
@@ -115,19 +167,26 @@ defmodule Plumbline.Lock do
 
   defp improvement(report, through) do
     minimum = if Standards.includes?(through, "coverage"), do: trunc(report.coverage)
-    new_contract = report.api.status == :unprotected or report.behavior.status == :unprotected
+    proposed = lock(through, minimum, report.api.digest, report.behavior.digest)
+    proposed = Map.put(proposed, :policy, policy(report.plan, through))
 
-    if through != report.protected or (minimum || 0) > (report.floor || 0) or new_contract do
-      {:ok, lock(through, minimum, report.api.digest, report.behavior.digest)}
-    else
+    if proposed == report.lock do
       {:unchanged, "Already protected through #{Standards.title(through)}."}
+    else
+      {:ok, proposed}
     end
   end
 
   defp encode(lock) do
     coverage = if lock.floor, do: "coverage #{lock.floor}\n", else: ""
     contracts = for key <- [:api, :behavior], lock[key], into: "", do: "#{key} #{lock[key]}\n"
-    "plumbline 1\nthrough #{lock.through}\n" <> coverage <> contracts
+
+    rows =
+      for {key, value} <- Enum.sort(lock.policy),
+          into: "",
+          do: String.trim_trailing("#{key} #{value}") <> "\n"
+
+    "plumbline 2\nthrough #{lock.through}\n" <> coverage <> contracts <> rows
   end
 
   defp lock(through, floor, api, behavior) do
@@ -139,14 +198,35 @@ defmodule Plumbline.Lock do
 
   defp read!(path) do
     with {:ok, body} <- File.read(path),
-         ["plumbline 1", "through " <> name | rest] <- String.split(body, "\n", trim: true),
+         ["plumbline " <> version, "through " <> name | rest] <-
+           String.split(body, "\n", trim: true),
          through when not is_nil(through) <- Standards.resolve(name),
          {:ok, floor, tail} <- coverage(Standards.includes?(through, "coverage"), rest),
          {:ok, api, tail} <- digest(:api, tail),
-         {:ok, behavior, []} <- digest(:behavior, tail) do
-      lock(through, floor, api, behavior)
+         {:ok, behavior, tail} <- digest(:behavior, tail),
+         {:ok, result} <- decode(version, tail, lock(through, floor, api, behavior)) do
+      result
     else
       _ -> Mix.raise("Invalid or missing Plumbline lock at #{path}.")
+    end
+  end
+
+  defp decode("1", [], lock), do: {:ok, lock}
+
+  defp decode("2", ["check " <> _ | _] = lines, lock) do
+    rows = Map.new(lines, &row/1)
+
+    if not Map.has_key?(rows, :invalid) and map_size(rows) == length(lines) do
+      {:ok, Map.put(lock, :policy, rows)}
+    end
+  end
+
+  defp decode(_, _, _), do: :error
+
+  defp row(line) do
+    case Regex.run(~r/\A((?:check|contract) \S+) ([A-F0-9]{64})\z/, line) do
+      [_, key, hash] -> {key, hash}
+      _ -> if Regex.match?(~r/\Aobligation \S+\z/, line), do: {line, nil}, else: {:invalid, nil}
     end
   end
 

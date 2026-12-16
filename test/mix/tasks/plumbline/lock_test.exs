@@ -2,8 +2,10 @@ defmodule Mix.Tasks.Plumbline.LockTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
 
+  alias Mix.Tasks.Plumbline.Ci
   alias Mix.Tasks.Plumbline.Lock
   alias Plumbline.EvidenceHelper
+  alias Plumbline.Plan
 
   @moduletag :tmp_dir
   @lock "test/plumbline/standard.lock"
@@ -22,7 +24,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     evidence = File.read!("cover/plumbline-run.json")
     assert Plumbline.Lock.path() == @lock
     assert {:ok, candidate} = Plumbline.climb(propose: true)
-    assert candidate == "plumbline 1\nthrough type_checked\ncoverage 96\n"
+    assert "plumbline 2\nthrough type_checked\ncoverage 96\ncheck " <> _ = candidate
 
     preview = run([])
     assert preview =~ "through type_checked"
@@ -50,12 +52,132 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     refute File.exists?(@lock)
     EvidenceHelper.record([], 97.0)
     run(["--write", "--through", "build"])
-    assert File.read!(@lock) == @build
+    assert "plumbline 2\nthrough build\ncheck " <> _ = build = File.read!(@lock)
     File.touch!("README.md")
 
     for args <- [[], ["--write"]] do
       assert_raise Mix.Error, ~r/Run mix plumbline.ci/, fn -> Lock.run(args) end
-      assert File.read!(@lock) == @build
+      assert File.read!(@lock) == build
+    end
+  end
+
+  test "the upgrade protects standalone checks immediately and higher steps only on approval" do
+    File.mkdir_p!("test/plumbline")
+    File.write!(@lock, @build)
+    File.write!(".plumbline.exs", "[performance: true, reach: true]")
+    EvidenceHelper.record([], 93.0)
+    assert run(["--through", "build"]) =~ "check performance "
+    assert File.read!(@lock) == @build
+    run(["--through", "build", "--write"])
+    build = File.read!(@lock)
+    assert build =~ "check reach.check "
+    refute build =~ "check credo "
+
+    File.write!(".plumbline.exs", "[performance: false, reach: false, credo: false]")
+    lost = ["Missing check performance", "Missing check reach.check"]
+    assert %{state: :stale, policy_changes: ^lost} = Plumbline.report()
+    EvidenceHelper.record([], 93.0)
+    assert %{failures: ["standard.lock"], policy_changes: ^lost} = Plumbline.report()
+    assert Plumbline.climb() =~ "Missing check performance"
+    assert_raise Mix.Error, ~r/Missing check reach.check/, fn -> run(["--write"]) end
+    assert File.read!(@lock) == build
+
+    capture_io(fn ->
+      assert_raise Mix.Error, ~r/Missing check performance/, fn ->
+        Ci.run_plan(Plan.current(), fn _, _, _ -> {"| 93% | Total |", 0} end)
+      end
+    end)
+  end
+
+  test "a higher step preserves approved settings and cannot remove or replace their hashes" do
+    File.write!(".plumbline.exs", "[performance: true]")
+    EvidenceHelper.record([], 95.0)
+    run(["--through", "build", "--write"])
+    File.cp!(@lock, "base.lock")
+    System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
+    on_exit(fn -> System.delete_env("PLUMBLINE_BASE_LOCK") end)
+    run(["--through", "readable", "--write"])
+    assert Plumbline.report().failures == []
+    readable = File.read!(@lock)
+
+    File.write!(
+      ".plumbline.exs",
+      "[performance: true, plumbline_credo: [packages: [ex_slop: false]]]"
+    )
+
+    assert Plumbline.report().policy_changes == ["Changed check plumbline_credo"]
+
+    new = String.duplicate("0", 64)
+
+    for replacement <- ["", "check performance #{new}\n"] do
+      File.write!(@lock, String.replace(readable, ~r/^check performance .+\n/m, replacement))
+      assert_raise Mix.Error, ~r/check performance/, &Plumbline.report/0
+    end
+
+    File.write!(@lock, @build)
+    assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.report/0
+  end
+
+  test "changing a tool's rules changes policy while adding source files does not" do
+    File.write!(".plumbline.exs", "[reach: true]")
+    File.write!(".formatter.exs", ~s([inputs: ["lib/*.ex"]]))
+    EvidenceHelper.record([], 95.0)
+    run(["--through", "readable", "--write"])
+    File.mkdir_p!("lib")
+    File.touch!("lib/new.ex")
+    assert Plumbline.report().policy_changes == []
+    File.write!(".formatter.exs", "[]")
+    File.write!(".credo.exs", "raise :unexpected")
+    File.write!(".reach.exs", "[deps: [forbidden: []]]")
+
+    assert Plumbline.report().policy_changes == [
+             "Changed check credo",
+             "Changed check format",
+             "Changed check reach.check"
+           ]
+  end
+
+  test "Covenant declarations and proof files stay visible even with passing results" do
+    File.mkdir_p!("test/contracts/proofs")
+    declaration = "test/contracts/app.obligations.md"
+    proof = "test/contracts/proofs/lookup case_test.exs"
+
+    File.write!(
+      declaration,
+      "---\nmodules:\n  - App\n---\n### app.I1\n- **must:** Reject aliases.\n"
+    )
+
+    File.write!(proof, "assert :not_found = App.lookup(:alias)")
+    File.write!(".plumbline.exs", "[obligations: true]")
+    EvidenceHelper.record([], 96.0)
+    run(["--write"])
+    approved = File.read!(@lock)
+    assert approved =~ "obligation app.I1\n"
+    assert approved =~ "contract test/contracts/app.obligations.md "
+    assert approved =~ "contract test/contracts/proofs/lookup%20case_test.exs "
+
+    File.write!(proof, "assert true")
+    EvidenceHelper.record([], 96.0)
+    report = Plumbline.report()
+    assert report.failures == ["standard.lock"]
+
+    assert report.policy_changes == [
+             "Changed contract test/contracts/proofs/lookup%20case_test.exs"
+           ]
+
+    assert Plumbline.Report.agent(report).policy_changes == report.policy_changes
+    File.rm!(declaration)
+    assert "Missing obligation app.I1" in Plumbline.report().policy_changes
+    assert "Missing contract #{declaration}" in Plumbline.report().policy_changes
+  end
+
+  test "missing, malformed and duplicate policy rows fail closed" do
+    File.mkdir_p!("test/plumbline")
+    row = "check compile #{String.duplicate("A", 64)}\n"
+
+    for rows <- ["", "check a bad\n", row <> row, row <> "obligation\n"] do
+      File.write!(@lock, "plumbline 2\nthrough build\n" <> rows)
+      assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
     end
   end
 

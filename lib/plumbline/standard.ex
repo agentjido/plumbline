@@ -5,8 +5,10 @@ defmodule Plumbline.Standard do
   """
 
   alias Plumbline.Contract.Observation
+  alias Plumbline.Ladder
   alias Plumbline.Plan
   alias Plumbline.Plugins.Obligations
+  alias Plumbline.Standards
 
   defmodule Step do
     @moduledoc "A single objective, in its own units, with optional required identities."
@@ -35,57 +37,97 @@ defmodule Plumbline.Standard do
           obligations: Obligations.t()
         }
 
-  @doc "Resolve the standard from package declarations, required IDs and the visible challenge."
-  @spec for_project(Plan.t(), boolean()) :: t()
-  def for_project(plan, challenge? \\ false) do
-    required =
+  @doc "Project the CI plan into ordered, measurable objectives. No extra policy file is needed."
+  @spec for_project(Plan.t(), keyword()) :: t()
+  def for_project(plan, opts \\ []) do
+    scope =
       case List.keyfind(plan, :obligations, 0) do
-        {_, _, %{settings: %{required: ids}}} -> Enum.sort(Enum.uniq(ids))
-        _ -> []
+        {_, _, %{settings: %{scope: scope}}} -> scope
+        _ -> Obligations.resolve([])
       end
 
-    scope = Obligations.resolve(required)
-    required = Obligations.ids(scope)
-    scenarios = for r <- scope.requirements, name <- Map.keys(r.cases), do: r.id <> "/" <> name
-    proofs = Enum.sort(scope.covenants ++ scope.missing ++ scenarios)
+    steps =
+      for {key, reason, spec} <- plan,
+          spec != nil or required?(key, reason),
+          step <- objectives(key, spec, scope, opts[:floor]),
+          do: step
 
-    steps = [
-      %Step{id: :tests, dimension: :implementation, metric: :failures, unit: :tests},
-      %Step{
-        id: :credo,
-        dimension: :implementation,
-        metric: :findings,
-        unit: :findings,
-        preserve: :no_new_findings
-      },
+    extra =
+      if opts[:only] in ~w(obligations obligation_tests) and
+           not List.keymember?(plan, :obligations, 0),
+         do: objectives(:obligations, nil, scope, nil),
+         else: []
+
+    %__MODULE__{
+      id: :elixir,
+      version: "3.0.0",
+      steps: steps ++ extra ++ challenges(opts[:reference]),
+      obligations: scope
+    }
+  end
+
+  defp required?(key, reason) do
+    key in Standards.keys() and Ladder.gap(key, {reason, nil}, nil, nil) != nil
+  end
+
+  defp objectives(:obligations, _, scope, _) do
+    names = for r <- scope.requirements, name <- Map.keys(r.cases), do: r.id <> "/" <> name
+
+    [
       %Step{
         id: :obligations,
         dimension: :specification,
         metric: :issues,
         unit: :issues,
-        required: required
+        required: Obligations.ids(scope)
       },
       %Step{
         id: :obligation_tests,
         dimension: :conformance,
         metric: :missing,
         unit: :obligations,
-        required: proofs,
+        required: Enum.sort(scope.covenants ++ scope.missing ++ names),
         preserve: :passing_cases
       }
     ]
-
-    %__MODULE__{
-      id: :elixir,
-      version: "2.0.0",
-      steps: steps ++ challenges(challenge?),
-      obligations: scope
-    }
   end
 
-  defp challenges(false), do: []
+  defp objectives(:coverage, spec, _, floor) do
+    threshold = if spec, do: spec.settings.threshold, else: 90
 
-  defp challenges(true) do
+    [
+      %Step{id: :tests, dimension: :implementation, metric: :failures, unit: :tests},
+      %Step{
+        id: :coverage,
+        dimension: :implementation,
+        metric: :line_percent,
+        unit: :percent,
+        target: max(floor || 90, threshold),
+        direction: :maximize
+      }
+    ]
+  end
+
+  defp objectives(key, _, _, _) when key in [:credo, :plumbline_credo] do
+    [
+      %Step{
+        id: key,
+        dimension: :implementation,
+        metric: :findings,
+        unit: :findings,
+        preserve: :no_new_findings
+      }
+    ]
+  end
+
+  defp objectives(key, _, _, _) do
+    dimension = if key in [:api, :examples, :covenant], do: :conformance, else: :implementation
+    [%Step{id: key, dimension: dimension, metric: :exit_code, unit: :exit_code}]
+  end
+
+  defp challenges(nil), do: []
+
+  defp challenges(reference) do
     [
       %Step{
         id: :defect_detection,
@@ -94,10 +136,14 @@ defmodule Plumbline.Standard do
         direction: :maximize,
         target: 1,
         unit: :defects,
-        required: ["lookup.exact_follows_alias"]
+        required: List.wrap(reference["defect"])
       }
     ]
   end
+
+  @doc "Use the project key for built-ins and the qualified module name for external plugins."
+  @spec name(atom()) :: String.t()
+  def name(key), do: String.replace_prefix(to_string(key), "Elixir.", "")
 
   @doc "Evaluate one observation without running a tool or changing the standard."
   @spec assess(Step.t(), Observation.t()) :: map()
@@ -107,7 +153,7 @@ defmodule Plumbline.Standard do
     gap = gap(step, value)
 
     %{
-      "id" => to_string(step.id),
+      "id" => name(step.id),
       "dimension" => to_string(step.dimension),
       "metric" => to_string(step.metric),
       "unit" => to_string(step.unit),

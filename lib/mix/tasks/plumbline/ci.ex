@@ -66,7 +66,7 @@ defmodule Mix.Tasks.Plumbline.Ci do
 
     [
       "Protected #{Standards.title(report.protected)}, measured #{Standards.title(report.measured)}."
-      | gaps
+      | report.policy_changes ++ gaps
     ]
   end
 end

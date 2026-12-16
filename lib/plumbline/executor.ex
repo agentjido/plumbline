@@ -6,12 +6,12 @@ defmodule Plumbline.Executor do
   @type check :: %{id: String.t(), provider: module() | nil, spec: Spec.t()}
 
   @doc "Run the command once and clean up the result file even if execution fails."
-  @spec run(check(), function()) :: Observation.result()
-  def run(%{id: id, spec: spec} = check, command) do
+  @spec run(check(), function(), IO.device()) :: Observation.result()
+  def run(%{id: id, spec: spec} = check, command, device \\ :stdio) do
     path = if spec.result_file, do: result_path()
 
     try do
-      {output, code} = execute(spec, command, path)
+      {output, code} = execute(spec, command, path, device)
       decode(check, %Execution{exit_code: code, output: output}, path)
     rescue
       error -> failure(id, 1, Exception.message(error))
@@ -25,18 +25,18 @@ defmodule Plumbline.Executor do
     Path.join("cover", ".plumbline-#{Base.encode16(:crypto.strong_rand_bytes(16))}.json")
   end
 
-  defp execute(spec, command, path) do
+  defp execute(spec, command, path, device) do
     opts = [env: environment(spec, path), stderr_to_stdout: true]
 
     case spec.output do
       :capture ->
         {output, status} = command.("mix", spec.args, opts)
-        IO.binwrite(output)
+        IO.binwrite(device, output)
         {output, status}
 
       :stream ->
         {_, status} =
-          command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(:stdio, :line)))
+          command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(device, :line)))
 
         {nil, status}
     end

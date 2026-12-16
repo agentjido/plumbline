@@ -3,12 +3,16 @@ defmodule Plumbline.Plugins.Credo do
   @behaviour Plumbline.Plugin
 
   alias Plumbline.Contract.{Context, Observation, Spec}
+  alias Plumbline.Digest
+
+  @config ~w(.credo.exs config/.credo.exs)
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
   def plan(_, opts) do
     command = check(opts)
-    {:ok, %{Spec.command(command) | settings: %{strict: Keyword.get(opts, :strict, true)}}}
+    settings = %{strict: Keyword.get(opts, :strict, true), config: Digest.files(@config)}
+    {:ok, %{Spec.command(command) | settings: settings}}
   end
 
   @impl true
@@ -26,7 +30,7 @@ defmodule Plumbline.Plugins.Credo do
   def detail(nil), do: ""
 
   def detail(_) do
-    case Enum.filter(~w(.credo.exs config/.credo.exs), &File.regular?/1) do
+    case Enum.filter(@config, &File.regular?/1) do
       [] -> ""
       files -> " · " <> Enum.join(files, ", ")
     end

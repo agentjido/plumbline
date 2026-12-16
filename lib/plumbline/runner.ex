@@ -13,15 +13,24 @@ defmodule Plumbline.Runner do
 
   @type result :: Plumbline.Contract.Observation.result()
 
-  @doc "Run all checks in the resolved plan, then assess the package against the ladder."
+  @doc "Resolve the project again after executing checks to detect changed inputs."
+  @spec run(function()) :: Ladder.report()
+  def run(command), do: assess(&Plan.current/0, command)
+
+  @doc "Assess an explicitly supplied plan with the same input checks."
   @spec run(Plan.t(), function()) :: Ladder.report()
-  def run(plan, command) do
+  def run(plan, command), do: assess(fn -> plan end, command)
+
+  defp assess(resolve, command) do
+    plan = resolve.()
     checks = Plan.executions(plan)
     if checks == [], do: Mix.raise("No Plumbline checks are enabled.")
 
     lock = Lock.read()
-    key = Evidence.fingerprint(plan)
+    inputs = Evidence.manifest(plan)
+    key = Evidence.fingerprint(plan, inputs)
     results = Enum.map(checks, &check(&1, command, lock[:through]))
+    Evidence.verify!(plan, inputs, lock, resolve)
     Evidence.save(key, results)
 
     Ladder.evaluate(

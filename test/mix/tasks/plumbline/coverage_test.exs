@@ -6,7 +6,7 @@ defmodule Mix.Tasks.Plumbline.CoverageTest do
     original = Mix.Project.config()[:test_coverage]
 
     assert :ok ==
-             Coverage.run(["92.5"], fn "test", ["--cover" | filters] ->
+             Coverage.run(["92.5"], fn "test", ["--cover", "--seed", "0" | filters] ->
                exclusions = Enum.chunk_every(filters, 2)
 
                assert ["--exclude", "plumbline_api:test/plumbline/api/plumbline_test.exs"] in exclusions
@@ -24,7 +24,7 @@ defmodule Mix.Tasks.Plumbline.CoverageTest do
   @tag :tmp_dir
   test "an ordinary package runs the full coverage suite", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
-      assert :ok == Coverage.run(["90"], fn "test", ["--cover"] -> :ok end)
+      assert :ok == Coverage.run(["90"], fn "test", ["--cover", "--seed", "0"] -> :ok end)
     end)
   end
 

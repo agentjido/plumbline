@@ -15,6 +15,8 @@ defmodule Plumbline.Report do
           behavior: API.contracts(),
           observations: %{String.t() => Observation.result()},
           plan: Plan.t(),
+          lock: Lock.t() | nil,
+          policy_changes: [String.t()],
           practices: [map()],
           state: :measured | :stale | :unmeasured,
           measured: atom() | nil,
@@ -110,6 +112,7 @@ defmodule Plumbline.Report do
   def agent(report) do
     keys = [:state, :measured, :coverage, :advisories, :failures, :next, :observations]
     keys = if report.behavior.status == :none, do: keys, else: [:behavior | keys]
+    keys = if report.policy_changes == [], do: keys, else: [:policy_changes | keys]
     report |> Map.take(keys) |> Map.put(:steps, report.practices)
   end
 
@@ -133,7 +136,12 @@ defmodule Plumbline.Report do
   @doc "Show the same protection and measurement in both commands."
   @spec levels(t()) :: String.t()
   def levels(report) do
-    "Protected  #{protection(report)}#{coverage(report.floor)}\nMeasured   #{measured(report)}"
+    lines = [
+      "Protected  #{protection(report)}#{coverage(report.floor)}",
+      "Measured   #{measured(report)}"
+    ]
+
+    Enum.join(lines ++ report.policy_changes, "\n")
   end
 
   @doc "Name the accepted standard and any independent contract protection."

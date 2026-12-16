@@ -223,7 +223,7 @@ defmodule Plumbline.LadderTest do
     refute File.exists?(@lock)
     capture_io(fn -> Lock.run(["--write"]) end)
     proposal = File.read!(@lock)
-    assert proposal == "plumbline 1\nthrough type_checked\ncoverage 93\n"
+    assert "plumbline 2\nthrough type_checked\ncoverage 93\ncheck " <> _ = proposal
     assert %{state: :measured, floor: 93} = Plumbline.report()
     assert Plumbline.climb() =~ "Protected  Type checked"
     assert capture_io(fn -> Lock.run([]) end) =~ "Already protected"
@@ -237,7 +237,7 @@ defmodule Plumbline.LadderTest do
 
     record([], 95.3)
 
-    assert {:ok, "plumbline 1\nthrough type_checked\ncoverage 95\n"} =
+    assert {:ok, "plumbline 2\nthrough type_checked\ncoverage 95\ncheck " <> _} =
              Plumbline.climb(propose: true)
   end
 
@@ -268,10 +268,12 @@ defmodule Plumbline.LadderTest do
     assert Plumbline.climb() =~ "Readable"
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Available  Build + API"
 
-    assert {:ok, "plumbline 1\nthrough build\napi " <> digest = first} =
+    assert {:ok, "plumbline 2\nthrough build\napi " <> rest = first} =
              Plumbline.climb(propose: true)
 
-    assert digest =~ ~r/\A[A-F0-9]{64}\n\z/
+    [digest, checks] = String.split(rest, "\n", parts: 2)
+    assert digest =~ ~r/\A[A-F0-9]{64}\z/
+    assert checks =~ "check api "
     File.write!(@lock, first)
 
     for {through, failures, pct} <- [
@@ -295,7 +297,12 @@ defmodule Plumbline.LadderTest do
 
       assert {:ok, lock} = Plumbline.climb(propose: true)
       floor = if Standards.includes?(through, "coverage"), do: "coverage 94\n", else: ""
-      assert lock == "plumbline 1\nthrough #{through}\n#{floor}api " <> digest
+
+      assert String.starts_with?(
+               lock,
+               "plumbline 2\nthrough #{through}\n#{floor}api #{digest}\ncheck "
+             )
+
       File.write!(@lock, lock)
     end
   end
@@ -317,7 +324,9 @@ defmodule Plumbline.LadderTest do
     assert File.read!(@lock) == first
     capture_io(fn -> Lock.run(["--through", "readable", "--write"]) end)
     second = File.read!(@lock)
-    assert second == String.replace(first, "through build", "through readable")
+    assert second =~ "through readable\napi "
+    assert second =~ "check credo "
+    assert String.split(first, "\n") -- String.split(second, "\n") == ["through build"]
 
     assert_raise Mix.Error, ~r/protected Readable/, fn ->
       Lock.run(["--through", "build", "--write"])
@@ -448,7 +457,7 @@ defmodule Plumbline.LadderTest do
     path = "test/plumbline/demo_test.exs"
     File.write!(path, "use Plumbline.APICase")
     record([], nil)
-    assert {:ok, "plumbline 1\nthrough build\napi " <> _ = lock} = Plumbline.climb(propose: true)
+    assert {:ok, "plumbline 2\nthrough build\napi " <> _ = lock} = Plumbline.climb(propose: true)
     File.write!(@lock, lock)
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "API tests  1 · protected · passed"
 
@@ -468,11 +477,11 @@ defmodule Plumbline.LadderTest do
         end
 
       assert error.mix == 1
-      assert error.message =~ "failed checks: api.lock"
+      assert error.message =~ "failed checks: standard.lock, api.lock"
       assert error.message =~ "Restore the approved API tests"
     end)
 
-    assert %{measured: :build, failures: ["api.lock"]} = Plumbline.report()
+    assert %{measured: :build, failures: ["standard.lock", "api.lock"]} = Plumbline.report()
     assert {:error, _} = Plumbline.climb(propose: true)
     assert File.read!(@lock) == lock
   end
@@ -629,7 +638,10 @@ defmodule Plumbline.LadderTest do
 
     assert report.protected == nil
     assert report.measured == :type_checked
-    assert {:ok, "plumbline 1\nthrough tested\ncoverage 95\n"} = Plumbline.climb(propose: :tested)
+
+    assert {:ok, "plumbline 2\nthrough tested\ncoverage 95\ncheck " <> _} =
+             Plumbline.climb(propose: :tested)
+
     assert Plumbline.climb([]) == Plumbline.climb()
     assert {:error, _} = Plumbline.climb(limit: 0)
     assert {:error, _} = Plumbline.climb(propose: 1)
@@ -654,7 +666,10 @@ defmodule Plumbline.LadderTest do
   test "Build and Readable apply before coverage is available" do
     File.write!(".plumbline.exs", "[coverage: false]")
     record([], nil)
-    assert {:ok, "plumbline 1\nthrough readable\n" = lock} = Plumbline.climb(propose: true)
+
+    assert {:ok, "plumbline 2\nthrough readable\ncheck " <> _ = lock} =
+             Plumbline.climb(propose: true)
+
     File.write!(@lock, lock)
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Protected  Readable"
     assert {:error, _} = Plumbline.climb(propose: true)
@@ -668,7 +683,7 @@ defmodule Plumbline.LadderTest do
     File.write!(".plumbline.exs", "[dialyzer: false]")
     record([], 91.4)
 
-    assert {:ok, "plumbline 1\nthrough documented\ncoverage 91\n"} =
+    assert {:ok, "plumbline 2\nthrough documented\ncoverage 91\ncheck " <> _} =
              Plumbline.climb(propose: true)
   end
 

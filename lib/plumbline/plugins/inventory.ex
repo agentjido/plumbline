@@ -135,7 +135,9 @@ defmodule Plumbline.Plugins.Inventory do
     {dirs, names, missing ++ duplicates ++ List.flatten(issues)}
   end
 
-  defp obligations_in({path, text}) do
+  @doc "Return the obligation IDs and declaration issues in one Covenant file."
+  @spec obligations_in({Path.t(), String.t()}) :: {[String.t()], [String.t()]}
+  def obligations_in({path, text}) do
     header = ~r/\A---\Rmodules:\R(?:\h+-\h+\S+\h*\R)+---(?:\R|\z)/
 
     sections =

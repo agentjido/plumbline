@@ -7,10 +7,9 @@ defmodule Plumbline.TuneTest do
   alias Plumbline.Tune
 
   @moduletag :tmp_dir
-  @script Path.expand("../../experiments/llmdb_lookup.exs", __DIR__)
   @proof "test/contracts/proofs/lookup_contract_test.exs"
-  @fixture "test/support/llm_db/contract_fixture.ex"
-  @declaration "test/contracts/llmdb/lookup.obligations.md"
+  @fixture "test/support/demo/contract_fixture.ex"
+  @declaration "test/contracts/demo/lookup.obligations.md"
 
   setup %{tmp_dir: dir} do
     previous = File.cwd!()
@@ -18,12 +17,13 @@ defmodule Plumbline.TuneTest do
     on_exit(fn -> File.cd!(previous) end)
 
     for file <- [@declaration, @fixture, @proof], do: File.mkdir_p!(Path.dirname(file))
+    File.write!(".formatter.exs", "[]")
     File.write!(@proof, "# original assertion")
     File.write!(@fixture, "# fixture")
 
     File.write!(
       ".plumbline.exs",
-      ~s|[obligations: [enabled: true, required: ["llmdb.lookup.I1"]]]|
+      ~s|[obligations: [enabled: true, required: ["demo.lookup.I1"]]]|
     )
 
     File.write!(@declaration, """
@@ -31,7 +31,7 @@ defmodule Plumbline.TuneTest do
     modules:
       - Demo
     ---
-    ### llmdb.lookup.I1
+    ### demo.lookup.I1
     - **must:** reject an alias
     """)
 
@@ -46,15 +46,15 @@ defmodule Plumbline.TuneTest do
     assert report["comparison"] == %{"status" => "none", "baseline" => nil}
 
     assert Enum.map(report["objectives"], & &1["id"]) ==
-             ~w(tests credo obligations obligation_tests)
+             ~w(compile format xref credo plumbline_credo tests coverage doctor dialyzer obligations obligation_tests)
 
-    assert Enum.map(report["objectives"], & &1["order"]) == [1, 2, 3, 4]
+    assert Enum.map(report["objectives"], & &1["order"]) == Enum.to_list(1..11)
     for row <- report["objectives"], do: assert(is_nil(row["delta"]))
 
-    assert [%{"counts" => %{"pass" => 1}, "evidence" => %{"cases" => []}} | _] =
-             report["objectives"]
+    assert %{"counts" => %{"pass" => 1}, "evidence" => %{"cases" => []}} =
+             objective(report, "tests")
 
-    assert List.last(report["objectives"])["required"] == ["llmdb.lookup.I1"]
+    assert List.last(report["objectives"])["required"] == ["demo.lookup.I1"]
 
     save(report)
     repeated = Tune.run(command: command(), against: "base.json")
@@ -63,58 +63,85 @@ defmodule Plumbline.TuneTest do
     assert Tune.run(command: command()) == report
     assert Evidence.snapshot() == initial
     refute File.exists?("test/plumbline/standard.lock")
-    refute File.exists?("cover")
+    refute File.exists?("cover/plumbline-run.json")
   end
 
   test "one JSON document on stdout and no overall verdict for a focused step" do
     output = capture_io(fn -> Mix.Tasks.Plumbline.Tune.run(~w(--agent --only obligations)) end)
     data = JSON.decode!(output)
     assert data["complete"] == nil
-    assert [%{"current" => 0, "status" => "pass", "order" => 3}] = data["objectives"]
+    assert [%{"current" => 0, "status" => "pass", "order" => 10}] = data["objectives"]
     refute output =~ "recommended"
     assert_raise Mix.Error, fn -> Mix.Tasks.Plumbline.Tune.run([]) end
     assert_raise Mix.Error, fn -> Tune.run(only: "unregistered") end
+    assert_raise Mix.Error, fn -> Tune.run(through: "invented") end
+    assert_raise Mix.Error, fn -> Tune.run(through: "build", only: "compile") end
   end
 
-  test "a lost detection cannot hide behind a passing test count" do
-    challenge("detected")
-    original = Tune.run(command: command(), challenge: "challenge.json")
-    assert original["complete"]
-    save(original)
+  test "Readable keeps standalone requirements and never claims full completion" do
+    File.write!(".plumbline.exs", "[performance: true, obligations: true]")
+    report = Tune.run(through: "readable", command: command())
+    assert report["target_met"]
+    assert is_nil(report["complete"])
 
-    File.write!(@proof, "# removed assertion")
-    challenge("survived")
-    report = Tune.run(only: "defect_detection", challenge: "challenge.json", against: "base.json")
-    assert report["comparison"]["verifiers_changed"]
-    assert report["comparison"]["status"] == "comparable"
+    assert Enum.map(report["objectives"], & &1["id"]) ==
+             ~w(compile format xref credo plumbline_credo tests obligations obligation_tests performance)
 
-    assert [
-             %{
-               "current" => 0,
-               "baseline" => 1,
-               "delta" => -1,
-               "gap" => 1,
-               "status" => "fail",
-               "direction" => "maximize"
-             }
-           ] = report["objectives"]
-  end
-
-  test "stale, calibration, missing and inconclusive challenge inputs never pass" do
-    assert [%{"status" => "unverified"}] = Tune.run(only: "defect_detection")["objectives"]
-
-    for override <- [
-          %{"snapshot" => "stale"},
-          %{"calibration" => true},
-          %{"result" => "unverified"},
-          %{"fixture_digest" => Evidence.digest("another fixture")},
-          %{"obligation_revision" => Evidence.digest("another obligation")},
-          %{"challenge_digest" => nil}
-        ] do
-      challenge("detected", override)
-      report = Tune.run(only: "defect_detection", challenge: "challenge.json")
-      assert [%{"current" => nil, "gap" => nil, "status" => "unverified"}] = report["objectives"]
+    failing = fn
+      "mix", ["plumbline.step", "performance" | _], _ -> {"", 1}
+      exe, args, opts -> command().(exe, args, opts)
     end
+
+    refute Tune.run(through: "build", command: failing)["target_met"]
+    File.write!(".plumbline.exs", "[credo: [strict: false]]")
+    refute Tune.run(through: "readable", command: command())["target_met"]
+    assert Tune.run(through: "build", command: command())["target_met"]
+  end
+
+  test "a clean Credo report cannot hide low coverage or missing coverage evidence" do
+    File.mkdir_p!("test/plumbline")
+    File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough tested\ncoverage 96\n")
+    report = Tune.run(command: command())
+    refute report["complete"]
+
+    assert %{"target" => 96, "current" => 94.0, "gap" => 2.0, "status" => "fail"} =
+             objective(report, "coverage")
+
+    assert objective(report, "coverage")["evidence"]["metrics"]["total"] == 100
+
+    missing = Tune.run(only: "coverage", command: fn _, _, _ -> {"", 1} end)
+    assert [%{"status" => "unverified", "current" => nil}] = missing["objectives"]
+
+    failed = fn exe, args, opts ->
+      {output, _} = command().(exe, args, opts)
+      {output, 1}
+    end
+
+    File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
+    assert [%{"status" => "fail"}] = Tune.run(only: "coverage", command: failed)["objectives"]
+  end
+
+  test "Credo can measure edits to test support while tests keep the fixture fixed" do
+    Tune.run(command: command([1])) |> save()
+    File.write!(@fixture, "# renamed alias")
+    report = Tune.run(command: command(), against: "base.json")
+    assert objective(report, "credo")["delta"] == -1
+    assert objective(report, "tests")["incomparable"] == ["fixtures"]
+    assert objective(report, "obligations")["delta"] == 0
+    File.write!(".plumbline.exs", "[credo: [strict: false], obligations: true]")
+    [row] = Tune.run(only: "credo", command: command(), against: "base.json")["objectives"]
+    assert row["incomparable"] == ["objective"]
+    assert row["reason"] == "nonstandard_settings"
+  end
+
+  test "dropping a standalone check cannot imply completion against a full baseline" do
+    File.write!(".plumbline.exs", "[performance: true, obligations: true]")
+    Tune.run(command: command()) |> save()
+    File.write!(".plumbline.exs", "[performance: false, obligations: true]")
+    report = Tune.run(command: command(), against: "base.json")
+    refute report["complete"]
+    assert report["comparison"]["removed"] == ["performance"]
+    assert objective(report, "credo")["delta"] == 0
   end
 
   test "a summary detects a changed inventory without claiming to know omitted IDs" do
@@ -176,8 +203,9 @@ defmodule Plumbline.TuneTest do
     File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
     report = Tune.run(against: "base.json", command: command("other"))
     assert report["comparison"]["status"] == "incomparable"
-    assert [test, credo | _] = report["objectives"]
-    assert test["incomparable"] == ["policy", "verifiers", "inventory"]
+    test = objective(report, "tests")
+    credo = objective(report, "credo")
+    assert test["incomparable"] == ["verifiers", "inventory"]
     assert test["cases"] == %{"added" => ["other"], "removed" => ["lookup"]}
     assert credo["incomparable"] == ["missing_step"]
     assert is_nil(test["delta"])
@@ -189,7 +217,7 @@ defmodule Plumbline.TuneTest do
     refute report["complete"]
 
     assert %{"status" => "unverified", "incomparable" => ["conflicting_evidence"]} =
-             Enum.at(report["objectives"], 1)
+             objective(report, "credo")
   end
 
   test "missing evidence cannot count as a zero or a pass" do
@@ -225,7 +253,7 @@ defmodule Plumbline.TuneTest do
           status: "pass",
           file: "test/demo_test.exs",
           line: 4,
-          obligation: "llmdb.lookup.I1"
+          obligation: "demo.lookup.I1"
         }
 
         {"PLUMBLINE_TEST " <> JSON.encode!(test) <> "\nPLUMBLINE_SUITE 1\n", 0}
@@ -237,26 +265,16 @@ defmodule Plumbline.TuneTest do
               do: %{check: "Rule", filename: "lib/main.ex", line_no: i, message: "issue #{i}"}
 
         {JSON.encode!(%{issues: issues}), 0}
+
+      "mix", ["plumbline.coverage", _, "--detail"], _ ->
+        {~s(PLUMBLINE_COVERAGE {"total":100,"covered":94}\n| 94.00% | Total |\n), 0}
+
+      "mix", _, _ ->
+        {"", 0}
     end
   end
 
+  defp objective(report, id), do: Enum.find(report["objectives"], &(&1["id"] == id))
+
   defp save(report), do: File.write!("base.json", JSON.encode!(report))
-
-  defp digest(file), do: Base.encode16(:crypto.hash(:sha256, File.read!(file)))
-
-  defp challenge(result, override \\ %{}) do
-    record = %{
-      "snapshot" => Evidence.snapshot(),
-      "defect" => "lookup.exact_follows_alias",
-      "obligation" => "llmdb.lookup.I1",
-      "proof" => @proof,
-      "result" => result,
-      "calibration" => false,
-      "challenge_digest" => digest(@script),
-      "obligation_revision" => digest(@declaration),
-      "fixture_digest" => digest(@fixture)
-    }
-
-    File.write!("challenge.json", JSON.encode!(Map.merge(record, override)))
-  end
 end

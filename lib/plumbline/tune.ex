@@ -1,66 +1,80 @@
 defmodule Plumbline.Tune do
-  @moduledoc """
-  Measure the visible standard. Only the caller selects a baseline.
-  No measurement approves policy, writes a report, or changes a target.
-  """
+  @moduledoc "Measure the project plan without changing its targets, baseline or approved lock."
 
+  alias Plumbline.API
   alias Plumbline.Behavior
+  alias Plumbline.Catalog
   alias Plumbline.Contract.Observation
+  alias Plumbline.Digest
   alias Plumbline.Evidence
+  alias Plumbline.Executor
+  alias Plumbline.Ladder
   alias Plumbline.Lock
   alias Plumbline.Plan
-  alias Plumbline.Plugins.{Credo, LookupChallenge, TestEvidence}
+  alias Plumbline.Plugins.{Coverage, Credo, DefectChallenge, TestEvidence}
   alias Plumbline.Standard
+  alias Plumbline.Standards
   alias Plumbline.Tune.Comparison
 
-  @policy ~w(mix.exs mix.lock .*.exs config/**/* test/test_helper.exs test/contracts/**/*.md test/plumbline/**/*)
-  @fixtures ~w(test/fixtures/**/* test/support/**/*)
-  @challenge_keys ~w(challenge_digest obligation_revision fixture_digest)
+  @providers [
+    __MODULE__,
+    Comparison,
+    Standard,
+    Catalog,
+    Standards,
+    TestEvidence,
+    DefectChallenge,
+    Observation,
+    Executor
+  ]
 
-  @doc "Run a full or focused assessment in the current project."
+  @doc "Run all objectives, a cumulative target or a single measurement."
   @spec run(keyword()) :: map()
   def run(opts \\ []) do
-    plan = Plan.current()
-    challenge = read(opts[:challenge])
-    spec = elem(List.keyfind(plan, :credo, 0, {nil, nil, nil}), 2)
-    snapshot = Evidence.snapshot()
-    inputs = inputs(challenge)
-    standard = Standard.for_project(plan, challenge != nil or opts[:only] == "defect_detection")
-    behavior = Behavior.contracts(Lock.read()[:behavior])
-    scope = opts[:only] || "all"
+    through = target(opts[:through], opts[:only])
     baseline = read(opts[:against])
+    challenge = read(opts[:challenge])
+    reference = if challenge || opts[:only] == "defect_detection", do: DefectChallenge.reference()
+    lock = Lock.read()
+    plan = Plan.current()
+    manifest = Evidence.manifest(plan)
+    snapshot = Evidence.snapshot(manifest)
+
+    standard =
+      Standard.for_project(plan, reference: reference, floor: lock[:floor], only: opts[:only])
+
+    policy = Lock.policy(plan, nil)
+    steps = select(standard.steps, opts[:only], through)
+    command = Keyword.get(opts, :command, &System.cmd/3)
 
     context = %{
-      snapshot: snapshot,
-      challenge: challenge,
-      spec: spec,
+      checks: Map.new(Plan.executions(plan), &{&1.id, &1}),
+      command: command,
       obligations: standard.obligations,
-      command: Keyword.get(opts, :command, &System.cmd/3)
+      proofs: proofs(steps, standard.obligations, command),
+      challenge: challenge,
+      reference: reference,
+      snapshot: snapshot
     }
 
-    rows = measure(standard, scope, context)
-
-    if snapshot != Evidence.snapshot() or inputs != inputs(challenge),
-      do: Mix.raise("Inputs changed during assessment. Discarded the measurements.")
+    rows = for {step, order} <- steps, do: measure(step, order, context, policy)
+    Evidence.verify!(plan, manifest, lock)
 
     %{
-      "schema_version" => 1,
+      "schema_version" => 2,
       "standard" => %{
         "id" => to_string(standard.id),
         "version" => standard.version,
-        "digest" =>
-          Evidence.digest(
-            {standard.steps, standard.obligations.requirements, spec && spec.settings}
-          )
+        "digest" => Digest.hash({standard.steps, policy, standard.obligations.requirements})
       },
-      "behavior" => %{
-        "count" => behavior.count,
-        "status" => to_string(behavior.status),
-        "digest" => behavior.digest
-      },
+      "api" => contract(API.contracts(lock[:api])),
+      "behavior" => contract(Behavior.contracts(lock[:behavior])),
+      "protected" => lock[:through] && to_string(lock[:through]),
+      "policy_changes" => Lock.changes(lock, policy),
       "snapshot" => snapshot,
-      "inputs" => inputs,
-      "scope" => scope,
+      "inputs" => inputs(manifest, challenge),
+      "scope" => opts[:only] || if(through, do: "through", else: "all"),
+      "through" => opts[:through],
       "complete" => nil,
       "objectives" => rows
     }
@@ -68,36 +82,80 @@ defmodule Plumbline.Tune do
     |> summarize()
   end
 
-  defp measure(standard, scope, context) do
-    steps =
-      for {step, order} <- Enum.with_index(standard.steps, 1),
-          scope in ["all", to_string(step.id)],
+  defp target(nil, _), do: nil
+  defp target(name, nil), do: Standards.resolve(name) || Mix.raise("Unknown target #{name}.")
+  defp target(_, _), do: Mix.raise("Choose --only or --through.")
+
+  defp proofs(steps, scope, command) do
+    if Enum.any?(steps, fn {step, _} -> step.id in [:obligation_tests, :defect_detection] end),
+      do: TestEvidence.measure(:obligation_tests, scope, command)
+  end
+
+  defp contract(item),
+    do: %{"count" => item.count, "status" => to_string(item.status), "digest" => item.digest}
+
+  defp select(steps, only, through) do
+    selected =
+      for {step, order} <- Enum.with_index(steps, 1),
+          is_nil(only) or only == Standard.name(step.id),
+          not Standards.advisory?(Standards.task(step.id), through),
           do: {step, order}
 
-    if steps == [], do: Mix.raise("Unknown step #{scope}.")
+    if selected == [], do: Mix.raise("Unknown or disabled step #{only}.")
+    selected
+  end
 
-    for {step, order} <- steps do
-      observation = observe(step, context)
-      step |> Standard.assess(observation) |> Map.put("order", order) |> inventory()
+  defp measure(step, order, context, policy) do
+    key = if step.id in [:obligation_tests, :defect_detection], do: :obligations, else: step.id
+    task = Standards.task(key)
+    check = context.checks[task]
+    observation = observe(step.id, check, context)
+    revisions = if check, do: Catalog.revisions([{key, "", check.spec}]), else: []
+    identity = Digest.hash({policy["check " <> URI.encode(task)], revisions})
+
+    step
+    |> Standard.assess(observation)
+    |> Map.merge(%{"order" => order, "policy" => identity})
+    |> enforce(check, step.id)
+    |> inventory()
+  end
+
+  defp enforce(%{"status" => "pass"} = row, %{spec: spec}, key) do
+    cond do
+      row["evidence"]["metrics"]["exit_code"] not in [0, nil] ->
+        %{row | "status" => "fail"}
+
+      key != :coverage and Ladder.gap(key, {"", spec}, nil, nil) != nil ->
+        Map.merge(row, %{"status" => "fail", "reason" => "nonstandard_settings"})
+
+      true ->
+        row
     end
   end
+
+  defp enforce(row, _, _), do: row
 
   defp inventory(%{"id" => id} = row) when id in ~w(tests obligation_tests) do
     cases = row["evidence"]["cases"]
     counts = Enum.frequencies_by(cases, & &1["status"])
-    ids = Evidence.digest(Enum.map(cases, &{&1["id"], &1["obligation"]}))
+    ids = Digest.hash(Enum.map(cases, &{&1["id"], &1["obligation"]}))
     Map.merge(row, %{"counts" => counts, "inventory" => ids})
   end
 
   defp inventory(row), do: row
 
-  # A focused test report retains every passing test for identity comparisons.
-  defp summarize(%{"scope" => "all"} = report) do
-    complete =
-      report["behavior"]["status"] != "changed" and
+  defp summarize(%{"scope" => scope} = report) when scope in ~w(all through) do
+    met =
+      report["behavior"]["status"] != "changed" and report["api"]["status"] != "changed" and
+        report["policy_changes"] == [] and report["inputs"]["tracked"] and
+        report["comparison"]["status"] != "incomparable" and
         Enum.all?(report["objectives"], &passed?/1)
 
-    %{report | "objectives" => Enum.map(report["objectives"], &compact/1), "complete" => complete}
+    summary = Map.put(report, "objectives", Enum.map(report["objectives"], &compact/1))
+
+    if scope == "all",
+      do: %{summary | "complete" => met},
+      else: Map.put(summary, "target_met", met)
   end
 
   defp summarize(report), do: report
@@ -111,64 +169,80 @@ defmodule Plumbline.Tune do
 
   defp compact(row), do: row
 
-  defp observe(%{id: :credo}, %{spec: nil}),
-    do: %Observation{status: :unavailable, findings: ["Credo is disabled or unavailable"]}
+  defp observe(:obligation_tests, _, context), do: context.proofs
 
-  defp observe(%{id: :credo}, context), do: Credo.measure(context.spec, context.command)
+  defp observe(:defect_detection, _, c),
+    do: DefectChallenge.measure(c.challenge, c.snapshot, c.reference, c.obligations, c.proofs)
 
-  defp observe(%{id: :defect_detection, required: [id]}, context) do
-    LookupChallenge.measure(context.challenge, context.snapshot, id)
+  defp observe(key, _, context) when key in [:tests, :obligations],
+    do: TestEvidence.measure(key, context.obligations, context.command)
+
+  defp observe(key, nil, _),
+    do: %Observation{
+      status: :unavailable,
+      findings: ["Required check #{key} is disabled or unavailable"]
+    }
+
+  defp observe(key, check, context) when key in [:credo, :plumbline_credo],
+    do: Credo.measure(check.spec, context.command)
+
+  defp observe(:coverage, check, context), do: Coverage.measure(check.spec, context.command)
+
+  defp observe(_, check, context) do
+    result = Executor.run(check, context.command, :stderr)
+    findings = Enum.map(result.findings, &Map.delete(&1, "repair"))
+
+    %Observation{
+      metrics: Map.put(result.metrics, "exit_code", result.exit_code),
+      findings: findings
+    }
   end
 
-  defp observe(step, context),
-    do: TestEvidence.measure(step.id, context.obligations, context.command)
+  defp inputs(manifest, challenge) do
+    groups = Enum.group_by(manifest.files, fn {path, _} -> role(path) end)
 
-  defp inputs(challenge) do
     %{
       "project" => to_string(Mix.Project.config()[:app]),
+      "tracked" => manifest.complete?,
       "toolchain" => %{
         "elixir" => System.version(),
         "otp" => System.otp_release(),
         "environment" => to_string(Mix.env()),
         "target" => to_string(Mix.target()),
         "seed" => 0,
-        "providers" => providers()
+        "providers" => Digest.hash(Enum.map(@providers, & &1.module_info(:md5)))
       },
-      "policy" => digest(@policy),
-      "fixtures" => digest(@fixtures),
-      "verifiers" => digest(["test/**/*_test.exs"]),
-      "challenge" => Map.take(challenge || %{}, @challenge_keys)
+      "policy" => Digest.hash({groups[:policy], manifest.env}),
+      "implementation" => Digest.hash(groups[:implementation]),
+      "specification" => Digest.hash(groups[:specification]),
+      "fixtures" => Digest.hash(groups[:fixtures]),
+      "verifiers" => Digest.hash(groups[:verifiers]),
+      "challenge" =>
+        Map.take(challenge || %{}, ~w(challenge_digest obligation_revision fixture_digest))
     }
   end
 
-  defp providers do
-    [
-      __MODULE__,
-      Comparison,
-      Observation,
-      Standard,
-      Standard.Requirement,
-      Behavior,
-      Plumbline.Plugins.Obligations,
-      Credo,
-      LookupChallenge,
-      TestEvidence,
-      Plumbline.Plugins.Inventory,
-      Plumbline.TestEvents,
-      Plumbline.TestEvents.All
-    ]
-    |> Enum.map(& &1.module_info(:md5))
-    |> Evidence.digest()
+  defp role("test/plumbline/standard.exs"), do: :specification
+  defp role("test/test_helper.exs"), do: :policy
+
+  defp role("test/" <> path) do
+    cond do
+      String.ends_with?(path, ".obligations.md") -> :specification
+      String.ends_with?(path, "_test.exs") -> :verifiers
+      true -> :fixtures
+    end
   end
 
-  defp digest(patterns) do
-    patterns
-    |> Enum.flat_map(&Path.wildcard(&1, match_dot: true))
-    |> Enum.filter(&File.regular?/1)
-    |> Enum.sort()
-    |> Enum.map(&{&1, Evidence.digest(File.read!(&1))})
-    |> Evidence.digest()
-  end
+  # Use each resolved check's settings so an unrelated override cannot erase a delta.
+  defp role(path)
+       when path in ~w(.plumbline.exs .formatter.exs .credo.exs config/.credo.exs .reach.exs),
+       do: :settings
+
+  defp role("." <> _), do: :policy
+  defp role("config/" <> _), do: :policy
+  defp role("$plumbline/" <> _), do: :policy
+  defp role(path) when path in ~w(mix.exs mix.lock), do: :policy
+  defp role(_), do: :implementation
 
   defp read(nil), do: nil
 

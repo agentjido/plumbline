@@ -15,7 +15,10 @@ defmodule Plumbline.Repairs do
 
   @doc "Prioritize contract and standalone checks before standard and practice repairs."
   @spec suggestions(map()) :: [String.t()]
-  def suggestions(report), do: report |> actions() |> Enum.uniq()
+  def suggestions(report) do
+    policy = for change <- report.policy_changes, do: "#{change}. Restore it or request review."
+    Enum.uniq(policy ++ actions(report))
+  end
 
   defp actions(%{state: state} = report) when state != :measured do
     cond do

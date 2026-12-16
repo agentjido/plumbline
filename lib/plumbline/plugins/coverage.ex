@@ -16,7 +16,7 @@ defmodule Plumbline.Plugins.Coverage do
        Spec.command(check(opts))
        | output: :capture,
          env: @test_env,
-         settings: %{threshold: Keyword.get(opts, :threshold, 90)}
+         settings: %{threshold: Keyword.get(opts, :threshold, 90), seed: 0}
      }}
   end
 
@@ -55,14 +55,40 @@ defmodule Plumbline.Plugins.Coverage do
     {output, code} =
       System.cmd("mix", check.args ++ ["--detail"], env: check.env, stderr_to_stdout: true)
 
-    line = output |> String.split("\n") |> Enum.find(&String.starts_with?(&1, @marker))
-    unless line, do: Mix.raise("No coverage detail. Run mix test --cover.\n" <> output)
-    data = line |> String.replace_prefix(@marker, "") |> JSON.decode!()
+    data =
+      detail_from(output) || Mix.raise("No coverage detail. Run mix test --cover.\n" <> output)
+
     status = if code == 0, do: "pass", else: "fail"
     report = Map.merge(data, %{"step" => "coverage", "status" => status})
     IO.puts(if agent, do: JSON.encode!(report), else: format(report))
     if code != 0, do: Mix.raise("Coverage run failed. Check mix test and the threshold.")
     :ok
+  end
+
+  @doc "Measure the same Mix total as CI and retain the eligible line counts."
+  @spec measure(Spec.t(), function()) :: Observation.t()
+  def measure(spec, command) do
+    {output, code} =
+      command.("mix", spec.args ++ ["--detail"], env: spec.env, stderr_to_stdout: true)
+
+    with {:ok, observation} <- decode(spec, %Execution{output: output, exit_code: code}),
+         %{"covered" => covered, "total" => total}
+         when is_integer(covered) and
+                is_integer(total) and covered >= 0 and covered <= total <- detail_from(output) do
+      metrics = Map.merge(observation.metrics, %{covered: covered, total: total, exit_code: code})
+      %{observation | metrics: metrics}
+    else
+      _ -> %Observation{status: :error, findings: ["Incomplete coverage result"]}
+    end
+  end
+
+  defp detail_from(output) do
+    with [record] <- for(@marker <> record <- String.split(output, "\n"), do: record),
+         {:ok, data} <- JSON.decode(record) do
+      data
+    else
+      _ -> nil
+    end
   end
 
   @doc "Wrap the native coverage callback for the detailed command only."

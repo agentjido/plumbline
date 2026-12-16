@@ -3,49 +3,62 @@ defmodule Plumbline.Evidence do
 
   alias Plumbline.Catalog
   alias Plumbline.Contract.{Observation, Spec}
+  alias Plumbline.Digest
   alias Plumbline.Lock
   alias Plumbline.Plan
   alias Plumbline.Standards
 
-  @inputs ~w(mix.exs mix.lock .*.exs config/**/* lib/**/* priv/**/* test/**/* maintainer/lib/**/* guides/**/* examples/**/* docs/components/**/* *.md)
+  @inputs ~w(mix.exs .*.exs config/**/* lib/**/* priv/**/* test/**/* guides/**/* examples/**/* docs/components/**/* *.md)
   @results "cover/plumbline-run.json"
   @version 3
   @package_version Mix.Project.config()[:version]
 
-  @doc "Digest the assessed project files independently of the toolchain and lock."
-  @spec snapshot() :: String.t()
-  def snapshot, do: digest(files([]))
+  @type manifest :: %{
+          files: [{Path.t(), binary()}],
+          env: [{String.t(), String.t()}],
+          complete?: boolean()
+        }
 
-  @doc "Digest a value without depending on map insertion order."
-  @spec digest(term()) :: String.t()
-  def digest(value) do
-    value
-    |> :erlang.term_to_binary([:deterministic])
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16()
+  @doc "Collect the same project and plugin inputs for CI, Tune and defect challenges."
+  @spec manifest(Plan.t()) :: manifest()
+  def manifest(plan) do
+    declared = for {_, _, %Spec{inputs: inputs}} <- plan, do: inputs
+    inputs = declared |> Enum.filter(&is_list/1) |> List.flatten() |> Enum.uniq()
+    {env, paths} = Enum.split_with(inputs, &match?({:env, _}, &1))
+    values = for {:env, name} <- env, do: {name, Digest.hash(System.get_env(name))}
+    %{files: files(paths), env: Enum.sort(values), complete?: :unknown not in declared}
+  end
+
+  @doc "Digest the current inputs independently of the toolchain and lock."
+  @spec snapshot(manifest()) :: String.t()
+  def snapshot(inputs \\ manifest(Plan.current())), do: Digest.hash(inputs)
+
+  @doc "Discard results if the checks, assessed inputs or approved lock changed during a run."
+  @spec verify!(Plan.t(), manifest(), Lock.t() | nil, (-> Plan.t())) :: :ok
+  def verify!(plan, inputs, lock, resolve \\ &Plan.current/0) do
+    if resolve.() != plan or manifest(plan) != inputs or Lock.read() != lock,
+      do: Mix.raise("Inputs changed during assessment. Discarded the measurements.")
+
+    :ok
   end
 
   @doc "Identify the effective checks, their implementations and declared inputs."
   @spec fingerprint(Plan.t()) :: String.t() | nil
-  def fingerprint(plan) do
-    declared = for {_, _, %Spec{inputs: inputs}} <- plan, do: inputs
+  def fingerprint(plan), do: fingerprint(plan, manifest(plan))
 
-    if :unknown in declared do
-      Mix.shell().error("Cannot reuse results. A plugin could not determine its inputs.")
-      nil
-    else
-      inputs = declared |> Enum.reject(&(&1 == :project)) |> List.flatten() |> Enum.uniq()
-      {env, paths} = Enum.split_with(inputs, &match?({:env, _}, &1))
-      values = for {:env, name} <- env, do: {name, System.get_env(name)}
-      files = files(paths)
+  @doc "Bind the resolved checks to one captured set of inputs."
+  @spec fingerprint(Plan.t(), manifest()) :: String.t() | nil
+  def fingerprint(_, %{complete?: false}) do
+    Mix.shell().error("Cannot reuse results. A plugin could not determine its inputs.")
+    nil
+  end
 
-      data =
-        {@version, @package_version, Mix.env(), Mix.target(), System.version(),
-         System.otp_release(), Mix.Project.config()[:app], Standards.ordered(),
-         Catalog.revisions(plan), plan, files, values}
-
-      digest(data)
-    end
+  def fingerprint(plan, inputs) do
+    Digest.hash(
+      {@version, @package_version, Mix.env(), Mix.target(), System.version(),
+       System.otp_release(), Mix.Project.config()[:app], Standards.ordered(),
+       Catalog.revisions(plan), plan, inputs}
+    )
   end
 
   # Lock decisions and generated reports do not change the inputs to a run.
@@ -56,6 +69,14 @@ defmodule Plumbline.Evidence do
       path == Lock.path() or
         path in ~w(test/contracts/coverage.json test/contracts/coverage.static.json)
 
+  defp mix_files do
+    config = Mix.Project.config()
+    roots = [config[:erlc_include_path] | config[:elixirc_paths] ++ config[:erlc_paths]]
+    sources = Mix.Utils.extract_files(roots, ~w(ex exs erl hrl xrl yrl))
+    tests = Mix.Utils.extract_files(List.wrap(config[:test_paths]), "*")
+    [config[:lockfile], config[:config_path] | sources ++ tests]
+  end
+
   defp files(paths) do
     inputs = paths ++ Enum.map(@inputs, &{:glob, &1})
 
@@ -65,14 +86,20 @@ defmodule Plumbline.Evidence do
         {:glob, pattern} -> Path.wildcard(pattern, match_dot: true)
       end)
 
-    unique = paths |> Enum.map(&Path.expand/1) |> Enum.uniq() |> Enum.sort()
+    root = File.cwd!()
+    priv = Path.relative_to(Application.app_dir(:plumbline, "priv"), root, force: true)
 
-    for file <- unique,
-        path = Path.relative_to_cwd(file),
-        not generated?(path),
-        File.regular?(path) do
-      {path, :crypto.hash(:sha256, File.read!(path))}
+    unique =
+      (paths ++ mix_files())
+      |> Enum.map(&Path.relative_to(&1, root, force: true))
+      |> Enum.uniq()
+
+    # The same packaged inputs live in different build paths in dev and test.
+    for path <- unique, not generated?(path), File.regular?(path) do
+      name = String.replace_prefix(path, priv <> "/", "$plumbline/priv/")
+      {name, :crypto.hash(:sha256, File.read!(path))}
     end
+    |> Enum.sort()
   end
 
   @doc "Record the measurements of this run, including failed checks."

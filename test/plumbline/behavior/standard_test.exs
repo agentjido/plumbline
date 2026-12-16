@@ -37,7 +37,9 @@ defmodule Plumbline.Behavior.StandardTest do
     assert {:obligations, _, %{args: ["plumbline.step", "obligations", "[]"]}} =
              List.keyfind(plan, :obligations, 0)
 
-    assert %Standard{steps: [_, _, declarations, proofs]} = Standard.for_project(plan)
+    %Standard{steps: steps} = Standard.for_project(plan)
+    declarations = Enum.find(steps, &(&1.id == :obligations))
+    proofs = Enum.find(steps, &(&1.id == :obligation_tests))
     assert declarations.required == ["lookup.I1"]
     assert proofs.required == ~w(lookup.I1/map lookup.I1/struct)
 
@@ -186,6 +188,7 @@ defmodule Plumbline.Behavior.StandardTest do
   @tag obligation: "plumbline.tune.I1", scenario: "fixture_change"
   test "editing the approved fixtures invalidates comparisons and prevents completion" do
     rows = [event("map"), event("struct")]
+    File.write!(".formatter.exs", "[]")
     File.write!("test/plumbline/behavior/fixture.json", "{}")
     digest = Behavior.contracts(nil).digest
 
@@ -251,6 +254,12 @@ defmodule Plumbline.Behavior.StandardTest do
     fn
       "mix", ["credo" | _], _ ->
         {~s({"issues":[]}), 0}
+
+      "mix", ["plumbline.coverage", "90", "--detail"], _ ->
+        {~s(PLUMBLINE_COVERAGE {"total":10,"covered":10}\n| 100.00% | Total |\n), 0}
+
+      "mix", [task | _], _ when task in ~w(compile format xref doctor dialyzer) ->
+        {"", 0}
 
       "mix", ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All" | paths], _ ->
         assert paths in [[], [@file_name], ["test/contracts", @file_name]]

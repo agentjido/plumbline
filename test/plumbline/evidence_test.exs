@@ -2,6 +2,7 @@ defmodule Plumbline.EvidenceTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
 
+  alias Plumbline.Digest
   alias Plumbline.Evidence
   alias Plumbline.Plan
 
@@ -17,6 +18,40 @@ defmodule Plumbline.EvidenceTest do
     :ok
   end
 
+  test "Mix source roots affect snapshots and reuse even outside the formatter inputs" do
+    File.write!("mix.exs", """
+    defmodule EvidenceFixture.MixProject do
+      use Mix.Project
+      def project do
+        [app: :evidence_fixture, version: "0.1.0", elixirc_paths: ["lib", "maintainer"],
+         test_paths: ["spec"], lockfile: "custom.lock"]
+      end
+    end
+    """)
+
+    Mix.Project.in_project(:evidence_fixture, ".", fn _ ->
+      plan = Plan.current()
+      initial = Evidence.manifest(plan)
+      assert initial.complete?
+      assert Evidence.snapshot(initial) == Evidence.snapshot()
+
+      for path <-
+            ~w(maintainer/llm_db/normalize.ex src/probe.erl spec/support/data.json custom.lock) do
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, "first")
+        added = Evidence.manifest(plan)
+        assert List.keymember?(added.files, path, 0)
+        refute Evidence.snapshot(initial) == Evidence.snapshot(added)
+        refute Evidence.fingerprint(plan, initial) == Evidence.fingerprint(plan, added)
+        File.write!(path, "second")
+        refute Evidence.snapshot(added) == Evidence.snapshot()
+        refute Evidence.fingerprint(plan, added) == Evidence.fingerprint(plan)
+        File.rm!(path)
+        assert initial == Evidence.manifest(plan)
+      end
+    end)
+  end
+
   test "changes to formatter inputs outside standard directories block proposals" do
     record()
     File.write!("sample.exs", "x=1\n")
@@ -25,6 +60,42 @@ defmodule Plumbline.EvidenceTest do
     assert Plumbline.report().state == :measured
     File.rm!("sample.exs")
     assert_stale()
+  end
+
+  test "CI discards an assessment if the formatter discovers a new file" do
+    File.write!(".formatter.exs", ~s([inputs: ["*.exs"]]))
+
+    capture_io(fn ->
+      assert_raise Mix.Error, ~r/Inputs changed/, fn ->
+        Plumbline.Runner.run(fn _, _, _ ->
+          File.touch!("new.exs")
+          {"| 96.25% | Total |", 0}
+        end)
+      end
+    end)
+
+    refute File.exists?("cover/plumbline-run.json")
+  end
+
+  test "changed file content and lock changes both invalidate a fixed plan" do
+    plan = Plan.current()
+    File.mkdir_p!("test/plumbline")
+
+    for {path, text} <- [
+          {"sample.exs", "x = 2\n"},
+          {"test/plumbline/standard.lock", "plumbline 1\nthrough build\n"}
+        ] do
+      capture_io(fn ->
+        assert_raise Mix.Error, ~r/Inputs changed/, fn ->
+          Plumbline.Runner.run(plan, fn _, _, _ ->
+            File.write!(path, text)
+            {"| 96.25% | Total |", 0}
+          end)
+        end
+      end)
+
+      refute File.exists?("cover/plumbline-run.json")
+    end
   end
 
   test "literal word lists use Elixir string escapes and modifiers" do
@@ -60,7 +131,9 @@ defmodule Plumbline.EvidenceTest do
     """)
 
     assert capture_io(:stderr, fn ->
-             key = Evidence.fingerprint(Plan.current())
+             plan = Plan.current()
+             refute Evidence.manifest(plan).complete?
+             key = Evidence.fingerprint(plan)
              Evidence.save(key, Plumbline.EvidenceHelper.results(Plan.current(), [], 96.0))
              assert_stale()
            end) =~ "Cannot reuse results"
@@ -143,9 +216,11 @@ defmodule Plumbline.EvidenceTest do
     plan = Plan.current()
     File.mkdir_p!("docs")
     key = Evidence.fingerprint(plan)
+    snapshot = Evidence.snapshot()
     File.write!("docs/quality-ladder.md", "first")
     initial = Evidence.fingerprint(plan)
     refute key == initial
+    refute snapshot == Evidence.snapshot()
     File.write!("docs/quality-ladder.md", "second")
     refute initial == Evidence.fingerprint(plan)
     File.rm!("docs/quality-ladder.md")
@@ -153,6 +228,7 @@ defmodule Plumbline.EvidenceTest do
     File.touch!("files[1]")
     changed = Evidence.fingerprint(plan)
     refute key == changed
+    refute snapshot == Evidence.snapshot()
     File.touch!("files1")
     assert changed == Evidence.fingerprint(plan)
     previous = System.get_env("PLUMBLINE_TEST_MODE")
@@ -163,8 +239,12 @@ defmodule Plumbline.EvidenceTest do
         else: System.delete_env("PLUMBLINE_TEST_MODE")
     end)
 
+    snapshot = Evidence.snapshot()
     System.put_env("PLUMBLINE_TEST_MODE", "different-#{changed}")
     refute changed == Evidence.fingerprint(plan)
+    refute snapshot == Evidence.snapshot()
+    assert [{"PLUMBLINE_TEST_MODE", value}] = Evidence.manifest(plan).env
+    assert value == Digest.hash("different-#{changed}")
   end
 
   test "saved results contain one valid observation per planned check" do
@@ -215,6 +295,10 @@ defmodule Plumbline.EvidenceTest do
     File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough build\n")
     assert Evidence.snapshot() == initial
     File.write!("cover/plumbline.txt", "99.95%")
+    File.mkdir_p!("test/contracts")
+    File.touch!("test/contracts/coverage.json")
+    File.touch!("test/contracts/coverage.static.json")
+    assert Evidence.snapshot() == initial
     assert %{state: :measured, protected: :build, coverage: 96.0} = Plumbline.report()
     File.write!("mix.lock", "changed")
     assert_stale()

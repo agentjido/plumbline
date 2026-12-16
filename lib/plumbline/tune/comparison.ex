@@ -1,8 +1,8 @@
 defmodule Plumbline.Tune.Comparison do
   @moduledoc "Compare explicit reports in memory. A changed test can itself be the subject of a challenge."
 
-  @identity ~w(id order dimension metric unit direction target required preserve)
-  @inputs ~w(project policy toolchain fixtures challenge)
+  @identity ~w(id dimension metric unit direction target required preserve policy)
+  @common ~w(project policy toolchain)
   @excluded ~w(excluded skip)
 
   @doc "Attach current minus baseline and identity changes where the measurements agree on scope."
@@ -14,7 +14,7 @@ defmodule Plumbline.Tune.Comparison do
   def compare(
         report,
         %{
-          "schema_version" => 1,
+          "schema_version" => 2,
           "snapshot" => snapshot,
           "inputs" => inputs,
           "objectives" => [_ | _] = rows
@@ -24,24 +24,24 @@ defmodule Plumbline.Tune.Comparison do
     unless Enum.all?(rows, &match?(%{"id" => id} when is_binary(id), &1)), do: invalid!()
     previous = Map.new(rows, &{&1["id"], &1})
     if map_size(previous) != length(rows), do: Mix.raise("Duplicate baseline objectives.")
-    changed = for key <- @inputs, report["inputs"][key] != inputs[key], do: key
-
-    changes =
-      if baseline["standard"] == report["standard"], do: changed, else: ["standard" | changed]
-
     verifiers = inputs["verifiers"] != report["inputs"]["verifiers"]
 
     objectives =
       for row <- report["objectives"] do
+        changes = changed(row["id"], report["inputs"], inputs)
+
         row
-        |> compare_row(previous[row["id"]], changes, verifiers, snapshot == report["snapshot"])
+        |> compare_row(previous[row["id"]], changes, snapshot == report["snapshot"])
         |> preserve()
       end
 
-    comparable = Enum.all?(objectives, &(&1["incomparable"] == []))
+    removed = removed(report, baseline)
+
+    comparable = removed == [] and Enum.all?(objectives, &(&1["incomparable"] == []))
 
     comparison = %{
       "baseline" => snapshot,
+      "removed" => removed,
       "verifiers_changed" => verifiers,
       "status" => if(comparable, do: "comparable", else: "incomparable")
     }
@@ -49,18 +49,43 @@ defmodule Plumbline.Tune.Comparison do
     Map.merge(report, %{"objectives" => objectives, "comparison" => comparison})
   end
 
-  def compare(_, _), do: Mix.raise("Expected a version 1 Plumbline baseline report.")
+  def compare(_, _), do: Mix.raise("Expected a version 2 Plumbline baseline report.")
 
-  defp compare_row(row, nil, _, _, _), do: Map.put(row, "incomparable", ["missing_step"])
+  defp removed(report, baseline) do
+    if Map.take(report, ~w(scope through)) == Map.take(baseline, ~w(scope through)),
+      do: ids(baseline["objectives"]) -- ids(report["objectives"]),
+      else: []
+  end
 
-  defp compare_row(row, previous, changes, verifiers, same_snapshot) do
+  defp changed(id, current, previous) do
+    keys = @common ++ fixed(id)
+
+    if current["tracked"] == true and previous["tracked"] == true do
+      for key <- keys, current[key] != previous[key], do: key
+    else
+      ["unknown_inputs"]
+    end
+  end
+
+  defp fixed("defect_detection"), do: ~w(implementation specification fixtures challenge)
+  defp fixed("obligations"), do: ~w(specification)
+
+  defp fixed(id) when id in ~w(tests coverage obligation_tests api covenant examples performance),
+    do: ~w(specification fixtures verifiers)
+
+  defp fixed(_), do: []
+
+  defp compare_row(row, nil, _, _), do: Map.put(row, "incomparable", ["missing_step"])
+
+  defp compare_row(row, previous, changes, same_snapshot) do
     old = previous["evidence"]
     new = row["evidence"]
     validate!(previous, old)
-    reasons = changes ++ differences(row, previous, verifiers)
+    reasons = changes ++ differences(row, previous)
 
     conflict =
-      same_snapshot and changes == [] and not verifiers and outcome(row) != outcome(previous)
+      same_snapshot and changes == [] and row["policy"] == previous["policy"] and
+        outcome(row) != outcome(previous)
 
     row
     |> Map.put("cases", case_changes(row, previous))
@@ -119,10 +144,9 @@ defmodule Plumbline.Tune.Comparison do
   @spec invalid!() :: no_return()
   defp invalid!, do: Mix.raise("Invalid baseline evidence.")
 
-  defp differences(row, previous, verifiers) do
+  defp differences(row, previous) do
     checks = [
       {"objective", Map.take(row, @identity) != Map.take(previous, @identity)},
-      {"verifiers", verifiers and row["id"] in ~w(tests obligation_tests)},
       {"inventory", row["inventory"] != previous["inventory"]},
       {"exclusions", excluded(row) != excluded(previous)},
       {"incomplete",

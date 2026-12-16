@@ -20,11 +20,11 @@ The package supplies the behavior that its users depend on. Compile the
 project first. Keep the reports outside the checkout.
 
 ```sh
-export MIX_ENV=test
 mix compile
-mix plumbline.tune --agent > /tmp/before.json
+mix plumbline.tune --agent --through readable > /tmp/before.json
 # Edit the candidate. Run the same checks against the saved report.
-mix plumbline.tune --agent --against /tmp/before.json
+mix plumbline.tune --agent --through readable --against /tmp/before.json
+mix plumbline.tune --agent > /tmp/full.json
 ```
 
 Read the JSON fields `status`, `current`, `target`, `gap`, and `delta` on each
@@ -32,15 +32,23 @@ objective. A delta is the current value minus the baseline. A null delta means
 there is no valid comparison. The command gives evidence and leaves the choice
 of changes to the agent. It does not write a baseline or approve a lock.
 
-Use `--only tests` to save or compare the full test inventory. Other steps are
-`credo`, `obligations`, and `obligation_tests`. A focused run has
-`complete: null`. For `defect_detection`, supply the current result from the
-[visible lookup challenge](experiments/llmdb_lookup.exs) with `--challenge PATH`.
+Tune uses the resolved CI plan. Only a full run can return `complete: true`.
+Use `--through readable` for Build, Readable, the test suite and independent
+checks. Read `target_met` for this scope. Use `--only STEP` for a single
+measurement, such as `credo`, `plumbline_credo`, `coverage`, `obligations` or
+`obligation_tests`. Use `--only tests` for the full test inventory. Both
+restricted scopes leave `complete` null. Keep the same Mix environment for
+the baseline and the candidate. Schema 2 reports use one JSON document on
+stdout. Child command logs go to stderr.
+
 With `--against`, read `preservation` separately from the absolute target.
 A new Credo finding fails `no_new_findings` even if the total decreases.
 For `passing_cases`, inspect `cases.transitions` to see which cases changed.
-An incompatible comparison gives no credit. Run `mix plumbline.ci` separately
-to enforce the approved requirements.
+Each objective lists incompatible inputs. A change to a test helper can
+still give a Credo delta. A change to an assertion can still give a detection
+delta when the implementation, requirement, fixtures and challenge stay
+fixed. Review `policy_changes`, `api` and `behavior` separately. Run
+`mix plumbline.ci` to enforce the approved requirements.
 
 ## Define required behavior
 
@@ -117,8 +125,50 @@ complete or that a test checks every part of the promise.
 
 Plumbline uses its own [local standard](test/plumbline/standard.exs) and
 [tagged tests](test/plumbline/behavior/standard_test.exs).
-See the [LLMDB examples](experiments/behavior_examples) for four executable
-cases and the [replay results](PLUMBLINE_PLAN.md#replay-the-missed-cases).
+
+## Defect detection
+
+A trusted external runner can test one known defect. Keep the expected
+identity and project-relative paths in `test/fixtures/defect.json`.
+
+```json
+{
+  "defect": "demo.accepts_alias",
+  "obligation": "demo.lookup.I1",
+  "proof": "test/contracts/proofs/lookup_contract_test.exs",
+  "test_id": "DemoTest.test lookup",
+  "expected_failure": "assert :not_found = Demo.lookup(:short)",
+  "transformation": {"file": "lib/demo.ex", "from": ":exact", "to": ":alias"},
+  "script": "test/fixtures/demo.exs",
+  "fixture": "test/support/demo/contract_fixture.ex",
+  "declaration": "test/contracts/demo/lookup.obligations.md"
+}
+```
+
+Run the proof on clean code and on a copy with the defect. Report
+`detected` only for the expected assertion failure after a clean pass.
+Use `survived` if the confirmed defect passes the proof. Otherwise use
+`unverified`.
+
+Pass the runner's JSON file to
+`mix plumbline.tune --agent --only defect_detection --challenge PATH`.
+Copy the reference fields into the report. For a native case include
+`scenario` in both files. Include the following evidence.
+
+- Supply `snapshot` from `Plumbline.Evidence.snapshot/0`. Use uppercase SHA-256
+  digests of the script, fixture and declaration as `challenge_digest`,
+  `fixture_digest` and `obligation_revision`.
+- Supply `calibration: false`, `baseline: "pass"`, `applications: 1` and
+  `defect_confirmed: true`. Include a nonempty `reason` and the `result`.
+- For `detected`, use `variant` with `status: "fail"`, `failure: "assertion"`
+  and `assertion` equal to the expected failure. For `survived`, use
+  `{"status":"pass"}` for the variant.
+
+Save the report outside the measured inputs. Tune runs the clean proofs and
+checks the binding, source edit and supplied evidence. The external runner
+must independently confirm the defect. Tune never runs a script named by a
+report. A report cannot grant CI approval. See the
+[executable examples](test/plumbline/defect_challenge_test.exs).
 
 ## Check a package
 
@@ -565,7 +615,8 @@ the file unchanged.
 **For an existing root lock**, move `plumbline.lock` to
 `test/plumbline/standard.lock` before running Plumbline. If both files
 exist, compare them and keep the approved protection at the new path.
-The file format stays the same. Existing API tests can stay in place.
+Version 1 locks keep their original scope. Preview the version 2 changes
+with `mix plumbline.lock`. Existing API tests can stay in place.
 
 A proposal can protect any standard from the approved one through the
 measured one. It must improve protection. On a first run, failures above
@@ -573,14 +624,23 @@ the measured standard can cause CI to exit 1 and still permit a proposal.
 Stale results, a regression, a failed API or behavior contract, or a
 failed standalone check block proposals.
 
-For example, a package that meets `type_checked` with 94.90% coverage
-and no API or behavior contracts gets this proposal.
+For a package that meets `type_checked` with 94.90% coverage, the first
+three lines of a proposal are
 
 ```text
-plumbline 1
+plumbline 2
 through type_checked
 coverage 94
 ```
+
+The remaining lines identify the protections for review.
+
+- A `check` line records the task and a digest of its resolved command,
+  environment settings and policy. This includes enabled standalone checks.
+- An `obligation` line identifies a required ID. With obligations enabled, a
+  `contract` line protects each Covenant declaration and proof file under
+  `test/contracts/`. A changed proof requires review even if every test passes.
+- The `api` and `behavior` lines protect the groups of files described below.
 
 The first line identifies the file format. The second line names the last
 required standard. Starting with `tested`, the lock also protects coverage
@@ -608,7 +668,7 @@ For a planned API change, a maintainer must review the test diff and the new
 digest in `Plumbline.report().api.digest` before updating the trusted baseline.
 
 The `behavior` line protects `test/plumbline/standard.exs` and every file in
-`test/plumbline/behavior/`. It excludes the lock itself. Both contracts still
+`test/plumbline/behavior/` and `test/plumbline/fixtures/`. It excludes the lock itself. Both contracts still
 require passing tests. The lock command cannot approve a changed contract.
 
 ### Elixir API
@@ -661,8 +721,11 @@ The fingerprint covers the project, Mix environment and target, the Elixir,
 OTP and Plumbline versions, ordered standards, effective settings, provider
 and rule revisions and project files.
 The common file set includes `mix.exs`, `mix.lock`, root `.*.exs` and Markdown
-files, and files under `config`, `lib`, `priv`, `test`, `maintainer/lib`, `guides`,
-`examples` and `docs/components`. Plumbline excludes `cover/`, the accepted
+files, and files under `config`, `lib`, `priv`, `test`, `guides`, `examples` and
+`docs/components`. It also covers the Mix source, include and test paths,
+such as a package’s `maintainer/` directory. CI and Tune resolve the inputs
+again before accepting results. If files, settings or the lock changed during
+the run, repeat the measurement on stable inputs. Plumbline excludes `cover/`, the accepted
 lock and generated contract coverage reports.
 
 The formatter adds its literal inputs, exclusions and subdirectories. The
@@ -673,8 +736,8 @@ files, patterns or environment variables. If inputs cannot be determined,
 fresh checks can run but saved results stay stale.
 
 After changes to inputs or the evidence format, run `mix plumbline.ci`.
-Old, incomplete, invalid and stale results cannot support a proposal. The
-accepted `plumbline 1` lock format stays the same. The full run stores its
+Old, incomplete, invalid and stale results cannot support a proposal.
+The full run stores its
 coverage total in the same JSON file as the other observations. When the
 inputs change, the Elixir report can show `previous_coverage` for reference.
 Current `coverage` stays `nil`. Human output marks the old value as `stale`.

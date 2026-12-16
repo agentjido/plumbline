@@ -35,6 +35,7 @@ defmodule Plumbline.Ladder do
     steps = Enum.map(Standards.ordered(), &assess_standard(&1, state, inputs))
     measured = measured(steps, nil)
     {advisories, required} = Enum.split_with(failed, &Standards.advisory?(&1, protected))
+    changes = Lock.changes(lock, Lock.policy(plan, protected))
 
     statuses =
       for {key, _} <- Standards.practices() do
@@ -45,7 +46,7 @@ defmodule Plumbline.Ladder do
     behavior = Map.put(behavior, :result, result(Keyword.fetch!(statuses, :obligations)))
 
     failures =
-      protect(required, state, protected, measured) ++
+      protect(required, state, protected, measured, changes) ++
         contract_failures(api, state, "api.lock", "api") ++
         contract_failures(behavior, state, "behavior.lock", "obligations")
 
@@ -58,6 +59,8 @@ defmodule Plumbline.Ladder do
       measured: measured,
       standards: steps,
       observations: observations,
+      lock: lock,
+      policy_changes: changes,
       floor: lock[:floor],
       protected: protected,
       failures: failures,
@@ -82,7 +85,10 @@ defmodule Plumbline.Ladder do
 
   defp contract_failures(_, _, _, _), do: []
 
-  defp gap(key, entry, result, floor) do
+  @doc "Return the provider's policy gap or a missing mandatory check."
+  @spec gap(atom(), {String.t(), Spec.t() | nil} | nil, map() | nil, number() | nil) ::
+          String.t() | nil
+  def gap(key, entry, result, floor) do
     provider = Catalog.provider(key)
 
     reason =
@@ -111,9 +117,9 @@ defmodule Plumbline.Ladder do
 
   defp assess_standard(entry, _, _), do: {entry.id, entry.title, :unknown}
 
-  defp protect(failed, :measured, protected, measured) do
-    if Standards.covers?(measured, protected), do: failed, else: failed ++ ["standard.lock"]
+  defp protect(failed, state, protected, measured, changes) do
+    if changes != [] or (state == :measured and not Standards.covers?(measured, protected)),
+      do: failed ++ ["standard.lock"],
+      else: failed
   end
-
-  defp protect(failed, _, _, _), do: failed
 end

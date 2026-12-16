@@ -15,22 +15,21 @@ Plumbline owns the versioned standard, the order of improvements, and the compar
 with accepted results. Each plugin supplies a check. The Elixir skill can help an agent
 choose and implement a remedy. A developer can use the package without the skill.
 
-## Measure the LLMDB pilot
+## Measure the project standard
 
-[`Plumbline.Standard`](../lib/plumbline/standard.ex) contains ordered step
-structs. Each step defines one target and unit. The pilot measures test
-failures, Credo findings, declaration issues, and obligations without a
-passing proof. The optional lookup challenge measures one detected defect.
-The pilot has no levels or combined score.
+[`Plumbline.Standard`](../lib/plumbline/standard.ex) derives ordered objectives
+from the resolved CI plan. Each objective has one target and unit. A full
+run measures the entire plan. `--through readable` retains the independent
+checks and suite. `--only credo` limits the measurement to the host Credo
+command. Only the full report can claim completion.
 
 Run `mix plumbline.tune --agent` in the consumer. Check that an unchanged
-run repeats the measurements. Remove the exact lookup assertion in a
+run repeats the measurements. Remove the assertion that detects the defect in a
 disposable copy and rerun the visible challenge. The proof must still pass
 on clean code. Detection must fall from one to zero. A missing or stale
-challenge must give an unverified result. See the [pilot procedure](../PLUMBLINE_PLAN.md#3-build-only-what-the-pilot-needs).
+challenge must give an unverified result. See the [challenge procedure](../README.md#defect-detection).
 
-These observations are separate from CI. They cannot change approved
-requirements. Only a maintainer can approve a change to intended behavior.
+Tune uses the CI policy and leaves the saved CI measurements intact. Only a maintainer can approve a change to intended behavior.
 
 ## Ordered CI standards
 
@@ -41,7 +40,7 @@ Inserting one before a protected standard adds a requirement on upgrade.
 Review that change when you change the package version.
 
 Plumbline is the first consumer. Install it in an empty Mix project as a second check.
-Use LLMDB for the next package trial after the self-check works.
+Use a separate consumer package for the next trial.
 
 | Standard | Evidence | What to try next |
 | --- | --- | --- |
@@ -70,7 +69,7 @@ can supply a specific repair. A plugin cannot assign itself to a standard.
 - **Readable** requires strict project Credo. The [local pack](credo.md#local-rules)
   and installed packs share one `plumbline_credo` run. A failed enabled pass loses
   Readable. Disabling the Plumbline step alone does not invalidate Readable.
-  The lock records the level and does not pin a list of individual rules.
+  A version 2 lock protects the enabled rule selection.
 - **Tested** uses the largest of 90%, the configured threshold and the
   protected floor. Only the total from this run counts.
 - **Documented** uses the selected Doctor policy. Module actions, package

@@ -29,7 +29,7 @@ defmodule Plumbline do
 
   @doc "Measure all enabled checks. Return blocking failures and advisory findings separately."
   @spec ci() :: Ladder.report()
-  def ci, do: Runner.run(Plan.current(), &System.cmd/3)
+  def ci, do: Runner.run(&System.cmd/3)
 
   @doc "Preview available protection and up to five repairs in priority order."
   @spec climb() :: String.t()

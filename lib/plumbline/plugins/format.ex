@@ -3,6 +3,7 @@ defmodule Plumbline.Plugins.Format do
   @behaviour Plumbline.Plugin
 
   alias Plumbline.Contract.{Context, Spec}
+  alias Plumbline.Digest
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
@@ -10,7 +11,11 @@ defmodule Plumbline.Plugins.Format do
     Keyword.validate!(opts, [])
 
     inputs = collect([Path.expand(".formatter.exs")], %{})
-    {:ok, %{Spec.command(check()) | inputs: inputs}}
+
+    files =
+      for {:path, path} <- List.wrap(inputs), Path.basename(path) == ".formatter.exs", do: path
+
+    {:ok, %{Spec.command(check()) | inputs: inputs, settings: %{config: Digest.files(files)}}}
   end
 
   @impl true
