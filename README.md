@@ -12,6 +12,33 @@ change and what to enforce in CI.
 [Install from GitHub](#install-from-github) · [Quality steps](#quality-steps) ·
 [Protect a public API](#mark-a-public-api) · [Configure checks](#override-defaults)
 
+## Measure an agent change
+
+The [LLMDB pilot](PLUMBLINE_PLAN.md#3-build-only-what-the-pilot-needs) uses
+an ordered [Elixir standard](lib/plumbline/standard.ex). Run it in a disposable
+consumer checkout. Compile the project first. Keep both reports outside the
+checkout.
+
+```sh
+export MIX_ENV=test
+mix compile
+mix plumbline.tune --agent > /tmp/before.json
+# Edit the candidate. Run the same checks against the saved report.
+mix plumbline.tune --agent --against /tmp/before.json
+```
+
+Read the JSON fields `status`, `current`, `target`, `gap`, and `delta` on each
+objective. A delta is the current value minus the baseline. A null delta means
+there is no valid comparison. The command gives evidence and leaves the choice
+of changes to the agent. It does not write a baseline or approve a lock.
+
+Use `--only tests` to save or compare the full test inventory. Other steps are
+`credo`, `obligations`, and `obligation_tests`. A focused run has
+`complete: null`. For `defect_detection`, supply the current result from the
+[visible lookup challenge](experiments/llmdb_lookup.exs) with `--challenge PATH`.
+The pilot measures only these objectives. Run `mix plumbline.ci` separately
+to check the project's approved requirements.
+
 ## Check a package
 
 Run this in the project root, including when you have uncommitted edits.

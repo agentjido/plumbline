@@ -15,7 +15,24 @@ Plumbline owns the versioned standard, the order of improvements, and the compar
 with accepted results. Each plugin supplies a check. The Elixir skill can help an agent
 choose and implement a remedy. A developer can use the package without the skill.
 
-## Ordered standards
+## Measure the LLMDB pilot
+
+[`Plumbline.Standard`](../lib/plumbline/standard.ex) contains ordered step
+structs. Each step defines one target and unit. The pilot measures test
+failures, Credo findings, declaration issues, and obligations without a
+passing proof. The optional lookup challenge measures one detected defect.
+The pilot has no levels or combined score.
+
+Run `mix plumbline.tune --agent` in the consumer. Check that an unchanged
+run repeats the measurements. Remove the exact lookup assertion in a
+disposable copy and rerun the visible challenge. The proof must still pass
+on clean code. Detection must fall from one to zero. A missing or stale
+challenge must give an unverified result. See the [pilot procedure](../PLUMBLINE_PLAN.md#3-build-only-what-the-pilot-needs).
+
+These observations are separate from CI. They cannot change approved
+requirements. Only a maintainer can approve a change to intended behavior.
+
+## Ordered CI standards
 
 [Plumbline.Standards](../lib/plumbline/standards.ex) defines the sequence.
 The position of an entry determines the order of work. Its name identifies

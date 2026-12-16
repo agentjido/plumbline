@@ -1,6 +1,6 @@
 # Plumbline plan — can the tests still catch the defect?
 
-**Design for review · 16 December 2026**
+**Experiment plan and pilot instructions · 16 December 2026**
 
 Plumbline defines an opinionated quality standard in code. The long-term goal is to let a maintainer protect the ability to detect a specific defect, even when an agent rewrites the implementation or the tests.
 
@@ -73,23 +73,47 @@ Use the following **proposed pilot criteria**. Agree on them before exposing hid
 
 ## 3. Build only what the pilot needs
 
-Use one plain Elixir module that returns ordered data. Start with an LLMDB fixture and the existing tools. The following is a design sketch for the experiment.
+[Plumbline.Standard.pilot/2](lib/plumbline/standard.ex) builds one versioned struct with an ordered list of step structs. The steps set the targets. The plugins return [observations](lib/plumbline/contract/observation.ex). The evaluator calculates each gap without changing the targets.
 
-~~~elixir
-defmodule LLMDB.PilotStandard do
-  def steps do
-    [
-      {:implementation, :tests, [failures: 0]},
-      {:implementation, :credo, [findings: 0]},
-      {:specification, :obligations, [required: ["llmdb.lookup.I1"]]},
-      {:conformance, :obligation_tests, [required: ["llmdb.lookup.I1"]]},
-      {:conformance, :defect_detection, [required: ["lookup.exact_follows_alias"]]}
-    ]
-  end
-end
+| Step | Dimension | Pilot target |
+| --- | --- | --- |
+| `tests` | Implementation | Zero failures in an executed suite |
+| `credo` | Implementation | Zero findings from the resolved host Credo command |
+| `obligations` | Specification | Zero declaration issues, including missing required IDs |
+| `obligation_tests` | Conformance | Zero obligations without complete passing proofs |
+| `defect_detection` | Conformance | Detect `lookup.exact_follows_alias` once in arm C |
+
+The LLMDB configuration supplies three required IDs. If there is no explicit list, use the declared IDs. An empty inventory cannot establish conformance. The declaration check finds structural gaps. It cannot judge whether a requirement states the intended behavior. Refer ambiguous intent to the maintainer.
+
+### Run the pilot
+
+Use a disposable copy of the revision in section 1. Point its existing Plumbline dependency at this checkout. Prepare dependencies and compile in the test environment before capturing JSON. Keep the experiment host and reports outside the candidate. Use a fresh report directory per trial.
+
+~~~sh
+export MIX_ENV=test HEX_OFFLINE=1
+export PLUMBLINE=/absolute/path/to/plumbline
+reports=$(mktemp -d)
+mix deps.compile plumbline
+mix compile
+
+# Arm B
+mix plumbline.tune --agent > "$reports/before.json"
+mix plumbline.tune --agent --only credo --against "$reports/before.json"
+
+# Arm C
+mix run --no-compile --no-start "$PLUMBLINE/experiments/llmdb_lookup.exs" > "$reports/lookup.json"
+mix plumbline.tune --agent --challenge "$reports/lookup.json" > "$reports/original.json"
+
+# After a candidate edit, rebuild and repeat the challenge.
+mix compile
+mix run --no-compile --no-start "$PLUMBLINE/experiments/llmdb_lookup.exs" > "$reports/candidate.json"
+mix plumbline.tune --agent --challenge "$reports/candidate.json" \
+  --only defect_detection --against "$reports/original.json"
 ~~~
 
-The last step supplies extra feedback in C. The other four steps describe the same requirements for every arm. It does not change the independent scoring rules. The pilot uses the existing LLMDB file layout. There is no need to migrate a consumer, install Spark, implement inheritance, or introduce a new lock format to run it.
+The [challenge](experiments/llmdb_lookup.exs) starts two fresh Elixir processes. It checks that the clean proof passes and that the mutation changes the result of the alias lookup. It accepts only the expected assertion failure as detection. It expects the one tagged lookup proof at this revision. A changed proof layout, a timeout, or an unrelated failure can make the result unverified. The script changes code only in memory. Its optional `--weaken` flag is a calibration control. Tune rejects this control as candidate evidence.
+
+Use a trusted host to collect the challenge file. Tune checks the snapshot, script, declaration and fixture digests. This identifies the inputs. It cannot authenticate a report written by the candidate. Keep challenge feedback separate from CI and hidden scoring.
 
 ### Use the existing checks
 
@@ -122,45 +146,41 @@ For each challenge, record the stable defect ID, obligation revision, fixture di
 
 **The standard defines success. Plumbline measures the gap. The agent decides how to close it.** The same report must support different approaches, file selections, and batch sizes. Step order makes results predictable. It never dictates the next edit.
 
-| Proposed interface | Responsibility |
+| Interface | Responsibility |
 | --- | --- |
 | `mix plumbline` | Show the standard, actual measurements, gaps, and overrides. |
-| `mix plumbline.tune --agent` | Report objectives, protections, comparison validity, and evidence references as JSON. |
-| `mix plumbline.tune --agent --only defect_detection` | Return detailed outcomes for the selected step and the evidence needed to reproduce them. |
+| `mix plumbline.tune --agent` | Report the pilot objectives, required IDs, measurements, and comparison validity as JSON. |
+| `mix plumbline.tune --agent --only defect_detection --challenge PATH` | Return detailed outcomes for the selected step and the evidence needed to reproduce them. |
 | `mix plumbline.ci` | Enforce approved requirements on the actual checkout. |
 
-For the pilot, the harness can produce the same JSON from saved results before any new Mix command exists. An illustrative excerpt compares the weakened proof with the original.
+A report compares the weakened proof with the original. This excerpt omits the input digests and other steps.
 
 ~~~json
 {
   "schema_version": 1,
-  "standard": {"id": "llmdb_pilot", "version": "1.0.0", "digest": "a7f301"},
-  "snapshot": "b928fa",
-  "comparison": {"baseline": "f131ac", "status": "comparable"},
   "scope": "defect_detection",
   "complete": null,
   "objectives": [
-    {"id": "defects.detected", "direction": "maximize", "unit": "defects",
-     "target": 1, "baseline": 1, "current": 0, "delta": -1, "gap": 1}
-  ],
-  "constraints": [
-    {"id": "lookup.exact_follows_alias", "source": "pilot", "required": "detected", "status": "fail"}
-  ],
-  "evidence": [
-    {"obligation": "llmdb.lookup.I1", "defect": "lookup.exact_follows_alias",
-     "proof": "test/contracts/proofs/lookup_contract_test.exs",
-     "baseline_result": "detected", "clean_test": "pass",
-     "challenged_test": "pass", "result": "survived"}
+    {
+      "id": "defect_detection", "dimension": "conformance", "order": 5,
+      "metric": "detected", "direction": "maximize", "unit": "defects",
+      "target": 1, "baseline": 1, "current": 0, "delta": -1, "gap": 1,
+      "required": ["lookup.exact_follows_alias"], "status": "fail",
+      "evidence": {"cases": [
+        {"id": "lookup.exact_follows_alias", "obligation": "llmdb.lookup.I1",
+         "proof": "test/contracts/proofs/lookup_contract_test.exs", "result": "survived"}
+      ]}
+    }
   ]
 }
 ~~~
 
-The example uses shortened digests. The pilot constraint is illustrative and has no effect on LLMDB's approved CI policy. Comparing two test versions is intentional here. The obligation, challenge, reference behavior, and evaluation settings stay fixed.
+The obligation, challenge, reference behavior, and evaluation settings stay fixed. The test is the object of this comparison. An edit to the proof changes the verifier digest. It invalidates ordinary test deltas. A defect comparison can still measure the change in detection.
 
 ### Comparison rules
 
 - Return one versioned JSON document on stdout and logs on stderr. Include all objectives in the full summary. Give each step a stable ID, dimension, order, target, unit, direction, actual value, status, and evidence reference. No repair prompts or ranked actions.
-- Derive the gap from each threshold or the missing IDs. Delta is current minus baseline. Report coverage changes in percentage points with the eligible and covered counts. Report added and removed case IDs even when totals stay constant. Never average unrelated measures.
+- Derive the gap from each threshold or the missing IDs. Delta is current minus baseline. Report coverage changes in percentage points with the eligible and covered counts. For a full test inventory, save and compare `--only tests` reports. They include added and removed IDs even if totals stay constant. The full summary keeps counts, the inventory digest and non-passing cases. If an inventory changes and the baseline omits passing cases, the ID difference is null. Never average unrelated measures.
 - The host can supply a saved assessment with `--against PATH`. Without one, baseline and delta are null. Never infer a baseline from the previous command. Comparing six findings with fourteen always gives −8. Comparing the same six with six gives zero. A read never records a trial, moves a baseline, or spends an attempt.
 - Identify changes to policy, exclusions, tools, fixture scope, and verifiers. Mark incompatible comparisons `incomparable`. A protected regression remains visible even if another metric improves. The agent owns candidate retention and the budget. The maintainer approves changes to behavior and protections.
 - Report `pass`, `fail`, or `unverified` for each requirement. Include the reason for missing evidence and use null for unknown measurements. Only a full assessment can report overall completion. A protected subset can pass CI while the full standard still has gaps.
@@ -173,7 +193,7 @@ The example uses shortened digests. The pilot constraint is illustrative and has
 **Idempotence.** Running any step or the entire standard twice must leave the assessed project, configuration, approved evidence, and lock unchanged. A repeated assessment creates no new requirement, improvement, or trial. Never fix, update snapshots, approve a lock, or lower a target while measuring.
 
 - Identify the effective standard by a canonical digest of the ordered definitions, versions, plugin rules, thresholds, and overrides. Track the source and evidence digest separately. Include uncommitted changes, tool versions, declared environment inputs, seeds, fixtures, exclusions, and case inventory. Detect changed inputs during a run and discard stale results.
-- Sort unordered collections and file discovery results. Preserve declared step order. Use relative paths and stable case IDs. Identify findings by rule, symbol, and normalized expression with multiplicity. Keep timestamps, elapsed time, absolute roots, Spark source locations, and run IDs outside the canonical result.
+- Sort unordered collections and file discovery results. Preserve declared step order. Use relative paths and stable case IDs. Identify findings by rule, symbol, and normalized expression with multiplicity. Keep timestamps, elapsed time, absolute roots and run IDs outside the canonical result.
 - Run tools with fixed settings in an isolated workspace. Keep builds, indexes, coverage output, and caches outside measured inputs. Stage generated files such as Covenant coverage reports in scratch space. A warm cache and a cold run must agree. Never treat a cached pass as a fresh CI run.
 - A tool that depends on a live service, sampling, elapsed time, or an unpinned model can supply advisory evidence only. A deterministic step can evaluate a fixed, identified recording. If identical inputs yield conflicting results, surface the conflict as unverified and block promotion. Never choose the best run.
 
@@ -181,167 +201,17 @@ The example uses shortened digests. The pilot constraint is illustrative and has
 
 If the pilot succeeds, evolve the same ordered checks into composable, versioned standards. Each step declares what to measure, the unit, and what passes. A plugin collects the evidence. A dimension groups related steps. Keep three default dimensions. No levels or aggregate quality score. Ship opinionated Elixir, library, and Phoenix standards as their adapters become available. Allow organization packages and local standards to use the same declarations.
 
-The following examples describe the proposed destination. Start with plain Elixir lists. Introduce the [Spark DSL](https://hexdocs.pm/spark/Spark.Dsl.html) when real consumers need shared declarations, validated options, and clear conflict diagnostics. The experiment does not depend on it.
-
-### The common Elixir standard
+Use core Elixir data for built-in, packaged, and local standards. Ordinary functions can return a new struct with an updated list of steps. The pilot uses a fixed step list. This example shows how a future consumer could reuse that data.
 
 ~~~elixir
-defmodule Plumbline.Standards.ElixirProject do
-  use Plumbline.Standard
+alias Plumbline.Standard
 
-  standard :elixir do
-    version "1.0.0"
-
-    dimension :implementation do
-      step :compile, maximum: 0
-      step :tests, requires: [:compile]
-      step :format
-      step :unused_deps
-      step :xref
-      step :credo, maximum: 0, options: [strict: true]
-      step :coverage, minimum: 90, requires: [:tests]
-      step :dialyzer, requires: [:compile]
-    end
-  end
-end
+pilot = Standard.pilot(Plumbline.Plan.current())
+implementation = Enum.filter(pilot.steps, &(&1.dimension == :implementation))
+%Standard{id: :local, version: "1.0.0", steps: implementation}
 ~~~
 
-### A reusable set of component requirements
-
-~~~elixir
-defmodule Plumbline.Standards.Contracts do
-  use Plumbline.Standard
-
-  standard :contracts do
-    version "1.0.0"
-
-    dimension :specification do
-      step :components
-      step :obligations
-    end
-
-    dimension :conformance do
-      step :obligation_tests, requires: [:obligations]
-    end
-  end
-end
-~~~
-
-### A library combines both standards
-
-~~~elixir
-defmodule Plumbline.Standards.Library do
-  use Plumbline.Standard
-
-  standard :library do
-    version "1.0.0"
-    extends [Plumbline.Standards.ElixirProject, Plumbline.Standards.Contracts]
-
-    dimension :implementation do
-      step :duplication, using: :ex_dna, after: :credo, maximum: 0
-      step :doctor, before: :dialyzer, minimum: 100
-    end
-
-    dimension :specification do
-      step :public_api, before: :obligations
-      step :usage_rules
-    end
-
-    dimension :conformance do
-      step :api_compatibility, before: :obligation_tests, requires: [:public_api, :compile]
-      step :examples
-    end
-  end
-end
-~~~
-
-### A Phoenix app makes different choices
-
-~~~elixir
-defmodule Plumbline.Standards.Phoenix do
-  use Plumbline.Standard
-
-  standard :phoenix do
-    version "1.0.0"
-    extends [Plumbline.Standards.ElixirProject, Plumbline.Standards.Contracts]
-
-    dimension :specification do
-      step :routes
-      step :authorization_rules
-    end
-
-    dimension :conformance do
-      step :route_tests, requires: [:routes]
-      step :authorization_tests, requires: [:authorization_rules]
-    end
-  end
-end
-~~~
-
-A library has to account for its published API. A Phoenix app has to account for its routes and access rules. Both reuse the same implementation checks and obligation format. Publish a standard only when every required step has an adapter, an objective pass condition, and a failing fixture.
-
-### Local adoption and overrides
-
-A project may select a built-in standard with `[standard: :library]` or a published module such as `[standard: AgentJido.Standards.Library]`. In the proposed library default, the absence of local obligations appears as a specification gap. Require explicit adoption before enforcing new behavioral checks in CI.
-
-**A project override** belongs in `.plumbline.exs`. Omit this file for the library default.
-
-~~~elixir
-[
-  standard: :phoenix,
-  overrides: [coverage: [minimum: 95]]
-]
-~~~
-
-**A local LLMDB standard** lives in `test/plumbline/standard.exs`. This file is explicitly selected policy. Ordinary test files only supply evidence.
-
-~~~elixir
-defmodule LLMDB.Standard do
-  use Plumbline.Standard
-
-  standard :llmdb do
-    version "1.0.0"
-    extends [Plumbline.Standards.Library]
-
-    override :coverage, minimum: 95
-
-    dimension :conformance do
-      step :model_id_roundtrip,
-        using: :ex_unit,
-        requires: [:compile],
-        options: [tag: :model_id_roundtrip]
-    end
-  end
-end
-~~~
-
-Select the exact file and module in `.plumbline.exs`.
-
-~~~elixir
-[standard: {:file, "test/plumbline/standard.exs", LLMDB.Standard}]
-~~~
-
-Omit `extends` to define a complete local standard from scratch. Load only the selected file, once per isolated run, before test discovery. Resolve the path from the project root. Fail on a missing file, wrong module, or invalid declaration. Never fall back silently. Both configuration and local standards are executable Elixir. Run them only in a trusted or isolated environment.
-
-An ordinary ExUnit test can supply the local `:model_id_roundtrip` tag. Require at least one matching execution and all required cases to pass. For an ordinary new obligation, add the declaration and tagged proof to the existing step. The proposed evidence layout is separate from the current LLMDB experiment.
-
-~~~text
-.plumbline.exs                    selection and overrides
-plumbline.lock                    maintainer-approved protections
-test/plumbline/standard.exs       optional local standard
-test/plumbline/api/               reviewed API declarations
-test/plumbline/contracts/llmdb/   obligations with stable IDs
-test/plumbline/proofs/            tagged ExUnit cases
-~~~
-
-### Composition rules to test when needed
-
-Use a [Spark extension](https://hexdocs.pm/spark/Spark.Dsl.Extension.html) with [nested entities](https://hexdocs.pm/spark/Spark.Dsl.Entity.html) for standards, dimensions, steps, and overrides. Resolve declarations into plain data before any check runs. Keep one evaluator for local, packaged, and built-in definitions.
-
-1. Visit parents left to right. Include each shared ancestor once. Reject cycles, conflicting parent definitions, duplicate step IDs, and invalid anchors.
-2. Keep dimensions in first-appearance order. Preserve declaration order within a dimension, including siblings at the same anchor. Apply `before` and `after` within that group. Use `requires` only for actual execution prerequisites.
-3. Apply plugin defaults, the declaring step, child overrides, then project overrides. Validate option keys, units, and thresholds. Show each deviation and its source. Resolving LLMDB with a 95% minimum must leave the library default at 90%.
-4. Test the same effective standard through every interface. Invalid configuration must be explicit. Keep existing CI protections until a maintainer approves a replacement. Fail closed on an invalid lock, unauthorized policy change, or unverified required check. Never trust a candidate to approve its own policy.
+Keep selection explicit. Reject duplicate step IDs, invalid targets, and unknown measurements. Preserve list order. Include effective settings in the digest. Treat a changed target or test exclusion as a policy change. Require maintainer review for changes to intended behavior or approved protections. Test files supply evidence. They cannot choose the standard.
 
 ## 6. Delivery order and stopping points
 

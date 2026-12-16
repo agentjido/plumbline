@@ -1,5 +1,5 @@
 defmodule Plumbline.Evidence do
-  @moduledoc "Local CI observations for read-only reports. CI never uses these to pass a check."
+  @moduledoc "Project input digests and local observations. CI never uses a saved pass."
 
   alias Plumbline.Catalog
   alias Plumbline.Contract.{Observation, Spec}
@@ -10,6 +10,19 @@ defmodule Plumbline.Evidence do
   @results "cover/plumbline-run.json"
   @version 3
   @package_version Mix.Project.config()[:version]
+
+  @doc "Digest the assessed project files independently of the toolchain and lock."
+  @spec snapshot() :: String.t()
+  def snapshot, do: digest(files([]))
+
+  @doc "Digest a value without depending on map insertion order."
+  @spec digest(term()) :: String.t()
+  def digest(value) do
+    value
+    |> :erlang.term_to_binary([:deterministic])
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16()
+  end
 
   @doc "Identify the effective checks, their implementations and declared inputs."
   @spec fingerprint(Plan.t()) :: String.t() | nil
@@ -30,7 +43,7 @@ defmodule Plumbline.Evidence do
          System.otp_release(), Mix.Project.config()[:app], Standards.ordered(),
          Catalog.revisions(plan), plan, files, values}
 
-      :crypto.hash(:sha256, :erlang.term_to_binary(data, [:deterministic])) |> Base.encode16()
+      digest(data)
     end
   end
 

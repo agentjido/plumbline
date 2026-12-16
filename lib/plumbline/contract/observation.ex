@@ -5,10 +5,13 @@ defmodule Plumbline.Contract.Observation do
   and finding keys are stored as strings so fresh and saved results agree.
   """
 
-  defstruct metrics: %{}, findings: []
+  defstruct metrics: %{}, findings: [], cases: [], status: :complete
 
+  @type status :: :complete | :partial | :error | :unavailable
   @type finding :: %{
           required(:message) => String.t(),
+          optional(:id) => String.t(),
+          optional(:symbol) => String.t(),
           optional(:file) => String.t(),
           optional(:line) => pos_integer(),
           optional(:rule) => String.t(),
@@ -16,7 +19,9 @@ defmodule Plumbline.Contract.Observation do
         }
   @type t :: %__MODULE__{
           metrics: %{optional(atom() | String.t()) => number()},
-          findings: [String.t() | finding()]
+          findings: [String.t() | finding()],
+          cases: [%{required(String.t()) => term()}],
+          status: status()
         }
 
   @type result :: %{
@@ -37,6 +42,17 @@ defmodule Plumbline.Contract.Observation do
     }
 
     if valid?(row), do: row, else: raise(ArgumentError, "invalid observation")
+  end
+
+  @doc "Keep execution completeness and case identities alongside normalized measurements."
+  @spec evidence(t()) :: map()
+  def evidence(%__MODULE__{} = observation) do
+    %{
+      "status" => to_string(observation.status),
+      "metrics" => string_keys(observation.metrics),
+      "findings" => Enum.map(observation.findings, &finding/1),
+      "cases" => Enum.sort_by(observation.cases, & &1["id"])
+    }
   end
 
   defp string_keys(map) when is_map(map) do
@@ -65,7 +81,7 @@ defmodule Plumbline.Contract.Observation do
   defp valid_finding?(%{"message" => _} = finding) do
     Enum.all?(finding, fn
       {"line", line} -> is_integer(line) and line > 0
-      {key, value} when key in ~w(message rule file repair) -> text?(value)
+      {key, value} when key in ~w(id message rule file repair symbol) -> text?(value)
       _ -> false
     end)
   end

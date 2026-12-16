@@ -2,7 +2,7 @@ defmodule Plumbline.Plugins.Credo do
   @moduledoc "Run strict Credo with the host configuration."
   @behaviour Plumbline.Plugin
 
-  alias Plumbline.Contract.{Context, Spec}
+  alias Plumbline.Contract.{Context, Observation, Spec}
 
   @impl true
   @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
@@ -36,4 +36,71 @@ defmodule Plumbline.Plugins.Credo do
   @spec gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
   def gap({_, %{settings: %{strict: true}}}, _, _), do: nil
   def gap(_, _, _), do: "Enable strict Credo."
+
+  @doc "Measure a resolved host or Plumbline Credo command without changing its CI settings."
+  @spec measure(Spec.t(), function()) :: Observation.t()
+  def measure(%Spec{args: ["credo" | _] = args, env: env}, command) do
+    args = (args -- ~w(--format oneline)) ++ ~w(--format json --mute-exit-status)
+    env = Enum.uniq_by(env ++ [{"MIX_ENV", to_string(Mix.env())}], &elem(&1, 0))
+
+    # Credo can report skipped files before the JSON. Do not accept a partial run.
+    with {output, 0} <- command.("mix", args, env: env, stderr_to_stdout: true),
+         {:ok, %{"issues" => issues}} when is_list(issues) <- JSON.decode(output) do
+      measure_issues(issues)
+    else
+      _ -> unavailable()
+    end
+  rescue
+    _ in [ErlangError, ArgumentError] -> unavailable()
+  end
+
+  defp unavailable do
+    %Observation{status: :error, findings: ["Credo did not return a complete JSON report."]}
+  end
+
+  defp measure_issues(issues) do
+    rows = Enum.map(issues, &finding/1)
+
+    if :invalid in rows do
+      unavailable()
+    else
+      {findings, _} =
+        rows
+        |> Enum.sort_by(&{&1.file, &1[:line], &1.rule, &1})
+        |> Enum.map_reduce(%{}, &identify/2)
+
+      %Observation{metrics: %{findings: length(findings)}, findings: findings}
+    end
+  end
+
+  defp finding(
+         %{"check" => rule, "message" => message, "filename" => file, "line_no" => line} = issue
+       )
+       when is_binary(file) and file != "" do
+    path = file |> Path.expand() |> Path.relative_to_cwd()
+    symbol = if issue["scope"] in [nil, ""], do: path, else: issue["scope"]
+
+    if Path.type(path) == :relative and valid_line?(line) and
+         Enum.all?([symbol, rule, message], &text?/1) do
+      trigger = issue["trigger"]
+      expression = if is_binary(trigger), do: String.split(trigger), else: message
+      row = %{file: path, rule: rule, message: message, symbol: symbol, expression: expression}
+      if line, do: Map.put(row, :line, line), else: row
+    else
+      :invalid
+    end
+  end
+
+  defp finding(_), do: :invalid
+  defp valid_line?(line), do: is_nil(line) or (is_integer(line) and line > 0)
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
+
+  # Use the location for navigation only. Repeated identical triggers keep separate IDs.
+  defp identify(row, counts) do
+    {expression, finding} = Map.pop!(row, :expression)
+    key = {row.file, row.rule, row.symbol, expression}
+    count = Map.get(counts, key, 0) + 1
+    id = :crypto.hash(:sha256, :erlang.term_to_binary({key, count})) |> Base.encode16()
+    {Map.put(finding, :id, id), Map.put(counts, key, count)}
+  end
 end
