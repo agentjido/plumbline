@@ -37,12 +37,13 @@ defmodule Mix.Tasks.Plumbline do
           mix plumbline --report [--agent]       Read local evidence
           mix plumbline --only STEP [--agent]    Run a focused check
           mix plumbline.ci                       Fail on required findings
+          mix plumbline.challenge [GROUP ...]    Find changes the proofs miss
           mix plumbline.climb                    List repairs from local evidence
           mix plumbline.lock                     Preview the project lock
           mix plumbline.lock --write             Write the project lock for review
 
           Built-in steps: #{Enum.join(Catalog.steps(), " ")}
-          For a configured plugin with focused/3, use its module name.
+          For a configured project plugin, use its module name.
           """
       )
 

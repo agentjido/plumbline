@@ -47,7 +47,7 @@ defmodule Plumbline.TestEvents do
 
     row =
       if state == :all do
-        row |> scenario(tags[:scenario]) |> failure(test.state)
+        row |> validate_obligation(tags) |> scenario(tags[:scenario]) |> failure(test.state)
       else
         row
       end
@@ -58,8 +58,17 @@ defmodule Plumbline.TestEvents do
 
   def handle_cast(_, state), do: {:noreply, state}
 
-  defp obligation(id, :all) when not is_atom(id), do: tag_id(id) || ""
-  defp obligation(id, _), do: to_string(id)
+  defp validate_obligation(%{obligation: ""} = row, %{obligation: id}) when not is_nil(id),
+    do: Map.put(row, :invalid_obligation, true)
+
+  defp validate_obligation(row, _), do: row
+
+  defp obligation([_ | _] = ids, _) do
+    if Enum.all?(ids, &tag_id/1) and Enum.uniq(ids) == ids, do: ids, else: ""
+  end
+
+  defp obligation(id, _) when is_atom(id), do: to_string(id)
+  defp obligation(id, _), do: tag_id(id) || ""
 
   defp tag_id(id) when is_binary(id) and id != "" do
     if String.valid?(id) and String.trim(id) == id, do: id
@@ -67,9 +76,12 @@ defmodule Plumbline.TestEvents do
 
   defp tag_id(_), do: nil
 
+  # An invalid scenario must never satisfy a requirement with no named cases.
+  defp scenario(row, nil), do: row
+
   defp scenario(row, id) do
     case tag_id(id) do
-      nil -> row
+      nil -> Map.put(row, :invalid_scenario, true)
       valid -> Map.put(row, :scenario, valid)
     end
   end

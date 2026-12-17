@@ -133,8 +133,15 @@ defmodule Plumbline.Terminal do
   defp contract({%{id: "api"}, log}),
     do: count(log, ~r/^(?:API contracts passed: |api pass · )(\d+)/m, "API tests", "API passed")
 
-  defp contract({%{id: "obligations"}, log}),
-    do: count(log, ~r/^obligations pass · (\d+) tests/m, "behavior cases", "Behavior passed")
+  defp contract({%{id: "obligations"}, log}) do
+    case Regex.run(
+           ~r/^obligations pass · \d+ tests · (\d+ passing proofs? · \d+ obligations?)$/m,
+           log
+         ) do
+      [_, summary] -> summary
+      nil -> "Behavior passed"
+    end
+  end
 
   defp count(log, pattern, label, fallback) do
     case Regex.run(pattern, log) do

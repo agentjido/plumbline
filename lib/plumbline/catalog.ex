@@ -2,12 +2,13 @@ defmodule Plumbline.Catalog do
   @moduledoc "Built-in providers and activation rules shipped with this version of Plumbline."
 
   alias Plumbline.Contract.Context
+  alias Plumbline.Executor
+  alias Plumbline.Mutation.Reports
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
   @plugins [
     ex_dna: Plugins.ExDNA,
-    covenant: Plugins.Covenant,
     reach: Plugins.Reach,
     xref: Plugins.Xref,
     credo: Plugins.Credo,
@@ -25,13 +26,37 @@ defmodule Plumbline.Catalog do
 
   @type candidate :: {atom(), boolean(), String.t()}
 
+  @doc "Translate the former contract switch to a single native obligations check."
+  @spec overrides(keyword(), Context.t()) :: keyword()
+  def overrides(settings, context) do
+    {legacy, settings} = Keyword.pop(settings, :covenant, :covenant in context.deps)
+
+    case legacy do
+      true -> Keyword.put_new(settings, :obligations, true)
+      false -> settings
+      _ -> Mix.raise("Use obligations: [enabled: true, required: [...]] in .plumbline.exs.")
+    end
+  end
+
+  @doc "Read supplementary reports from enabled built-in tools for climb only."
+  @spec climb_notes([Plumbline.Plan.entry()], function()) :: String.t()
+  def climb_notes(plan, fingerprint) do
+    case List.keyfind(plan, :obligations, 0) do
+      {:obligations, _, spec} when not is_nil(spec) ->
+        Reports.preview(fingerprint) <> Plugins.CovenantMutations.preview()
+
+      _ ->
+        ""
+    end
+  end
+
   @doc "Identify loaded providers, including local path dependencies."
   @spec revisions(list()) :: [{module(), binary() | nil}]
   def revisions(plan) do
     providers = for {key, _, check} <- plan, check != nil, do: provider(key)
 
     proofs =
-      if Plugins.Practice in providers do
+      if Plugins.Practice in providers or Plugins.TestSuite in providers do
         [
           Plumbline.Behavior,
           Plumbline.Standard.Requirement,
@@ -80,7 +105,7 @@ defmodule Plumbline.Catalog do
     for key <- Enum.uniq(Standards.keys() ++ @practices ++ configured),
         mod = provider(key),
         Code.ensure_loaded?(mod),
-        function_exported?(mod, :focused, 3),
+        function_exported?(mod, :focused, 3) or (mod == key and key in configured),
         do: key
   end
 
@@ -96,7 +121,29 @@ defmodule Plumbline.Catalog do
         Mix.raise("Unknown step #{name}.")
 
     {_, _, spec} = List.keyfind(plan, key, 0, {key, nil, nil})
-    provider(key).focused(key, spec, agent)
+    mod = provider(key)
+
+    if function_exported?(mod, :focused, 3) do
+      mod.focused(key, spec, agent)
+    else
+      run_plugin(%{id: name, provider: mod, spec: spec}, agent)
+    end
+  end
+
+  defp run_plugin(check, agent) do
+    device = if agent, do: :stderr, else: :stdio
+    result = Executor.run(check, &System.cmd/3, device)
+    status = if result.exit_code == 0, do: :pass, else: :fail
+
+    if agent do
+      data = Map.take(result, [:exit_code, :metrics, :findings])
+      IO.puts(JSON.encode!(Map.merge(data, %{step: result.id, status: status})))
+    else
+      Mix.shell().info("#{result.id} #{status}")
+    end
+
+    if status == :fail, do: Mix.raise("#{result.id} failed", exit_status: 1)
+    :ok
   end
 
   @doc "Identify project settings and tools for the human report."
@@ -110,7 +157,7 @@ defmodule Plumbline.Catalog do
 
     settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
 
-    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
+    tools = Enum.filter(~w(boundary burnish ragex)a, &(&1 in deps))
 
     files ++ settings ++ tools
   end

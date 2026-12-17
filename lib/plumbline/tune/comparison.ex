@@ -70,7 +70,7 @@ defmodule Plumbline.Tune.Comparison do
   defp fixed("defect_detection"), do: ~w(implementation specification fixtures challenge)
   defp fixed("obligations"), do: ~w(specification)
 
-  defp fixed(id) when id in ~w(tests coverage obligation_tests api covenant examples performance),
+  defp fixed(id) when id in ~w(tests coverage obligation_tests api examples performance),
     do: ~w(specification fixtures verifiers)
 
   defp fixed(_), do: []

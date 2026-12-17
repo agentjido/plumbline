@@ -76,11 +76,17 @@ defmodule Plumbline.Behavior do
   end
 
   defp valid?(%Requirement{id: id, boundary: boundary, must: must, cases: cases}) do
-    name?(id) and text?(boundary) and text?(must) and is_map(cases) and map_size(cases) > 0 and
-      Enum.all?(cases, fn {name, expected} -> name?(name) and text?(expected) end)
+    name?(id) and text?(boundary) and text?(must) and cases?(cases)
   end
 
   defp valid?(_), do: false
+
+  defp cases?(nil), do: true
+
+  defp cases?(cases) do
+    is_map(cases) and map_size(cases) > 0 and
+      Enum.all?(cases, fn {name, expected} -> name?(name) and text?(expected) end)
+  end
 
   defp text?(value), do: is_binary(value) and String.valid?(value) and String.trim(value) != ""
 
@@ -88,7 +94,7 @@ defmodule Plumbline.Behavior do
     do: text?(value) and value == String.trim(value) and not String.contains?(value, "/")
 
   defp invalid_entry(%Requirement{id: id}) do
-    "#{@manifest} #{inspect(id)} needs an ID, boundary, must and named cases with expected results"
+    "#{@manifest} #{inspect(id)} needs an ID, boundary, must and a result for each named case"
   end
 
   defp invalid_entry(_), do: "#{@manifest} expected a Plumbline.Standard.Requirement"

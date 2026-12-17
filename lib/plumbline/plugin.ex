@@ -5,7 +5,8 @@ defmodule Plumbline.Plugin do
   Plumbline uses `plan/2` when both are present.
 
   The resolver requires one of these callbacks before execution.
-  Only focused/3 may run a check directly. During CI, the runner owns
+  A focused run uses the planned command unless the plugin supplies
+  its own focused/3 callback. During CI, the runner owns
   process creation, identity, result files and exit status. A decoder can
   add observations but cannot clear a failure.
   """

@@ -80,7 +80,8 @@ defmodule Plumbline.Plugins.DefectChallenge do
     ref["proof"] in scope.tests and
       Enum.any?(
         scope.requirements,
-        &(&1.id == ref["obligation"] and Map.has_key?(&1.cases, ref["scenario"]))
+        &(&1.id == ref["obligation"] and
+            Map.has_key?(&1.cases || %{nil => &1.must}, ref["scenario"]))
       )
   end
 

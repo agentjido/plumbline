@@ -26,6 +26,26 @@ mix plumbline
 Read the [first report](guides/getting-started.md), [compare a change](guides/tune.md),
 [protect a contract](guides/contracts.md), or [set up CI](guides/ci-and-locks.md).
 
+### Check whether tests catch defects
+
+Declare a promise once and tag an ExUnit test with its ID. Start with
+[a single boundary test](guides/contracts.md#challenge-a-proof).
+
+```sh
+mix plumbline.ci
+mix plumbline.challenge
+mix plumbline.climb
+```
+
+CI checks each binding. A challenge changes one expression at a time in a
+separate test VM. Run `mix plumbline.climb` even if the challenge exits
+with status 1. It shows the first change the tests missed in each group.
+
+Plumbline also reads [existing Covenant declarations](guides/contracts.md#migrate-from-covenant).
+The mutation operators and parts of the runner are adapted from
+[Covenant 0.2.0](https://github.com/tools4imps/covenant/tree/82daa2369fe16b8fddfa7cb721839599cacd0543).
+See the [MIT notice](LICENSES/Covenant-MIT.txt) for attribution and terms.
+
 ## Measure an agent change
 
 Plumbline uses an ordered [Elixir standard](lib/plumbline/standard.ex).
@@ -215,7 +235,7 @@ check once. Redirected output has no spinner or color.
   ✓ Tested         42 passed · 96.0% coverage
   ✓ Documented     100% docs and specs
   ✓ Type checked   No Dialyzer errors
-  ✓ Contracts      3 API tests · 9 behavior cases
+  ✓ Contracts      3 API tests · 9 passing proofs · 3 obligations
 
   PASS  11/11 checks
 ```
@@ -298,6 +318,7 @@ mix plumbline --verbose                Show tool output and settings
 mix plumbline --report [--agent]       Read local evidence
 mix plumbline --only STEP [--agent]    Run a focused check
 mix plumbline.ci                       Fail on required findings
+mix plumbline.challenge [GROUP ...]    Find changes the proofs miss
 mix plumbline.climb                    List repairs from local evidence
 mix plumbline.lock                     Preview the project lock
 mix plumbline.lock --write             Write the project lock for review
@@ -343,15 +364,14 @@ lock, all enabled checks are required.
 | Independent | `:obligations` | Local behavior files or opt in | Each required ID exists. Every declared obligation and named case has passing evidence. |
 | Independent | `:performance` | Opt in | Separate tests tagged `:load` and `:bench` under `test/perf` pass their assertions. |
 | Independent | `:ex_dna` | Direct dependency | `mix ex_dna --max-clones 0` finds no duplicate blocks under the project settings. |
-| Independent | `:covenant` | Direct dependency | `mix covenant.check` verifies the active obligations against the contract tests. |
 | Independent | `:reach` | Direct dependency | `mix reach.check --arch` finds no violations of the configured architecture rules. |
 
 ### Independent steps
 
 Run `mix plumbline --only STEP` for `coverage`, `api`, `examples`, `usage_rules`,
 `components`, `obligations` or `performance`. Omit the colon. Add `--agent` for
-JSON. A focused run leaves the full report unchanged. For ExDNA, Covenant
-and Reach, use the Mix commands in the table.
+JSON. A focused run leaves the full report unchanged. For ExDNA and Reach,
+use the Mix commands in the table.
 
 ### Credo rules
 
@@ -439,11 +459,6 @@ that require review when they change. An agent can change private functions,
 move implementation code or replace an internal dependency while the contract
 and the behavior tests continue to pass.
 
-[Covenant](https://github.com/tools4imps/covenant) links named obligations
-to the tests that prove them. Apply the same idea here. Name the module in
-a declaration test and name each observable promise in a behavior test.
-Plumbline can check the declarations without a Covenant dependency.
-
 ### Example with ReqLLM
 
 Callers rely on `ReqLLM.generate_text/3`, `ReqLLM.stream_text/3` and
@@ -511,6 +526,9 @@ For `AGENTS.md`:
 > Preserve the public API in `test/plumbline/api/` and the behavior in `test/contracts/`. You may refactor internals. Get maintainer approval before changing a public contract or its expected results.
 
 ## Current command reference
+
+Use [challenge a proof](guides/contracts.md#challenge-a-proof) to select
+modules, recompile macro callers and review surviving changes.
 
 ### Capture a public API
 
@@ -767,6 +785,14 @@ To supply options, pair the module with a keyword list.
 [plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]]
 ```
 
+For a development-only check, you can load the module directly from a
+file outside `lib/`. Include that file in the check's inputs.
+
+```elixir
+Code.require_file("checks/catalog.exs", __DIR__)
+[plugins: [MyRepo.Checks.Catalog]]
+```
+
 `plugins: []` adds nothing. The resolver keeps the catalog and discovery order,
 then adds new modules in declaration order. An explicit entry for a discovered
 module keeps its position and runs once. A top-level override wins for each
@@ -783,6 +809,41 @@ The project must supply the plugin and Mix task. Plumbline does not install
 dependencies. Duplicate explicit entries, conflicting aliases, unavailable
 modules and invalid plans stop the run before the first check. See
 [`DocLinks`](#declare-inputs-and-results) for the implementation.
+
+### Require a test suite
+
+Use `Plumbline.Plugins.TestSuite` when a set of tests must run on every
+change. Set a positive minimum for each file. Extra passes in one file
+cannot cover missing tests in another.
+
+```elixir
+[
+  plugins: [
+    {Plumbline.Plugins.TestSuite,
+     minimum: %{
+       "test/replay/chat_test.exs" => 4,
+       "test/replay/tools_test.exs" => %{"auto" => 2, "strict" => 1}
+     },
+     include: ["replay"],
+     env: [{"FIXTURE_MODE", "replay"}, {"LIVE", nil}]}
+  ]
+]
+```
+
+The tools file must have two passes tagged `@tag scenario: "auto"` and
+one tagged `@tag scenario: "strict"`. Each test in that file needs a
+string scenario tag. More passes for one scenario cannot replace another.
+The result reports passed tests, files and required scenarios.
+
+Use `include` only for tags that the project can run safely. The example
+assumes the project implements replay mode. Use nonsecret overrides in
+`env`. A `nil` value removes a variable from the child process.
+
+Run `mix plumbline --only Plumbline.Plugins.TestSuite --agent` to inspect
+the totals. Every selected test must pass. A skipped or excluded test,
+duplicate ID, missing file, incomplete event stream or nonzero exit fails
+the step. Use [behavior contracts](guides/contracts.md) when you must also
+protect specific scenarios.
 
 ## Override defaults
 
@@ -818,10 +879,14 @@ requires at least one of these callbacks. If both exist, it calls only
 `plan/2`. Keep planning, decoding and formatting free of side effects.
 
 The plan key sets the check ID. Two plugins can use the same Mix command.
-To support a separate run, implement the optional `focused(key, spec, agent?)`
-callback. Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
-module name. The callback runs the check, prints the result and returns `:ok`
-or raises on failure. Leave full CI evidence unchanged. The optional
+Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
+module name. Plumbline uses the same command, environment and decoder as
+CI and leaves saved evidence unchanged. Add `--agent` for one JSON document
+on stdout. Child output goes to stderr. A failed check exits nonzero.
+
+Use the optional `focused(key, spec, agent?)` callback when a check needs
+its own diagnostics. It takes precedence over the planned command for a
+focused run. It must return `:ok` or raise on failure. The optional
 `progress/1` and `detail/1` callbacks provide display text. Checks in a
 cumulative standard can also implement `gap/3` and `summary/1`.
 

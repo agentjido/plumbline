@@ -146,6 +146,30 @@ defmodule Plumbline.PracticesTest do
              Practice.run(:obligations, ids, events([%{obligation: "app.I1"}])).findings
   end
 
+  test "unrelated executions do not increase the number of passing proofs" do
+    File.mkdir_p!("test/contracts")
+
+    File.write!("test/contracts/demo.obligations.md", """
+    ---
+    modules:
+      - Demo
+    ---
+    ### demo.I1 — example
+    - **must:** Return a value.
+    """)
+
+    cmd = events([%{id: "related", obligation: "demo.I1"}, %{id: "unrelated"}])
+
+    assert %{status: :pass, tests: 2, proofs: 1, obligations: 1} =
+             Practice.run(:obligations, ["demo.I1"], cmd)
+
+    assert %{status: :fail, tests: 2, proofs: 1, obligations: 2} =
+             Practice.run(:obligations, ["demo.I1", "missing"], cmd)
+
+    assert %{status: :fail, tests: 0, proofs: 0, obligations: 1} =
+             Practice.run(:obligations, [], events([%{obligation: "demo.I1", status: "skip"}]))
+  end
+
   test "obligations require both written statements and matching execution" do
     File.mkdir_p!("test/contracts")
     path = "test/contracts/demo.obligations.md"

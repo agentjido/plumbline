@@ -71,8 +71,6 @@ defmodule Plumbline.Standard do
   end
 
   defp objectives(:obligations, _, scope, _) do
-    names = for r <- scope.requirements, name <- Map.keys(r.cases), do: r.id <> "/" <> name
-
     [
       %Step{
         id: :obligations,
@@ -86,7 +84,7 @@ defmodule Plumbline.Standard do
         dimension: :conformance,
         metric: :missing,
         unit: :obligations,
-        required: Enum.sort(Map.keys(scope.covenants) ++ scope.missing ++ names),
+        required: Obligations.proof_ids(scope),
         preserve: :passing_cases
       }
     ]
@@ -121,7 +119,7 @@ defmodule Plumbline.Standard do
   end
 
   defp objectives(key, _, _, _) do
-    dimension = if key in [:api, :examples, :covenant], do: :conformance, else: :implementation
+    dimension = if key in [:api, :examples], do: :conformance, else: :implementation
     [%Step{id: key, dimension: dimension, metric: :exit_code, unit: :exit_code}]
   end
 
@@ -177,7 +175,9 @@ defmodule Plumbline.Standard do
   defp verdict(step, %{status: :complete, cases: cases}, gap) when gap == 0 do
     identities =
       for item <- cases, item["status"] in ~w(pass declared detected) do
-        if step.id == :obligation_tests and is_nil(item["test_id"]),
+        # A shared ExUnit test has a test_id for each binding. Only named
+        # scenarios need the case ID instead of the declared obligation ID.
+        if step.id == :obligation_tests and item["obligation"] in step.required,
           do: item["obligation"],
           else: item["id"]
       end

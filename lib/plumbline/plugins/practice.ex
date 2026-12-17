@@ -43,12 +43,7 @@ defmodule Plumbline.Plugins.Practice do
         contracts()
 
       {:obligations, _, nil, _} ->
-        if Behavior.active?() do
-          {:ok, spec} = plan(context, step: :obligations)
-          [{:obligations, "test/plumbline/standard.exs", spec}]
-        else
-          []
-        end
+        declarations(context)
 
       {_, _, nil, _} ->
         []
@@ -57,6 +52,18 @@ defmodule Plumbline.Plugins.Practice do
         {:ok, spec} = plan(context, [step: key] ++ opts)
         [{key, reason, spec}]
     end)
+  end
+
+  defp declarations(context) do
+    native = Behavior.active?()
+
+    if native or Inventory.contracts?() do
+      {:ok, spec} = plan(context, step: :obligations)
+      source = if native, do: "test/plumbline/standard.exs", else: "test/contracts"
+      [{:obligations, source, spec}]
+    else
+      []
+    end
   end
 
   defp contracts do
@@ -129,8 +136,7 @@ defmodule Plumbline.Plugins.Practice do
     if agent do
       IO.puts(JSON.encode!(result))
     else
-      detail = if key in [:components, :usage_rules], do: "static", else: "#{result.tests} tests"
-      title = "#{key} #{result.status} · #{detail}"
+      title = "#{key} #{result.status} · #{result_detail(result)}"
       Mix.shell().info(Enum.join([title | result.findings] ++ List.wrap(result.hint), "\n"))
     end
 
@@ -138,11 +144,38 @@ defmodule Plumbline.Plugins.Practice do
     :ok
   end
 
+  defp result_detail(%{proofs: proofs, obligations: obligations, tests: tests}) do
+    "#{tests} tests · #{count(proofs, "passing proof")} · #{count(obligations, "obligation")}"
+  end
+
+  defp result_detail(%{step: step}) when step in ["components", "usage_rules"], do: "static"
+  defp result_detail(result), do: "#{result.tests} tests"
+
+  defp count(1, unit), do: "1 #{unit}"
+  defp count(number, unit), do: "#{number} #{unit}s"
+
   @doc "Check one step and return sorted diagnostics plus its executed test count."
   @spec run(atom(), [String.t()], function()) :: map()
   def run(key, ids, command \\ &System.cmd/3)
 
   def run(:api, ids, command), do: run_api(nil, ids, command)
+
+  def run(:obligations, ids, command) do
+    scope = Obligations.resolve(ids)
+    evidence = TestEvidence.measure(:obligation_tests, scope, command)
+
+    problems =
+      Enum.map(evidence.findings, fn
+        %{message: message} -> message
+        text -> text
+      end)
+
+    issues = if evidence.status == :error, do: scope.issues ++ problems, else: problems
+
+    result(:obligations, {issues, Map.get(evidence.metrics, :executed, 0)})
+    |> Map.put(:obligations, length(Obligations.ids(scope)))
+    |> Map.put(:proofs, Enum.count(evidence.cases, &(&1["status"] == "pass")))
+  end
 
   def run(key, ids, command), do: result(key, assess(key, ids, command))
 
@@ -169,20 +202,6 @@ defmodule Plumbline.Plugins.Practice do
       findings: Enum.sort(Enum.uniq(issues)),
       tests: count
     }
-  end
-
-  defp assess(:obligations, ids, command) do
-    scope = Obligations.resolve(ids)
-    evidence = TestEvidence.measure(:obligation_tests, scope, command)
-
-    problems =
-      Enum.map(evidence.findings, fn
-        %{message: message} -> message
-        text -> text
-      end)
-
-    issues = if evidence.status == :error, do: scope.issues ++ problems, else: problems
-    {issues, Map.get(evidence.metrics, :executed, 0)}
   end
 
   defp assess(:components, ids, _), do: {Inventory.components(ids), 0}

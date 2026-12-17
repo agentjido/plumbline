@@ -20,8 +20,6 @@ defmodule Plumbline.Standards do
 
   @tools [
     {:ex_dna, "ex_dna", "Inspect duplicate blocks with mix ex_dna --max-clones 0."},
-    {:covenant, "covenant.check",
-     "Trace missing or failing obligation IDs with mix covenant.check."},
     {:reach, "reach.check", "Inspect forbidden dependencies with mix reach.check --arch."}
   ]
 

@@ -27,7 +27,7 @@ defmodule Plumbline.CatalogTest do
       checks = Plan.executions(plan)
 
       assert Enum.map(checks, & &1.id) ==
-               ~w(compile format deps.unlock xref credo plumbline_credo coverage doctor plumbline.package_rules plumbline.inventory dialyzer ex_dna covenant.check reach.check components)
+               ~w(compile format deps.unlock xref credo plumbline_credo coverage doctor plumbline.package_rules plumbline.inventory dialyzer ex_dna reach.check components obligations)
 
       for {key, _, %Spec{}} <- plan do
         assert Catalog.provider(key) |> Code.ensure_loaded?()
@@ -39,7 +39,7 @@ defmodule Plumbline.CatalogTest do
         assert Enum.count(checks, &(&1.id == Standards.task(key))) == 1
       end
 
-      assert length(Enum.uniq_by(plan, &Catalog.provider(elem(&1, 0)))) == 15
+      assert length(Enum.uniq_by(plan, &Catalog.provider(elem(&1, 0)))) == 14
       assert length(plan) == length(checks)
 
       bindings = Map.new(plan, fn {key, _, _} -> {Standards.task(key), Catalog.provider(key)} end)
@@ -50,7 +50,9 @@ defmodule Plumbline.CatalogTest do
       end
 
       assert %{provider: Plugins.Practice, spec: %{settings: %{required: ["probe"]}}} =
-               List.last(checks)
+               Enum.find(checks, &(&1.id == "components"))
+
+      assert %{id: "obligations", provider: Plugins.Practice} = List.last(checks)
 
       assert Standards.owner("plumbline_credo") == :readable
     end)

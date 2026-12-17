@@ -106,28 +106,34 @@ defmodule Plumbline.Plugins.Inventory do
 
   # Two spaces continue a field, unless the next line starts another field.
   @value ~S"\S[^\r\n]*(?:\R[ \t]{2,}(?![-*+]\h+\*\*[a-z_]+:\*\*)\S[^\r\n]*)*"
-  @must ~r/^- \*\*must:\*\*\h+(#{@value})/m
+  @must ~r/^\h*[-*+]\h+\*\*must:\*\*\h+(#{@value})/m
   @scope ~r/^\h*[-*+]\h+\*\*scope:\*\*\h*(#{@value})/m
+  @status ~r/^\h*[-*+]\h+\*\*status:\*\*\h*(\S+)/m
+  @kind ~r/^\h*[-*+]\h+\*\*kind:\*\*\h*(\S+)/m
+  @testable ~w(functional non-functional persisted-format ordering security)
 
-  defp contracts do
-    for path <- Path.wildcard("test/contracts/**/*.obligations.md"), do: {path, read(path)}
-  end
+  @doc "Detect existing declarations without requiring a contract library."
+  @spec contracts?() :: boolean()
+  def contracts?, do: pages_of_obligations() != []
+
+  defp pages_of_obligations, do: Path.wildcard("test/contracts/**/*.obligations.md")
+  defp contracts, do: for(path <- pages_of_obligations(), do: {path, read(path)})
 
   # Inventory asks for a record per module. The independent step also needs
   # a statement and a passing test for each ID.
   defp covenants(required) do
-    owners =
-      for {_, text} <- contracts(),
-          Regex.match?(~r/^###\h+\S/m, text),
-          Regex.match?(@must, text),
-          [_, modules] <- Regex.scan(~r/\A---\Rmodules:\R((?:\h+-\h+[^\r\n]+\R)+)/, text),
-          line <- String.split(modules, "\n", trim: true),
-          do: String.replace_prefix(String.trim(line), "- ", "")
+    {_, declared, _} = obligations([])
+    owners = for {_, row} <- declared, row.must, name <- row.modules, do: name
 
     for id <- Enum.uniq(required) -- owners, do: "covenant_missing #{id}"
   end
 
-  @type covenant :: %{path: Path.t(), boundary: String.t() | nil, must: String.t() | nil}
+  @type covenant :: %{
+          path: Path.t(),
+          modules: [String.t()],
+          boundary: String.t() | nil,
+          must: String.t() | nil
+        }
 
   @doc "Return the contract test directories, declarations by ID and any issues."
   @spec obligations([String.t()]) :: {[Path.t()], %{String.t() => covenant()}, [String.t()]}
@@ -143,23 +149,53 @@ defmodule Plumbline.Plugins.Inventory do
   end
 
   defp obligations_in({path, text}) do
-    header = ~r/\A---\Rmodules:\R(?:\h+-\h+\S+\h*\R)+---(?:\R|\z)/
+    modules = modules(text)
 
     sections =
       Regex.scan(~r/^###\h+(\S+)(.*?)(?=^[#]{1,3}\h|\z)/ms, text, capture: :all_but_first)
 
     issues = [
-      {Regex.match?(header, text), "#{path} missing opening modules list"},
+      {modules != [], "#{path} missing opening modules list"},
       {sections != [], "#{path} missing obligation ID"}
     ]
 
     entries =
-      for [id, body] <- sections do
-        {id, %{path: path, boundary: boundary(body), must: field(body, @must)}}
+      for [id, body] <- sections, field(body, @status) != "retired" do
+        {id, %{path: path, modules: modules, boundary: boundary(body), must: field(body, @must)}}
       end
 
     missing = for {id, %{must: nil}} <- entries, do: "#{path} #{id} missing must statement"
-    {entries, missing ++ for({false, message} <- issues, do: message)}
+
+    invalid =
+      for [id, body] <- sections, reason = invalid_fields(body), do: "#{path} #{id} #{reason}"
+
+    {entries, missing ++ invalid ++ for({false, message} <- issues, do: message)}
+  end
+
+  defp invalid_fields(body) do
+    cond do
+      Enum.any?([@status, @kind, @scope, @must], &(length(Regex.scan(&1, body)) > 1)) ->
+        "repeats a status, kind, scope or must field"
+
+      field(body, @status) not in [nil, "active", "retired"] ->
+        "needs an active or retired status"
+
+      field(body, @kind) not in [nil | @testable] ->
+        "needs a testable kind. Review exceptions separately."
+
+      true ->
+        nil
+    end
+  end
+
+  defp modules(text) do
+    with [_, yaml] <- Regex.run(~r/\A---\R(.*?)^---(?:\R|\z)/ms, text),
+         {:ok, %{"modules" => names}} <- YamlElixir.read_from_string(yaml),
+         true <- names?(names) do
+      Enum.uniq(names)
+    else
+      _ -> []
+    end
   end
 
   defp field(body, pattern) do

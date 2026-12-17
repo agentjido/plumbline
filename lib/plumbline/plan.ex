@@ -18,6 +18,7 @@ defmodule Plumbline.Plan do
   def current do
     context = Context.current()
     {plugins, overrides} = Keyword.pop(settings(), :plugins, [])
+    overrides = Catalog.overrides(overrides, context)
     unless is_list(plugins), do: Mix.raise("Expected a list of modules in #{@file_name} plugins.")
     inline = unique!(Enum.map(plugins, &addition/1))
     added = for {key, _} <- inline, do: {key, true, @file_name}

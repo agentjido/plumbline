@@ -5,6 +5,7 @@ defmodule Plumbline.ToolTest do
 
   alias Mix.Tasks.Plumbline, as: ReportTask
 
+  alias Plumbline.Contract.Context
   alias Plumbline.Evidence
   alias Plumbline.EvidenceHelper
   alias Plumbline.Plan
@@ -16,13 +17,18 @@ defmodule Plumbline.ToolTest do
       File.write!(".plumbline.exs", "[reach: true, ex_dna: true, covenant: true]")
       report = capture_io(fn -> ReportTask.run(["--report"]) end)
       assert report =~ ~r/on +ex_dna +no duplicate blocks/
-      assert report =~ ~r/on +covenant +all contract obligations covered/
+      assert report =~ ~r/on +obligations +Behavioral obligations/
+      refute report =~ "covenant.check"
       assert report =~ ~r/on +reach +no architecture violations/
 
-      commands = [~w(ex_dna --max-clones 0), ~w(covenant.check), ~w(reach.check --arch)]
-      fail_tools = fn args -> if args in commands, do: 1, else: 0 end
+      commands = [~w(ex_dna --max-clones 0), ~w(reach.check --arch)]
+
+      fail_tools = fn args ->
+        if args in commands or match?(["plumbline.step", "obligations" | _], args), do: 1, else: 0
+      end
+
       failures = Plumbline.review(fail_tools)
-      assert failures == ~w(ex_dna covenant.check reach.check)
+      assert failures == ~w(ex_dna reach.check obligations)
       assessment = EvidenceHelper.assess(Plan.current(), failures, 97.0)
 
       for args <- commands do
@@ -30,8 +36,19 @@ defmodule Plumbline.ToolTest do
       end
 
       File.write!(".plumbline.exs", "[reach: false, credo: false, ex_dna: true, covenant: true]")
-      assert Plumbline.review(fail_tools) == ~w(ex_dna covenant.check)
+      assert Plumbline.review(fail_tools) == ~w(ex_dna obligations)
     end)
+  end
+
+  test "the old switch and dependency select one native step with all required IDs" do
+    context = %{Context.current() | deps: [:covenant]}
+    assert Plumbline.Catalog.overrides([], context) == [obligations: true]
+    settings = [obligations: [enabled: true, required: ["price.I1"]]]
+    assert Plumbline.Catalog.overrides([covenant: true] ++ settings, context) == settings
+
+    assert_raise Mix.Error, ~r/Use obligations/, fn ->
+      Plumbline.Catalog.overrides([covenant: :invalid], context)
+    end
   end
 
   test "tool settings and contracts affect the report but generated results do not", %{

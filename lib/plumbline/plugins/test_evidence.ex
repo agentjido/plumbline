@@ -32,6 +32,15 @@ defmodule Plumbline.Plugins.TestEvidence do
     args = ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All"] ++ paths
     {output, code} = command.("mix", args, env: @env, stderr_to_stdout: true)
 
+    case events(output, code) do
+      {:ok, rows} -> assess.(rows)
+      {:error, message} -> %Observation{status: :error, findings: [message]}
+    end
+  end
+
+  @doc "Validate a complete ExUnit event stream before a check counts any test."
+  @spec events(binary(), non_neg_integer()) :: {:ok, [map()]} | {:error, String.t()}
+  def events(output, code) do
     records =
       output
       |> String.split("\n")
@@ -42,19 +51,19 @@ defmodule Plumbline.Plugins.TestEvidence do
     cond do
       length(records) != length(rows) + 1 or
           List.last(records) != "PLUMBLINE_SUITE #{length(rows)}" ->
-        %Observation{status: :error, findings: ["Incomplete ExUnit stream"]}
+        {:error, "Incomplete ExUnit stream"}
 
       :invalid in rows ->
-        %Observation{status: :error, findings: ["Invalid ExUnit record"]}
+        {:error, "Invalid ExUnit record"}
 
       length(Enum.uniq_by(rows, & &1["id"])) != length(rows) ->
-        %Observation{status: :error, findings: ["Duplicate ExUnit case ID"]}
+        {:error, "Duplicate ExUnit case ID"}
 
       code != 0 and not Enum.any?(rows, &(&1["status"] in ~w(fail unverified))) ->
-        %Observation{status: :error, findings: ["mix test exited with code #{code}"]}
+        {:error, "mix test exited with code #{code}"}
 
       true ->
-        assess.(Enum.sort_by(rows, & &1["id"]))
+        {:ok, Enum.sort_by(rows, & &1["id"])}
     end
   end
 
@@ -62,9 +71,15 @@ defmodule Plumbline.Plugins.TestEvidence do
     case JSON.decode(json) do
       {:ok,
        %{"id" => id, "status" => status, "name" => name, "file" => file, "line" => line} = row}
-      when is_binary(id) and is_binary(file) and is_integer(line) and is_binary(name) and
-             status in ~w(pass fail skip excluded unverified) ->
-        Map.take(row, ~w(id name file line status obligation scenario failure))
+      when is_integer(line) and line >= 0 and status in ~w(pass fail skip excluded unverified) ->
+        if Enum.all?([id, name, file], &(is_binary(&1) and String.trim(&1) != "")) do
+          Map.take(
+            row,
+            ~w(id name file line status obligation invalid_obligation scenario invalid_scenario failure)
+          )
+        else
+          :invalid
+        end
 
       _ ->
         :invalid
@@ -87,9 +102,11 @@ defmodule Plumbline.Plugins.TestEvidence do
   end
 
   defp finding(row) do
+    ids = row["obligation"] |> List.wrap() |> Enum.join(", ")
+
     %{
       id: row["id"],
-      message: String.trim("#{row["obligation"]} #{row["status"]} #{row["name"]}"),
+      message: String.trim("#{ids} #{row["status"]} #{row["name"]}"),
       file: row["file"],
       line: row["line"]
     }

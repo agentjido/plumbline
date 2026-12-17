@@ -203,9 +203,9 @@ The following ideas need trials before adoption.
 | --- | --- | --- |
 | API scope | Compare the agreed public modules and value types with the identities of the contracts that ran. | Detect a missing module or untested declaration even if the file count stays the same. |
 | Architecture | Use Reach to record component ownership, permitted dependencies, process and effect boundaries. Keep xref as the fast cycle check. | Report a forbidden edge with caller and callee. Detect a removed restriction even when no edge currently violates it. |
-| Contracts | Reuse Covenant component IDs, obligations, decision records, tests and coverage. Require passing tagged tests for all active obligations of covered components. | Flag a deleted, retired or rewritten obligation, a new exception, or a lost binding. Review genuine renames. A smaller set can still have 100% coverage. |
+| Contract history | Compare active obligation IDs, promises and test bindings across revisions. | Flag a deleted, retired or rewritten obligation, a new exception, or a lost binding. Review genuine renames. A smaller set can still have 100% coverage. |
 
-For a Jido component, select its public API, Reach layer and Covenant records together.
+For a Jido component, select its public API, Reach layer and obligations together.
 A component can own internal modules. Ownership alone never makes all their exports
 public. For a library with one public module, start by protecting that module and the
 public value types callers rely on.
@@ -220,7 +220,7 @@ checks at any standard. Keep investigation and experimental tools out of the def
 | Properties | Start with StreamData. Compare Hegel for reduction and replay. Evaluate PropCheck for stateful or concurrent behavior. | Property name, seed, case count, smallest failing input and replay command. Add the reduced case to regression tests. |
 | Output fuzzing | Split ReqLLM streams across arbitrary boundaries, UTF-8 bytes and tool arguments. Repeat terminal events. Vary unknown fields, malformed JSON and truncated data. | Compare normalized buffered and streamed output. Check for one completion, preserved fields and a defined error or partial result. |
 | Recovery | Generate Jido histories of start, signal, interruption, restart, restore and replay. Test state against a reference model. Consider external system fault testing separately. | Minimized sequence, observed state, expected state, seed and recovery trace. |
-| Mutation | Use Covenant to insert one deliberate defect and identify the obligation that catches it. | Changed expression, detecting tests and reviewed reason for any survivor. A passing test alone cannot establish sensitivity to a defect. |
+| Mutation | Run `mix plumbline.challenge` on demand. | Changed expression, detecting tests and reviewed reason for each survivor. A passing test alone cannot establish sensitivity to a defect. |
 | Performance | Use Benchee for a specific hot path with fixed inputs and controlled runtime versions. | Repeated measurements, variance and an agreed regression limit. |
 | Verification | Compare Burnish in `:same` mode in a review job. Investigate Lynx and Lean for small state transitions, retries, scheduling, normalization or serialization. | State the property, assumptions and proof scope. Separate proof, property test and syntax check results. Never treat a proposed rewrite as approval to edit. |
 
@@ -383,18 +383,50 @@ current findings. The JSON line includes a step ID, verdict, selected test
 count, sorted findings and a repair hint on failure. Static checks have zero
 tests. A focused failure returns a nonzero exit code. Run full CI after edits.
 
+For obligations, `tests` includes all executed tests in the selected files.
+`proofs` counts only passing tests linked to declared obligations.
+`obligations` includes missing required IDs. Check the findings for
+unverified cases even when the total number of tests increases.
+
+## Project checks
+
+Keep release procedures, provider fixtures and catalog commands in the
+host project. A configured plugin can use the default focused runner and
+the same plan and decoder as CI. This keeps focused runs independent of
+the saved assessment.
+
+The [test suite step](../README.md#require-a-test-suite) checks the minimum
+in each selected ExUnit file or each named scenario in that file. Plumbline
+uses it for plugin resolution, execution, focused runs and the six named
+cases of the suite decoder. Removing a file, skipping
+a test or truncating a stream must fail this step. It stays required at
+every standard. A test count alone cannot protect a specific assertion.
+Use a named case for each behavior the project promises to keep.
+
 ## Optional checks in the catalog
 
-Direct dependencies enable ExDNA, Covenant and Reach in this order. Each is
+Direct dependencies enable ExDNA and Reach in this order. Each is
 a separate blocking check. The [commands](../README.md#check-optional-tools)
 also appear in the repair suggestions. These checks do not raise the measured
 standard. They test the current folder and do not compare it with a prior run.
 
-Use Covenant to check its own contract format and test bindings. Use the
-independent obligations step to require specific IDs even if a file disappears.
-Use both when the package promises to keep those IDs. The default Covenant
-report under `test/contracts/coverage.json` is generated output. Changes to
-contract sources, `.ex_dna.exs` and `.reach.exs` invalidate local evidence.
+The native obligations step reads the project standard and active promises in
+`test/contracts/**/*.obligations.md`. Require explicit IDs to detect deleted
+declarations. The legacy coverage JSON is generated output. Changes to contract
+sources, `.ex_dna.exs` and `.reach.exs` invalidate local evidence.
+
+### Mutation evidence
+
+Run [a challenge](../guides/contracts.md#challenge-a-proof) outside ordinary CI.
+The worker checks the original twice. It records the exact change, each test
+that failed and the IDs those tests prove. An exception can detect a change
+without demonstrating the intended assertion. Keep Tune's separate check for
+a known defect and a specific assertion. A reviewed survivor stays in the
+score. A timeout counts as a survivor. An invalid change has no score.
+
+Climb reads full results for the current inputs and engine only. A focused
+run has its own output directory. Historical Covenant matrices carry no
+verified revision. None of these reports changes the measured level or lock.
 
 StreamData and Benchee supply measurements through tests. The dependency
 declaration alone gives no evidence of tested properties or performance.

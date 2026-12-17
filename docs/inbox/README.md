@@ -3,6 +3,13 @@
 Use the [documentation workflow](../AGENTS.md) to review new material.
 Paths in the log start at the project root. Keep one row per source.
 
+## Native contract verification on 2026-12-17
+
+| Source | Destination | Status | Review |
+| --- | --- | --- | --- |
+| 0.7.0 migration request | [Plan](../plans/own-contract-verification.md) | placed | Recorded the checks required before removing Covenant. |
+| `llmdb-mutation-parity.md` | [LLMDB results](../lessons/llmdb-mutation-parity.md) | placed | Compared full reports, proof identities and survivor IDs before and after migration. |
+
 ## Review on 2026-12-17
 
 All three documents passed through `docs/inbox/docs/` under their original
