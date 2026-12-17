@@ -43,12 +43,7 @@ defmodule Plumbline.Plugins.Practice do
         contracts()
 
       {:obligations, _, nil, _} ->
-        if Behavior.active?() do
-          {:ok, spec} = plan(context, step: :obligations)
-          [{:obligations, "test/plumbline/standard.exs", spec}]
-        else
-          []
-        end
+        declarations(context)
 
       {_, _, nil, _} ->
         []
@@ -57,6 +52,18 @@ defmodule Plumbline.Plugins.Practice do
         {:ok, spec} = plan(context, [step: key] ++ opts)
         [{key, reason, spec}]
     end)
+  end
+
+  defp declarations(context) do
+    native = Behavior.active?()
+
+    if native or Inventory.contracts?() do
+      {:ok, spec} = plan(context, step: :obligations)
+      source = if native, do: "test/plumbline/standard.exs", else: "test/contracts"
+      [{:obligations, source, spec}]
+    else
+      []
+    end
   end
 
   defp contracts do

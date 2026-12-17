@@ -26,6 +26,26 @@ mix plumbline
 Read the [first report](guides/getting-started.md), [compare a change](guides/tune.md),
 [protect a contract](guides/contracts.md), or [set up CI](guides/ci-and-locks.md).
 
+### Check whether tests catch defects
+
+Declare a promise once and tag an ExUnit test with its ID. Start with
+[a single boundary test](guides/contracts.md#challenge-a-proof).
+
+```sh
+mix plumbline.ci
+mix plumbline.challenge
+mix plumbline.climb
+```
+
+CI checks each binding. A challenge changes one expression at a time in a
+separate test VM. Run `mix plumbline.climb` even if the challenge exits
+with status 1. It shows the first change the tests missed in each group.
+
+Plumbline also reads [existing Covenant declarations](guides/contracts.md#migrate-from-covenant).
+The mutation operators and parts of the runner are adapted from
+[Covenant 0.2.0](https://github.com/tools4imps/covenant/tree/82daa2369fe16b8fddfa7cb721839599cacd0543).
+See the [MIT notice](LICENSES/Covenant-MIT.txt) for attribution and terms.
+
 ## Measure an agent change
 
 Plumbline uses an ordered [Elixir standard](lib/plumbline/standard.ex).
@@ -298,6 +318,7 @@ mix plumbline --verbose                Show tool output and settings
 mix plumbline --report [--agent]       Read local evidence
 mix plumbline --only STEP [--agent]    Run a focused check
 mix plumbline.ci                       Fail on required findings
+mix plumbline.challenge [GROUP ...]    Find changes the proofs miss
 mix plumbline.climb                    List repairs from local evidence
 mix plumbline.lock                     Preview the project lock
 mix plumbline.lock --write             Write the project lock for review
@@ -343,15 +364,14 @@ lock, all enabled checks are required.
 | Independent | `:obligations` | Local behavior files or opt in | Each required ID exists. Every declared obligation and named case has passing evidence. |
 | Independent | `:performance` | Opt in | Separate tests tagged `:load` and `:bench` under `test/perf` pass their assertions. |
 | Independent | `:ex_dna` | Direct dependency | `mix ex_dna --max-clones 0` finds no duplicate blocks under the project settings. |
-| Independent | `:covenant` | Direct dependency | `mix covenant.check` verifies the active obligations against the contract tests. |
 | Independent | `:reach` | Direct dependency | `mix reach.check --arch` finds no violations of the configured architecture rules. |
 
 ### Independent steps
 
 Run `mix plumbline --only STEP` for `coverage`, `api`, `examples`, `usage_rules`,
 `components`, `obligations` or `performance`. Omit the colon. Add `--agent` for
-JSON. A focused run leaves the full report unchanged. For ExDNA, Covenant
-and Reach, use the Mix commands in the table.
+JSON. A focused run leaves the full report unchanged. For ExDNA and Reach,
+use the Mix commands in the table.
 
 ### Credo rules
 
@@ -439,11 +459,6 @@ that require review when they change. An agent can change private functions,
 move implementation code or replace an internal dependency while the contract
 and the behavior tests continue to pass.
 
-[Covenant](https://github.com/tools4imps/covenant) links named obligations
-to the tests that prove them. Apply the same idea here. Name the module in
-a declaration test and name each observable promise in a behavior test.
-Plumbline can check the declarations without a Covenant dependency.
-
 ### Example with ReqLLM
 
 Callers rely on `ReqLLM.generate_text/3`, `ReqLLM.stream_text/3` and
@@ -511,6 +526,9 @@ For `AGENTS.md`:
 > Preserve the public API in `test/plumbline/api/` and the behavior in `test/contracts/`. You may refactor internals. Get maintainer approval before changing a public contract or its expected results.
 
 ## Current command reference
+
+Use [challenge a proof](guides/contracts.md#challenge-a-proof) to select
+modules, recompile macro callers and review surviving changes.
 
 ### Capture a public API
 

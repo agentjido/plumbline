@@ -25,6 +25,10 @@ Read the [contributor instructions](../AGENTS.md) before you change a check.
   independent checks and proposed checks. Start here to add a check.
 - [Credo checks](credo.md) lists the rules, their sources and licenses.
   See [Add a local rule](credo.md#add-a-local-rule) for the test procedure.
+- [Contract verification in 0.7.0](plans/own-contract-verification.md) gives
+  the acceptance criteria for replacing the Covenant integration.
+- [LLMDB mutation parity](lessons/llmdb-mutation-parity.md) shows how to
+  repeat the comparison of all 591 changes and their test results.
 - [Write a plugin](../README.md#write-a-plugin) explains how to add a project
   check. See the [project license](../LICENSE) for reuse terms.
 

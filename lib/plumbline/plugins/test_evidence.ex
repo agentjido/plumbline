@@ -73,7 +73,10 @@ defmodule Plumbline.Plugins.TestEvidence do
        %{"id" => id, "status" => status, "name" => name, "file" => file, "line" => line} = row}
       when is_integer(line) and line >= 0 and status in ~w(pass fail skip excluded unverified) ->
         if Enum.all?([id, name, file], &(is_binary(&1) and String.trim(&1) != "")) do
-          Map.take(row, ~w(id name file line status obligation scenario failure))
+          Map.take(
+            row,
+            ~w(id name file line status obligation invalid_obligation scenario invalid_scenario failure)
+          )
         else
           :invalid
         end
@@ -99,9 +102,11 @@ defmodule Plumbline.Plugins.TestEvidence do
   end
 
   defp finding(row) do
+    ids = row["obligation"] |> List.wrap() |> Enum.join(", ")
+
     %{
       id: row["id"],
-      message: String.trim("#{row["obligation"]} #{row["status"]} #{row["name"]}"),
+      message: String.trim("#{ids} #{row["status"]} #{row["name"]}"),
       file: row["file"],
       line: row["line"]
     }

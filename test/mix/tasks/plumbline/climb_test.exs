@@ -61,14 +61,14 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
 
   test "standalone tool guidance comes before standard and practice repairs" do
     File.write!(".plumbline.exs", "[ex_dna: true, covenant: true, reach: true, examples: true]")
-    record(~w(examples format ex_dna covenant.check reach.check ex_dna))
+    record(~w(examples format ex_dna obligations reach.check ex_dna))
 
     assert climb([]) == [
              "Inspect duplicate blocks with mix ex_dna --max-clones 0.",
-             "Trace missing or failing obligation IDs with mix covenant.check.",
              "Inspect forbidden dependencies with mix reach.check --arch.",
              "Build · Run mix format and review the diff.",
-             "Inspect examples with mix plumbline --only examples --agent."
+             "Inspect examples with mix plumbline --only examples --agent.",
+             "Inspect obligations with mix plumbline --only obligations --agent."
            ]
 
     assert climb(["--limit", "2"]) == Enum.take(climb([]), 2)

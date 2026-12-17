@@ -17,11 +17,11 @@ defmodule Mix.Tasks.Plumbline.Climb do
 
   @impl true
   @spec run([String.t()]) :: :ok
-  def run([]), do: Mix.shell().info(Plumbline.climb())
+  def run([]), do: IO.puts(Plumbline.climb())
 
   def run(["--limit", value]) do
     case Integer.parse(value) do
-      {limit, ""} when limit > 0 -> Mix.shell().info(Plumbline.climb(limit: limit))
+      {limit, ""} when limit > 0 -> IO.puts(Plumbline.climb(limit: limit))
       _ -> usage()
     end
   end

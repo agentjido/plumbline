@@ -3,12 +3,12 @@ defmodule Plumbline.Catalog do
 
   alias Plumbline.Contract.Context
   alias Plumbline.Executor
+  alias Plumbline.Mutation.Reports
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
   @plugins [
     ex_dna: Plugins.ExDNA,
-    covenant: Plugins.Covenant,
     reach: Plugins.Reach,
     xref: Plugins.Xref,
     credo: Plugins.Credo,
@@ -25,6 +25,30 @@ defmodule Plumbline.Catalog do
   @practices Keyword.keys(Standards.practices())
 
   @type candidate :: {atom(), boolean(), String.t()}
+
+  @doc "Translate the former contract switch to a single native obligations check."
+  @spec overrides(keyword(), Context.t()) :: keyword()
+  def overrides(settings, context) do
+    {legacy, settings} = Keyword.pop(settings, :covenant, :covenant in context.deps)
+
+    case legacy do
+      true -> Keyword.put_new(settings, :obligations, true)
+      false -> settings
+      _ -> Mix.raise("Use obligations: [enabled: true, required: [...]] in .plumbline.exs.")
+    end
+  end
+
+  @doc "Read supplementary reports from enabled built-in tools for climb only."
+  @spec climb_notes([Plumbline.Plan.entry()], function()) :: String.t()
+  def climb_notes(plan, fingerprint) do
+    case List.keyfind(plan, :obligations, 0) do
+      {:obligations, _, spec} when not is_nil(spec) ->
+        Reports.preview(fingerprint) <> Plugins.CovenantMutations.preview()
+
+      _ ->
+        ""
+    end
+  end
 
   @doc "Identify loaded providers, including local path dependencies."
   @spec revisions(list()) :: [{module(), binary() | nil}]
@@ -133,7 +157,7 @@ defmodule Plumbline.Catalog do
 
     settings = for key <- [:dialyzer, :xref], project[key] not in [nil, []], do: "mix.exs #{key}"
 
-    tools = Enum.filter(~w(boundary covenant burnish ragex)a, &(&1 in deps))
+    tools = Enum.filter(~w(boundary burnish ragex)a, &(&1 in deps))
 
     files ++ settings ++ tools
   end

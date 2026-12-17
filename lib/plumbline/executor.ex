@@ -91,7 +91,7 @@ defmodule Plumbline.Executor do
     message =
       if String.valid?(message) and message != "", do: message, else: "Invalid check result."
 
-    Mix.shell().error("Plumbline · #{id}: #{message}")
+    IO.puts(:stderr, "Plumbline · #{id}: #{message}")
     Observation.result(id, max(status, 1), %Observation{findings: [message]})
   end
 end
