@@ -8,6 +8,7 @@ defmodule Plumbline.Plugins.TestSuiteTest do
   @b "test/some/b_test.exs"
   @minimum %{@b => 1, @a => 2}
 
+  @tag scenario: "plan"
   test "plan the same files and minimums with a fixed seed, test environment and optional tags" do
     {:ok, spec} = plan(include: ["replay"], env: [{"MODE", "offline"}])
 
@@ -29,12 +30,18 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     assert Spec.validate!(spec, TestSuite) == spec
   end
 
+  @tag scenario: "invalid"
   test "reject empty or ambiguous plans and paths outside the test tree" do
     for value <- [
           %{},
           [],
           %{@a => 0},
           %{@a => 1.5},
+          %{@a => %{}},
+          %{@a => %{"" => 1}},
+          %{@a => %{" bad" => 2}},
+          %{@a => %{"strict" => 0}},
+          %{@a => %{strict: 1}},
           %{"other/x_test.exs" => 1},
           %{"test/../x_test.exs" => 1},
           %{"test/*_test.exs" => 1},
@@ -52,6 +59,7 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     assert_raise Mix.Error, fn -> Spec.validate!(bad, TestSuite) end
   end
 
+  @tag scenario: "files"
   test "each file has its own floor and extra passing tests are allowed" do
     assert {:ok, %{metrics: %{tests: 4, files: 2}}} = decode([@b, @a, @b, @a])
     assert {:error, message} = decode([@b, @b, @b, @a])
@@ -62,6 +70,7 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     assert {:error, _} = decode([@a, @a, @b, "test/c_test.exs"])
   end
 
+  @tag scenario: "status"
   test "a passing total cannot mask skipped, excluded or failed cases" do
     for status <- ~w(skip excluded fail unverified) do
       assert {:error, message} = decode([@a, @a, @b, {@b, status}])
@@ -70,6 +79,27 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     end
   end
 
+  @tag scenario: "scenarios"
+  test "a scenario cannot borrow passes from other cases or files" do
+    minimum = %{@a => %{"auto" => 2, "strict" => 1}, @b => 1}
+    assert {:ok, spec} = TestSuite.plan(Context.current(), minimum: minimum)
+
+    run = fn third ->
+      output =
+        [{@a, "auto"}, {@a, "strict"}, {@a, third}, {@b, "auto"}]
+        |> Enum.with_index(fn {path, scenario}, index -> row({path, "pass", scenario}, index) end)
+        |> Enum.join("\n")
+
+      TestSuite.decode(spec, %Execution{output: output <> "\nPLUMBLINE_SUITE 4", exit_code: 0})
+    end
+
+    assert {:ok, %{metrics: %{tests: 4, files: 2, scenarios: 2}}} = run.("auto")
+    assert {:error, message} = run.("strict")
+    assert message =~ "#{@a} scenario auto expected at least 2 passing tests, got 1"
+    assert {:error, _} = run.(nil)
+  end
+
+  @tag scenario: "events"
   test "refuse partial streams, duplicate IDs and unexplained exits" do
     assert {:error, "Incomplete ExUnit stream"} = run("plain output", 0)
     assert {:error, "Invalid ExUnit record"} = run("PLUMBLINE_TEST {bad}\nPLUMBLINE_SUITE 1", 0)
@@ -85,9 +115,10 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     run("ordinary output\n#{lines}\nPLUMBLINE_SUITE #{length(files)}\n", code)
   end
 
-  defp row({file, status}, index) do
+  defp row({file, status, scenario}, index) do
     data = %{
       file: file,
+      scenario: scenario,
       line: 10,
       name: "test #{index}",
       id: "Example.test #{index}",
@@ -97,6 +128,7 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     "PLUMBLINE_TEST " <> JSON.encode!(data)
   end
 
+  defp row({file, status}, index), do: row({file, status, nil}, index)
   defp row(file, index), do: row({file, "pass"}, index)
 
   defp run(output, code) do

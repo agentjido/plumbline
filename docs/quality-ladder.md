@@ -396,8 +396,9 @@ the same plan and decoder as CI. This keeps focused runs independent of
 the saved assessment.
 
 The [test suite step](../README.md#require-a-test-suite) checks the minimum
-in each selected ExUnit file. Plumbline uses it for plugin resolution,
-execution, focused runs and the suite decoder. Removing a file, skipping
+in each selected ExUnit file or each named scenario in that file. Plumbline
+uses it for plugin resolution, execution, focused runs and the six named
+cases of the suite decoder. Removing a file, skipping
 a test or truncating a stream must fail this step. It stays required at
 every standard. A test count alone cannot protect a specific assertion.
 Use a named case for each behavior the project promises to keep.

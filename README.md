@@ -802,12 +802,20 @@ cannot cover missing tests in another.
 [
   plugins: [
     {Plumbline.Plugins.TestSuite,
-     minimum: %{"test/replay/chat_test.exs" => 4, "test/replay/tools_test.exs" => 2},
+     minimum: %{
+       "test/replay/chat_test.exs" => 4,
+       "test/replay/tools_test.exs" => %{"auto" => 2, "strict" => 1}
+     },
      include: ["replay"],
      env: [{"FIXTURE_MODE", "replay"}, {"LIVE", nil}]}
   ]
 ]
 ```
+
+The tools file must have two passes tagged `@tag scenario: "auto"` and
+one tagged `@tag scenario: "strict"`. Each test in that file needs a
+string scenario tag. More passes for one scenario cannot replace another.
+The result reports passed tests, files and required scenarios.
 
 Use `include` only for tags that the project can run safely. The example
 assumes the project implements replay mode. Use nonsecret overrides in
