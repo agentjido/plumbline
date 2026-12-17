@@ -383,6 +383,25 @@ current findings. The JSON line includes a step ID, verdict, selected test
 count, sorted findings and a repair hint on failure. Static checks have zero
 tests. A focused failure returns a nonzero exit code. Run full CI after edits.
 
+For obligations, `tests` includes all executed tests in the selected files.
+`proofs` counts only passing tests linked to declared obligations.
+`obligations` includes missing required IDs. Check the findings for
+unverified cases even when the total number of tests increases.
+
+## Project checks
+
+Keep release procedures, provider fixtures and catalog commands in the
+host project. A configured plugin can use the default focused runner and
+the same plan and decoder as CI. This keeps focused runs independent of
+the saved assessment.
+
+The [test suite step](../README.md#require-a-test-suite) checks the minimum
+in each selected ExUnit file. Plumbline uses it for plugin resolution,
+execution, focused runs and the suite decoder. Removing a file, skipping
+a test or truncating a stream must fail this step. It stays required at
+every standard. A test count alone cannot protect a specific assertion.
+Use a named case for each behavior the project promises to keep.
+
 ## Optional checks in the catalog
 
 Direct dependencies enable ExDNA, Covenant and Reach in this order. Each is

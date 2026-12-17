@@ -25,7 +25,8 @@ defmodule Plumbline.TerminalTest do
       assert output =~ ~r/✓ Tested +210 passed · 96.45% coverage/
       assert output =~ ~r/✓ Documented +100% docs and specs/
       assert output =~ ~r/✓ Type checked +No Dialyzer errors/
-      assert output =~ ~r/✓ Contracts +3 API tests · 9 behavior cases/
+      assert output =~ ~r/✓ Contracts +3 API tests · 5 passing proofs · 3 obligations/
+      refute output =~ "9 behavior cases"
       assert output =~ "PASS  11/11 checks"
       assert length(String.split(output, "\n", trim: true)) == 7
       refute output =~ "raw log"
@@ -157,7 +158,7 @@ defmodule Plumbline.TerminalTest do
   defp passing("mix", ["plumbline.step", "api" | _], _), do: {"api pass · 3 tests\n", 0}
 
   defp passing("mix", ["plumbline.step", "obligations" | _], _),
-    do: {"obligations pass · 9 tests\n", 0}
+    do: {"obligations pass · 9 tests · 5 passing proofs · 3 obligations\n", 0}
 
   defp passing("mix", _, _), do: {"raw log\n", 0}
 end

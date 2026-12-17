@@ -2,6 +2,7 @@ defmodule Plumbline.Catalog do
   @moduledoc "Built-in providers and activation rules shipped with this version of Plumbline."
 
   alias Plumbline.Contract.Context
+  alias Plumbline.Executor
   alias Plumbline.Plugins
   alias Plumbline.Standards
 
@@ -31,7 +32,7 @@ defmodule Plumbline.Catalog do
     providers = for {key, _, check} <- plan, check != nil, do: provider(key)
 
     proofs =
-      if Plugins.Practice in providers do
+      if Plugins.Practice in providers or Plugins.TestSuite in providers do
         [
           Plumbline.Behavior,
           Plumbline.Standard.Requirement,
@@ -80,7 +81,7 @@ defmodule Plumbline.Catalog do
     for key <- Enum.uniq(Standards.keys() ++ @practices ++ configured),
         mod = provider(key),
         Code.ensure_loaded?(mod),
-        function_exported?(mod, :focused, 3),
+        function_exported?(mod, :focused, 3) or (mod == key and key in configured),
         do: key
   end
 
@@ -96,7 +97,29 @@ defmodule Plumbline.Catalog do
         Mix.raise("Unknown step #{name}.")
 
     {_, _, spec} = List.keyfind(plan, key, 0, {key, nil, nil})
-    provider(key).focused(key, spec, agent)
+    mod = provider(key)
+
+    if function_exported?(mod, :focused, 3) do
+      mod.focused(key, spec, agent)
+    else
+      run_plugin(%{id: name, provider: mod, spec: spec}, agent)
+    end
+  end
+
+  defp run_plugin(check, agent) do
+    device = if agent, do: :stderr, else: :stdio
+    result = Executor.run(check, &System.cmd/3, device)
+    status = if result.exit_code == 0, do: :pass, else: :fail
+
+    if agent do
+      data = Map.take(result, [:exit_code, :metrics, :findings])
+      IO.puts(JSON.encode!(Map.merge(data, %{step: result.id, status: status})))
+    else
+      Mix.shell().info("#{result.id} #{status}")
+    end
+
+    if status == :fail, do: Mix.raise("#{result.id} failed", exit_status: 1)
+    :ok
   end
 
   @doc "Identify project settings and tools for the human report."

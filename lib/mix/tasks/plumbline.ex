@@ -42,7 +42,7 @@ defmodule Mix.Tasks.Plumbline do
           mix plumbline.lock --write             Write the project lock for review
 
           Built-in steps: #{Enum.join(Catalog.steps(), " ")}
-          For a configured plugin with focused/3, use its module name.
+          For a configured project plugin, use its module name.
           """
       )
 

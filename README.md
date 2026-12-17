@@ -215,7 +215,7 @@ check once. Redirected output has no spinner or color.
   ✓ Tested         42 passed · 96.0% coverage
   ✓ Documented     100% docs and specs
   ✓ Type checked   No Dialyzer errors
-  ✓ Contracts      3 API tests · 9 behavior cases
+  ✓ Contracts      3 API tests · 9 passing proofs · 3 obligations
 
   PASS  11/11 checks
 ```
@@ -767,6 +767,14 @@ To supply options, pair the module with a keyword list.
 [plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]]
 ```
 
+For a development-only check, you can load the module directly from a
+file outside `lib/`. Include that file in the check's inputs.
+
+```elixir
+Code.require_file("checks/catalog.exs", __DIR__)
+[plugins: [MyRepo.Checks.Catalog]]
+```
+
 `plugins: []` adds nothing. The resolver keeps the catalog and discovery order,
 then adds new modules in declaration order. An explicit entry for a discovered
 module keeps its position and runs once. A top-level override wins for each
@@ -783,6 +791,33 @@ The project must supply the plugin and Mix task. Plumbline does not install
 dependencies. Duplicate explicit entries, conflicting aliases, unavailable
 modules and invalid plans stop the run before the first check. See
 [`DocLinks`](#declare-inputs-and-results) for the implementation.
+
+### Require a test suite
+
+Use `Plumbline.Plugins.TestSuite` when a set of tests must run on every
+change. Set a positive minimum for each file. Extra passes in one file
+cannot cover missing tests in another.
+
+```elixir
+[
+  plugins: [
+    {Plumbline.Plugins.TestSuite,
+     minimum: %{"test/replay/chat_test.exs" => 4, "test/replay/tools_test.exs" => 2},
+     include: ["replay"],
+     env: [{"FIXTURE_MODE", "replay"}, {"LIVE", nil}]}
+  ]
+]
+```
+
+Use `include` only for tags that the project can run safely. The example
+assumes the project implements replay mode. Use nonsecret overrides in
+`env`. A `nil` value removes a variable from the child process.
+
+Run `mix plumbline --only Plumbline.Plugins.TestSuite --agent` to inspect
+the totals. Every selected test must pass. A skipped or excluded test,
+duplicate ID, missing file, incomplete event stream or nonzero exit fails
+the step. Use [behavior contracts](guides/contracts.md) when you must also
+protect specific scenarios.
 
 ## Override defaults
 
@@ -818,10 +853,14 @@ requires at least one of these callbacks. If both exist, it calls only
 `plan/2`. Keep planning, decoding and formatting free of side effects.
 
 The plan key sets the check ID. Two plugins can use the same Mix command.
-To support a separate run, implement the optional `focused(key, spec, agent?)`
-callback. Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
-module name. The callback runs the check, prints the result and returns `:ok`
-or raises on failure. Leave full CI evidence unchanged. The optional
+Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
+module name. Plumbline uses the same command, environment and decoder as
+CI and leaves saved evidence unchanged. Add `--agent` for one JSON document
+on stdout. Child output goes to stderr. A failed check exits nonzero.
+
+Use the optional `focused(key, spec, agent?)` callback when a check needs
+its own diagnostics. It takes precedence over the planned command for a
+focused run. It must return `:ok` or raise on failure. The optional
 `progress/1` and `detail/1` callbacks provide display text. Checks in a
 cumulative standard can also implement `gap/3` and `summary/1`.
 

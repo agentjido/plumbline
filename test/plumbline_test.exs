@@ -20,7 +20,7 @@ defmodule PlumblineTest do
       end)
 
     assert failures ==
-             ~w(compile format deps.unlock xref credo plumbline_credo coverage dialyzer api obligations)
+             ~w(compile format deps.unlock xref credo plumbline_credo coverage plumbline.package_rules dialyzer Plumbline.Plugins.TestSuite api obligations)
 
     assert_received {:check, ["credo", "--strict", "--format", "oneline", "--config-file", path]}
     assert path == Application.app_dir(:plumbline, "priv/credo.exs")
@@ -32,6 +32,12 @@ defmodule PlumblineTest do
     assert_received {:check, ["doctor", "--config-file", config, "--raise", "--failed"]}
     assert File.regular?(config)
     assert_received {:check, ["dialyzer", "--list-unused-filters"]}
+    assert_received {:check, ["plumbline.package_rules"]}
+
+    assert_received {:check,
+                     ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All" | files]}
+
+    assert "test/plumbline/plugins/test_suite_test.exs" in files
     assert_received {:check, ["plumbline.step", "obligations", "[]"]}
   end
 

@@ -249,9 +249,11 @@ defmodule Mix.Tasks.Plumbline.CiTest do
   end
 
   test "CI runs coverage in test and forwards the selected Credo checks", %{tmp_dir: dir} do
-    plan = Plan.current()
-
     File.cd!(dir, fn ->
+      File.mkdir_p!("test/plumbline/api")
+      File.write!("test/plumbline/api/demo_test.exs", "use Plumbline.APICase")
+      plan = Plan.current()
+
       output =
         capture_io(fn ->
           assert :ok ==

@@ -57,6 +57,13 @@ declared promise and the `expected` value of each proof.
 
 ## Three kinds of evidence
 
+Run `mix plumbline --only obligations --agent` for three counts.
+`tests` counts executed tests in the selected files. `proofs` counts
+passing tests bound to a declared case or Covenant obligation.
+`obligations` counts the distinct IDs in scope, including missing required
+IDs. An unrelated passing test adds only to `tests`. Check the verdict
+and findings before you use these counts.
+
 - **Declarations.** The `obligations` objective checks that each required ID
   has a written declaration with a must statement. It runs no tests.
 - **Passing proofs.** The `obligation_tests` objective binds each native case

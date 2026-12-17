@@ -32,6 +32,15 @@ defmodule Plumbline.Plugins.TestEvidence do
     args = ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All"] ++ paths
     {output, code} = command.("mix", args, env: @env, stderr_to_stdout: true)
 
+    case events(output, code) do
+      {:ok, rows} -> assess.(rows)
+      {:error, message} -> %Observation{status: :error, findings: [message]}
+    end
+  end
+
+  @doc "Validate a complete ExUnit event stream before a check counts any test."
+  @spec events(binary(), non_neg_integer()) :: {:ok, [map()]} | {:error, String.t()}
+  def events(output, code) do
     records =
       output
       |> String.split("\n")
@@ -42,19 +51,19 @@ defmodule Plumbline.Plugins.TestEvidence do
     cond do
       length(records) != length(rows) + 1 or
           List.last(records) != "PLUMBLINE_SUITE #{length(rows)}" ->
-        %Observation{status: :error, findings: ["Incomplete ExUnit stream"]}
+        {:error, "Incomplete ExUnit stream"}
 
       :invalid in rows ->
-        %Observation{status: :error, findings: ["Invalid ExUnit record"]}
+        {:error, "Invalid ExUnit record"}
 
       length(Enum.uniq_by(rows, & &1["id"])) != length(rows) ->
-        %Observation{status: :error, findings: ["Duplicate ExUnit case ID"]}
+        {:error, "Duplicate ExUnit case ID"}
 
       code != 0 and not Enum.any?(rows, &(&1["status"] in ~w(fail unverified))) ->
-        %Observation{status: :error, findings: ["mix test exited with code #{code}"]}
+        {:error, "mix test exited with code #{code}"}
 
       true ->
-        assess.(Enum.sort_by(rows, & &1["id"]))
+        {:ok, Enum.sort_by(rows, & &1["id"])}
     end
   end
 
