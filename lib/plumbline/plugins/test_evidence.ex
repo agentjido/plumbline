@@ -71,9 +71,12 @@ defmodule Plumbline.Plugins.TestEvidence do
     case JSON.decode(json) do
       {:ok,
        %{"id" => id, "status" => status, "name" => name, "file" => file, "line" => line} = row}
-      when is_binary(id) and is_binary(file) and is_integer(line) and is_binary(name) and
-             status in ~w(pass fail skip excluded unverified) ->
-        Map.take(row, ~w(id name file line status obligation scenario failure))
+      when is_integer(line) and line >= 0 and status in ~w(pass fail skip excluded unverified) ->
+        if Enum.all?([id, name, file], &(is_binary(&1) and String.trim(&1) != "")) do
+          Map.take(row, ~w(id name file line status obligation scenario failure))
+        else
+          :invalid
+        end
 
       _ ->
         :invalid

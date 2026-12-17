@@ -106,6 +106,14 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     line = row(@a, 1)
     assert {:error, "Duplicate ExUnit case ID"} = run("#{line}\n#{line}\nPLUMBLINE_SUITE 2", 0)
     assert {:error, "mix test exited with code 7"} = decode([@a, @a, @b], 7)
+
+    "PLUMBLINE_TEST " <> json = line
+
+    for {key, value} <- [{"id", ""}, {"id", "  "}, {"name", ""}, {"file", " "}, {"line", -1}] do
+      invalid = json |> JSON.decode!() |> Map.put(key, value) |> JSON.encode!()
+      output = "#{row(@a, 0)}\nPLUMBLINE_TEST #{invalid}\n#{row(@b, 2)}\nPLUMBLINE_SUITE 3"
+      assert {:error, "Invalid ExUnit record"} = run(output, 0)
+    end
   end
 
   defp plan(opts \\ []), do: TestSuite.plan(Context.current(), [minimum: @minimum] ++ opts)
