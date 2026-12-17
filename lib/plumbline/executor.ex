@@ -7,14 +7,25 @@ defmodule Plumbline.Executor do
 
   @doc "Run the command once and clean up the result file even if execution fails."
   @spec run(check(), function(), IO.device()) :: Observation.result()
-  def run(%{id: id, spec: spec} = check, command, device \\ :stdio) do
+  def run(check, command, device \\ :stdio) do
+    {result, _} = invoke(check, command, device)
+    result
+  end
+
+  @doc "Keep the child log for terminal diagnostics without changing the decoder input."
+  @spec capture(check(), function()) :: {Observation.result(), binary()}
+  def capture(check, command), do: invoke(check, command, nil)
+
+  defp invoke(%{id: id, spec: spec} = check, command, device) do
     path = if spec.result_file, do: result_path()
 
     try do
       {output, code} = execute(spec, command, path, device)
-      decode(check, %Execution{exit_code: code, output: output}, path)
+      input = if spec.output == :capture, do: output
+      result = decode(check, %Execution{exit_code: code, output: input}, path)
+      {result, output}
     rescue
-      error -> failure(id, 1, Exception.message(error))
+      error -> {failure(id, 1, Exception.message(error)), ""}
     after
       if path, do: File.rm(path)
     end
@@ -28,17 +39,12 @@ defmodule Plumbline.Executor do
   defp execute(spec, command, path, device) do
     opts = [env: environment(spec, path), stderr_to_stdout: true]
 
-    case spec.output do
-      :capture ->
-        {output, status} = command.("mix", spec.args, opts)
-        IO.binwrite(device, output)
-        {output, status}
-
-      :stream ->
-        {_, status} =
-          command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(device, :line)))
-
-        {nil, status}
+    if spec.output == :stream and device do
+      command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(device, :line)))
+    else
+      {output, status} = command.("mix", spec.args, opts)
+      if device, do: IO.binwrite(device, output)
+      {output, status}
     end
   end
 

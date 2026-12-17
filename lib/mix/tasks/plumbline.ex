@@ -4,6 +4,7 @@ defmodule Mix.Tasks.Plumbline do
   alias Plumbline.Catalog
   alias Plumbline.Report
   alias Plumbline.Standards
+  alias Plumbline.Terminal
 
   @shortdoc "Assess the current project and report quality gaps"
   @moduledoc """
@@ -15,7 +16,8 @@ defmodule Mix.Tasks.Plumbline do
 
   @impl true
   @spec run([String.t()]) :: :ok
-  def run([]), do: human(Plumbline.ci())
+  def run([]), do: Terminal.run()
+  def run(["--verbose"]), do: human(Plumbline.ci())
   def run(["--agent"]), do: agent(quiet_assessment())
   def run(["--report"]), do: human(Plumbline.report())
   def run(["--report", "--agent"]), do: agent(Plumbline.report())
@@ -31,6 +33,7 @@ defmodule Mix.Tasks.Plumbline do
           """
 
           mix plumbline [--agent]                Run a fresh assessment
+          mix plumbline --verbose                Show tool output and settings
           mix plumbline --report [--agent]       Read local evidence
           mix plumbline --only STEP [--agent]    Run a focused check
           mix plumbline.ci                       Fail on required findings
@@ -43,7 +46,8 @@ defmodule Mix.Tasks.Plumbline do
           """
       )
 
-  def run(_), do: Mix.raise("Usage: mix plumbline [--report | --only STEP] [--agent]")
+  def run(_),
+    do: Mix.raise("Usage: mix plumbline [--verbose | [--report | --only STEP] [--agent]]")
 
   defp quiet_assessment do
     parent = Process.group_leader()

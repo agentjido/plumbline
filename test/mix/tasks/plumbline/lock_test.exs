@@ -26,6 +26,8 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     assert {:ok, candidate} = Plumbline.climb(propose: true)
     assert "plumbline 2\nthrough type_checked\ncoverage 96\ncheck " <> _ = candidate
 
+    # A previous Mix.Project.in_project/3 can leave a one-time app heading pending.
+    Mix.Shell.IO.print_app()
     preview = run([])
     assert preview =~ "through type_checked"
     assert preview =~ "coverage 96"

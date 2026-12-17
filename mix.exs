@@ -1,11 +1,31 @@
 defmodule Plumbline.MixProject do
   use Mix.Project
 
+  @version "0.6.0"
+  @source_url "https://github.com/agentjido/plumbline"
+
   def project do
     [
       app: :plumbline,
-      version: "0.5.0",
+      name: "Plumbline",
+      version: @version,
       elixir: "~> 1.20",
+      description:
+        "Measure Elixir code quality and verify public APIs and behavior against a project standard.",
+      source_url: @source_url,
+      package: [
+        licenses: ["Apache-2.0"],
+        maintainers: ["Mike Hostetler"],
+        links: %{
+          "GitHub" => @source_url,
+          "Documentation" => "https://hexdocs.pm/plumbline",
+          "Changelog" => "https://hexdocs.pm/plumbline/changelog.html",
+          "Issues" => "#{@source_url}/issues"
+        },
+        files:
+          ~w(lib priv/credo.exs priv/doctor.exs guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md LICENSE CHANGELOG.md)
+      ],
+      docs: docs(),
       test_ignore_filters: ["test/plumbline/standard.exs"],
       dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo]],
       deps: deps()
@@ -14,11 +34,30 @@ defmodule Plumbline.MixProject do
 
   def application, do: [extra_applications: [:tools]]
 
+  defp docs do
+    [
+      main: "overview",
+      source_ref: "v#{@version}",
+      extras:
+        ~w(guides/overview.md guides/getting-started.md guides/tune.md guides/contracts.md guides/ci-and-locks.md CHANGELOG.md),
+      groups_for_extras: [Guides: ~r/^guides\//, Project: ["CHANGELOG.md"]],
+      groups_for_modules: [
+        "Public API": [Plumbline, Plumbline.APICase, Plumbline.Standard.Requirement],
+        "Plugin API": [Plumbline.Plugin, ~r/^Plumbline\.Contract\./],
+        "Built-in checks": ~r/^Plumbline\.(Plugins|Credo)\./,
+        "Mix tasks": ~r/^Mix\.Tasks\.Plumbline/,
+        Internals: ~r/^Plumbline\./
+      ]
+    ]
+  end
+
   defp deps do
     [
       {:credo, "~> 1.7", runtime: false},
       {:dialyxir, "~> 1.4", runtime: false},
       {:doctor, "~> 0.23.0", runtime: false},
+      {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
+      {:git_ops, "~> 2.12.4", only: :dev, runtime: false},
       # Exercise every supported Credo package during Plumbline development.
       {:credo_contrib, "~> 0.4.0", only: [:dev, :test], runtime: false},
       {:credo_naming, "~> 2.1.0", only: [:dev, :test], runtime: false},

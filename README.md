@@ -1,17 +1,30 @@
 # Plumbline
 
-**One opinionated quality check for Elixir packages.** Plumbline turns the
-checks you would put in a `mix quality` or `mix precommit` alias into a
-report that tells you what passed, what failed and what to fix first.
+Plumbline measures Elixir code quality and checks public APIs and behavior
+against a project standard. Tune gives coding agents evidence for each
+change. Maintainers choose what CI must protect.
 
-The rules come from work on [Jido](https://github.com/agentjido/jido) and
-[ReqLLM](https://github.com/agentjido/req_llm). Maintainers get a console
-report. Coding agents get the same findings as JSON. You decide what to
-change and what to enforce in CI.
+[Guides](guides/overview.md) · [Quality steps](#quality-steps) ·
+[Commands](#current-command-reference) · [Configuration](#override-defaults) ·
+[Contributor docs](https://github.com/agentjido/plumbline/blob/main/docs/README.md) ·
+[License](LICENSE)
 
-[Install from GitHub](#install-from-github) · [Quality steps](#quality-steps) ·
-[Define behavior](#define-required-behavior) · [Protect a public API](#mark-a-public-api) ·
-[Lock an improvement](#protect-an-improvement) · [Configure checks](#override-defaults)
+## Install
+
+Use Elixir 1.20 or a later 1.x release. Add Plumbline to `deps/0` in `mix.exs`.
+
+```elixir
+{:plumbline, "~> 0.6.0", only: [:dev, :test], runtime: false}
+```
+
+```sh
+mix deps.get
+mix compile
+mix plumbline
+```
+
+Read the [first report](guides/getting-started.md), [compare a change](guides/tune.md),
+[protect a contract](guides/contracts.md), or [set up CI](guides/ci-and-locks.md).
 
 ## Measure an agent change
 
@@ -136,8 +149,8 @@ files require maintainer review. Other helpers and external data are outside
 this digest. A passing check cannot establish that the specification is
 complete or that a test checks every part of the promise.
 
-Plumbline uses its own [local standard](test/plumbline/standard.exs) and
-[tagged tests](test/plumbline/behavior/standard_test.exs).
+Plumbline uses its own [local standard](https://github.com/agentjido/plumbline/blob/main/test/plumbline/standard.exs) and
+[tagged tests](https://github.com/agentjido/plumbline/blob/main/test/plumbline/behavior/standard_test.exs).
 
 ## Defect detection
 
@@ -181,7 +194,7 @@ Save the report outside the measured inputs. Tune runs the clean proofs and
 checks the binding, source edit and supplied evidence. The external runner
 must independently confirm the defect. Tune never runs a script named by a
 report. A report cannot grant CI approval. See the
-[executable examples](test/plumbline/defect_challenge_test.exs).
+[executable examples](https://github.com/agentjido/plumbline/blob/main/test/plumbline/defect_challenge_test.exs).
 
 ## Check a package
 
@@ -191,44 +204,34 @@ Run this in the project root, including when you have uncommitted edits.
 mix plumbline
 ```
 
-Suppose every test passes, but a parser still has untested error paths.
-Here is an abbreviated example of the output from v0.5.0.
+In an interactive terminal, a spinner shows the active check and elapsed
+time. Each completed row summarizes the checks for one level. API and
+behavior checks share the Contracts row. The final count includes each
+check once. Redirected output has no spinner or color.
 
 ```console
-Plumbline · compile
-Plumbline · format
-Plumbline · deps.unlock
-Plumbline · xref
-No cycles found
-Plumbline · credo
-Plumbline · coverage · minimum 90%
-Result: 42 passed
-Plumbline · coverage failed (check exit 3)
-Plumbline · doctor
-Doctor validation has passed!
-Plumbline · dialyzer
-Total errors: 0, Skipped: 0, Unnecessary Skips: 0
+  ✓ Build          No warnings or cycles
+  ✓ Readable       No Credo findings
+  ✓ Tested         42 passed · 96.0% coverage
+  ✓ Documented     100% docs and specs
+  ✓ Type checked   No Dialyzer errors
+  ✓ Contracts      3 API tests · 9 behavior cases
 
-example 1.2.0 · Plumbline 0.5.0 · dev
-CI         FAIL · no lock · all enabled checks required
-Protected  none
-Measured   Readable · 86.0% coverage
-Failed     coverage
-Next       Tested · Raise coverage from 86.0% to at least 90%.
-  Build         met
-  Readable      met
-  Tested        Raise coverage from 86.0% to at least 90%.
-  Documented    checks passed · reach Tested first
-  Type checked  checks passed · reach Tested first
+  PASS  11/11 checks
 ```
 
-The package reached **Readable**. Doctor and Dialyzer passed, but the next
-level is **Tested**. Closing the coverage gap would also unlock the two
-higher levels if the other results stay green.
+Read the diagnostics below the verdict for failed checks. An exclamation
+mark identifies an advisory finding. A change to a protected contract can
+fail CI even if every command succeeds. Use `mix plumbline --verbose` to run
+the checks with full tool output. Use `mix plumbline --report` to inspect
+the last assessment, settings and disabled checks without a new run.
 
 ## Inspect the gaps
 
 ### Human view
+
+In this example the tests passed, but coverage reached only 86%. The
+project must reach 90% for **Tested**.
 
 ```console
 $ mix plumbline.climb --limit 1
@@ -291,6 +294,7 @@ Run all enabled checks in the current folder. Use mix plumbline.ci to enforce th
 Use --report to read the last matching assessment without running checks.
 
 mix plumbline [--agent]                Run a fresh assessment
+mix plumbline --verbose                Show tool output and settings
 mix plumbline --report [--agent]       Read local evidence
 mix plumbline --only STEP [--agent]    Run a focused check
 mix plumbline.ci                       Fail on required findings
@@ -387,36 +391,6 @@ dependency is removed. See [how to override defaults](#override-defaults).
   The test must assert the limit. A separate `:load` test is required.
 - **ExCoveralls** can export reports for other tools. Native Mix supplies
   the single coverage result for the ladder.
-
-### Proposed steps
-
-The [design draft](docs/design-draft.md#quality-steps) also describes checks
-that v0.5.0 does not register. These names cannot be used as configuration keys.
-
-- **Package checks** include Hex audit, Hex package build, OTP release build
-  and ExDoc build.
-- **Additional tools** include PropCheck, Hegel, Burnish and Lynx.
-
-The draft calls compilation `:build`. Use `:compile` in v0.5.0. Build is the
-level that includes compilation, formatting, unused dependencies and cycles.
-
-## Install from GitHub
-
-Use Elixir 1.20 or later. Add the GitHub tag to `deps/0` in `mix.exs`.
-The dependency is available only in development and test. Keep the resolved
-revision in `mix.lock`. This release is available through GitHub only.
-
-```elixir
-{:plumbline, github: "agentjido/plumbline", tag: "v0.5.0", only: [:dev, :test], runtime: false}
-```
-
-Run `mix deps.get` after editing `mix.exs`.
-
-For local development with sibling checkouts, use
-`{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}` instead.
-
-The [design draft](docs/design-draft.md) preserves the proposed interface,
-including profiles and local step ordering. Those options are not in v0.5.0.
 
 ## Configure a package
 
@@ -593,9 +567,9 @@ and the API check failed. Run `mix test test/plumbline` to inspect the diff.
 An API failure blocks CI and proposals at every standard. It leaves the ladder
 measurement intact.
 
-See the tests for [Plumbline](test/plumbline/api/plumbline_test.exs),
-[Plumbline.Plugin](test/plumbline/api/plumbline/plugin_test.exs) and
-[Plumbline.APICase](test/plumbline/api/plumbline/api_case_test.exs).
+See the tests for [Plumbline](https://github.com/agentjido/plumbline/blob/main/test/plumbline/api/plumbline_test.exs),
+[Plumbline.Plugin](https://github.com/agentjido/plumbline/blob/main/test/plumbline/api/plumbline/plugin_test.exs) and
+[Plumbline.APICase](https://github.com/agentjido/plumbline/blob/main/test/plumbline/api/plumbline/api_case_test.exs).
 
 ### Protect an improvement
 
@@ -700,7 +674,7 @@ report.behavior.status            # :none, :unprotected, :protected or :changed
 report.behavior.result            # :unverified, :passed or :failed
 report.observations               # Raw metrics and findings by stable check ID
 report.plan                       # The resolved specifications used for this assessment
-report.next                       # First action shown by mix plumbline
+report.next                       # First action shown by mix plumbline --report
 report.suggestions                # All distinct actions in priority order
 Plumbline.climb()                 # Preview protection and up to five repairs
 Plumbline.climb(limit: 10)        # Preview a larger batch

@@ -135,12 +135,20 @@ defmodule Plumbline.ReportTest do
       File.write!(".formatter.exs", ~s([inputs: ["lib/*.ex"]]))
       File.mkdir_p!("lib")
       File.write!("lib/sample.ex", "x=1")
-      assert capture_io(fn -> ReportTask.run([]) end) =~ "Failed     format"
+      failed = capture_io(fn -> ReportTask.run([]) end)
+      assert failed =~ ~r/✗ Build +format/
+      assert failed =~ "FAIL  0/1 checks"
+      assert failed =~ "lib/sample.ex"
+      refute failed =~ "Checks and settings"
+      refute failed =~ "\e["
       File.write!("lib/sample.ex", "x = 1\n")
       assert capture_io(fn -> ReportTask.run(["--report"]) end) =~ "unverified"
       json = capture_io(fn -> ReportTask.run(["--agent"]) end)
       assert %{"state" => "measured", "failures" => []} = JSON.decode!(json)
       assert capture_io(fn -> ReportTask.run(["--report", "--agent"]) end) == json
+      verbose = capture_io(fn -> ReportTask.run(["--verbose"]) end)
+      assert verbose =~ "Plumbline · format"
+      assert verbose =~ "Checks and settings"
       help = capture_io(fn -> ReportTask.run(["--help"]) end)
       assert help =~ "--report"
       assert help =~ "mix plumbline.lock --write"

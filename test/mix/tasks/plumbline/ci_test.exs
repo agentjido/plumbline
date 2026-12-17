@@ -43,8 +43,14 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert failure =~ "Plumbline failed checks: compile, format"
 
     assert {fresh, 0} = mix(dir, "plumbline")
-    assert fresh =~ "Running compile probe"
-    assert fresh =~ ~r/Failed +compile, format/
+    assert fresh =~ ~r/✗ Build +compile, format/
+    assert fresh =~ "FAIL  0/2 checks"
+    assert fresh =~ "probe diagnostic"
+    assert fresh =~ "sample.exs"
+    refute fresh =~ "Running compile probe"
+    assert {verbose, 0} = mix(dir, ["plumbline", "--verbose"])
+    assert verbose =~ "Running compile probe"
+    assert verbose =~ ~r/Failed +compile, format/
     assert {json, 0} = mix(dir, ["plumbline", "--agent"])
     assert %{"failures" => ["compile", "format"]} = JSON.decode!(json)
 

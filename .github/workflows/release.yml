@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Prepare a release or publish an existing tag
+        type: choice
+        options: [prepare, publish]
+        default: prepare
+      tag_name:
+        description: Existing v-prefixed tag for publish
+        type: string
+      dry_run:
+        description: Preview without pushing or publishing
+        type: boolean
+        default: true
+      hex_dry_run:
+        description: Test Hex only with the publish operation
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    uses: agentjido/github-actions/.github/workflows/jido-release.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c # v5
+    with:
+      operation: ${{ inputs.operation }}
+      tag_name: ${{ inputs.tag_name }}
+      dry_run: ${{ inputs.dry_run || (inputs.operation == 'prepare' && inputs.hex_dry_run) }}
+      hex_dry_run: ${{ inputs.hex_dry_run }}
+      release_branch: main
+      otp_version: "29"
+      elixir_version: "1.20.5"
+      preflight_command: >-
+        git merge-base --is-ancestor HEAD origin/main &&
+        mix hex.audit && mix plumbline.ci && mix plumbline.package_rules &&
+        mix docs --warnings-as-errors && mix hex.publish --dry-run --yes
+    secrets:
+      HEX_API_KEY: ${{ secrets.HEX_API_KEY }}

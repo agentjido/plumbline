@@ -4,8 +4,8 @@
 
 The [Plumbline Credo plugin](../lib/plumbline/plugins/plumbline_credo.ex)
 runs by default at Readable, including in projects with no optional Credo
-dependencies. Plumbline contributors maintain the local rules. The checkout
-has no separate license file for these rules.
+dependencies. Plumbline contributors maintain the local rules under the
+[project license](../LICENSE).
 
 | Rule and source | Pass criterion | What to review |
 | --- | --- | --- |
@@ -36,8 +36,8 @@ belong to the `plumbline_credo` result.
    This list defines local rule order. Keep third-party checks in `@packages`. The existing plugin and command run the new rule.
 3. Add passing, failing and boundary cases under `test/plumbline/credo/`.
    Check the rule ID, location, message and suggested action. See the
-   [file length tests](../test/plumbline/credo/max_file_length_test.exs) and
-   [two-rule pack test](../test/plumbline/credo_test.exs).
+   [file length tests](https://github.com/agentjido/plumbline/blob/main/test/plumbline/credo/max_file_length_test.exs) and
+   [two-rule pack test](https://github.com/agentjido/plumbline/blob/main/test/plumbline/credo_test.exs).
 4. Run `mix test test/plumbline/credo test/plumbline/credo_test.exs` and
    `mix plumbline.ci`. In a separate consumer, trigger only the new rule,
    exclude it by module and verify that the project check still runs when

@@ -1,6 +1,16 @@
+---
+title: Proposed interface
+status: historical
+last-reviewed: 2026-12-17
+source: docs/design-draft.md
+---
+
 # Proposed interface
 
-These examples describe design ideas. See the [current commands](../README.md) for the working interface.
+> **Historical document.** The proposed `--setup` option is absent from the
+> [Mix command](../../lib/mix/tasks/plumbline.ex).
+
+These examples describe design ideas. See the [current commands](../../README.md) for the working interface.
 
 ## Check a package
 
@@ -245,7 +255,7 @@ is needed. Use `.plumbline.exs` to disable a package or exclude individual rules
 Only applicable steps count toward the total. The example
 above uses `:hex_library` with ExSlop as its only optional Credo package, so it runs 14 steps.
 Adding `lex_credo` enables four more rules in a separate LexCredo step.
-See the [rule catalog](credo.md) for all 28 rules and their sources.
+See the [rule catalog](../credo.md) for all 28 rules and their sources.
 
 Hex audit uses registry data. If the registry is unavailable, report the
 audit as unavailable. A package build creates a local archive only.

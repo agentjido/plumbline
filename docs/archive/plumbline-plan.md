@@ -1,4 +1,14 @@
+---
+title: Plumbline plan
+status: historical
+last-reviewed: 2026-12-17
+source: docs/plumbline-plan.md
+---
+
 # Plumbline plan
+
+> **Archived plan.** Use the [guides](../../guides/overview.md) for current instructions.
+> The LLMDB experiment and the remaining decisions are proposals.
 
 Plumbline defines what the project must preserve. An agent chooses the edits. A maintainer approves changes to the promises and the checks that protect them.
 
@@ -16,7 +26,7 @@ Measure detection strength separately under conformance. A test can pass on the 
 
 ## What runs today
 
-[Standards](lib/plumbline/standards.ex) defines the built-in order. [Plan](lib/plumbline/plan.ex) resolves the project settings and active plugins. [Standard](lib/plumbline/standard.ex) turns that plan into measurable objectives. The CLI, CI and Tune use the same checks, settings and [policy gaps](lib/plumbline/ladder.ex). Use plain Elixir structs and functions. Keep the policy in Plumbline and project overrides in `.plumbline.exs`.
+[Standards](../../lib/plumbline/standards.ex) defines the built-in order. [Plan](../../lib/plumbline/plan.ex) resolves the project settings and active plugins. [Standard](../../lib/plumbline/standard.ex) turns that plan into measurable objectives. The CLI, CI and Tune use the same checks, settings and [policy gaps](../../lib/plumbline/ladder.ex). Use plain Elixir structs and functions. Keep the policy in Plumbline and project overrides in `.plumbline.exs`.
 
 | Through | Added checks |
 | --- | --- |
@@ -55,11 +65,11 @@ mix plumbline.lock
 | Clarify a requirement | Existing implementation and independent cases | Declaration gaps and explicit review of any changed intent |
 | Rewrite a proof | Implementation, requirement, fixture, challenge and expected failure | Detection of the same defect. A changed protected file still requires review. |
 
-[Evidence](lib/plumbline/evidence.ex) identifies Mix source roots, project files and declared plugin inputs. CI and Tune discard a run if the inputs or lock change during measurement. Generated reports and the lock stay outside the source snapshot. A changed lock can reclassify a saved run. Unknown inputs cannot support reuse. [Comparison](lib/plumbline/tune/comparison.ex) checks each objective separately. Missing evidence gives no credit. Contradictory outcomes on identical inputs are unverified.
+[Evidence](../../lib/plumbline/evidence.ex) identifies Mix source roots, project files and declared plugin inputs. CI and Tune discard a run if the inputs or lock change during measurement. Generated reports and the lock stay outside the source snapshot. A changed lock can reclassify a saved run. Unknown inputs cannot support reuse. [Comparison](../../lib/plumbline/tune/comparison.ex) checks each objective separately. Missing evidence gives no credit. Contradictory outcomes on identical inputs are unverified.
 
 ### Protection
 
-Version 2 of [the lock](lib/plumbline/lock.ex) records the approved checkpoint, coverage floor, API and native behavior digests, each required check and its settings, obligation IDs, and Covenant declarations and proof files. It protects the selected rules even when a command still exits successfully. Added protections can be proposed. Removing or changing an approved entry fails CI. Keep the approved copy outside the candidate checkout and supply it with `PLUMBLINE_BASE_LOCK`.
+Version 2 of [the lock](../../lib/plumbline/lock.ex) records the approved checkpoint, coverage floor, API and native behavior digests, each required check and its settings, obligation IDs, and Covenant declarations and proof files. It protects the selected rules even when a command still exits successfully. Added protections can be proposed. Removing or changing an approved entry fails CI. Keep the approved copy outside the candidate checkout and supply it with `PLUMBLINE_BASE_LOCK`.
 
 The lock protects the reviewed artifacts. Review file changes even when the new proof is stronger. Existing version 1 locks retain their original scope until a maintainer adopts a version 2 proposal.
 
@@ -72,7 +82,7 @@ Use a disposable LLMDB checkout with the candidate Plumbline dependency. Keep ca
 3. Preview the stronger lock. In the disposable copy, disable performance and check for a named failure. Restore the setting.
 4. For `llmdb.lookup.I1`, change exact lookup to follow an alias in an isolated worker. Confirm the defect independently. The original proof must fail at the expected assertion.
 5. Remove only that assertion from the proof in the disposable copy. The clean proof should still pass. Repeat the challenge. Expect `detected` to become `survived`, delta −1. Expect the version 2 lock to identify the changed file.
-6. Reject an undeclared obligation, stale report, unmatched test, failed clean run, invalid transformation or unrelated exception. See [the runner contract](README.md#defect-detection).
+6. Reject an undeclared obligation, stale report, unmatched test, failed clean run, invalid transformation or unrelated exception. See [the runner contract](../../README.md#defect-detection).
 
 A report from a project runner gives agent feedback. CI must use an independent, trusted runner before it can require detection. A saved report alone cannot establish protection.
 
