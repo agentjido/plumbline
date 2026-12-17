@@ -2,6 +2,23 @@
 
 <!-- changelog -->
 
+## [v0.7.0](https://github.com/agentjido/plumbline/compare/v0.6.0...v0.7.0) (2026-12-17)
+
+
+
+
+### Features:
+
+* contracts: verify ExUnit proofs and run native mutation challenges by mikehostetler
+
+* plugins: require named scenarios in selected test suites by mikehostetler
+
+* plugins: verify project suites and report linked proofs by mikehostetler
+
+### Bug Fixes:
+
+* evidence: reject blank test identities before counting passes by mikehostetler
+
 ## 0.6.0
 
 First version for Hex. Plumbline requires Elixir 1.20 or later in the 1.x series.
