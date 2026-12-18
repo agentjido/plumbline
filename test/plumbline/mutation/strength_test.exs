@@ -166,6 +166,52 @@ defmodule Plumbline.Mutation.StrengthTest do
     assert File.read!("test/plumbline/standard.lock") == lock
   end
 
+  test "only separate tests catch the survivor, leaving an open decision and no repair slot" do
+    control = "test/existing_test.exs"
+    File.write!(control, "# control")
+    measure()
+    path = save()
+    report = Plumbline.report()
+    [before] = Strength.assess(report)
+    assert hd(Strength.repairs([before], %{})).message =~ "--control"
+
+    matrix = path |> File.read!() |> JSON.decode!() |> Map.delete("digest")
+    key = "ExistingTest:test check"
+    test = %{"file" => control, "module" => "ExistingTest", "name" => "test check", "line" => 1}
+
+    controls = %{
+      "files" => [control],
+      "tests" => %{key => test},
+      "results" => %{"m003" => %{"failed" => [key], "inconclusive" => []}}
+    }
+
+    matrix =
+      Map.merge(matrix, %{"controls" => controls, "reach" => %{"Band.short?/1" => "called"}})
+
+    assert Reports.describe(matrix, path) =~ "1 to review"
+    Reports.save!(matrix, Evidence.fingerprint(report.plan))
+
+    assert [%{triage: %{action: :stop_for_review}, problems: 1, report: ^path} = paused] =
+             Strength.assess(report)
+
+    assert paused.run == ~w(mix plumbline.challenge band.I1 --control test/existing_test.exs)
+    assert paused.killed == before.killed and paused.cases == before.cases
+    refute paused.challenge_set == before.challenge_set
+    assert Strength.preview([paused]) =~ "1 detected by other tests"
+    assert Strength.preview([paused]) =~ "Stop for review"
+    assert Strength.repairs([paused], %{}) == []
+
+    assert [%{obligation: "other.I2"}] =
+             Strength.repairs([paused, %{before | obligation: "other.I2"}], %{})
+
+    File.write!(control, "# a different comparison")
+    measure()
+    assert [%{status: :unverified}] = Strength.assess(Plumbline.report())
+    Reports.save!(matrix, Evidence.fingerprint(report.plan))
+    [changed] = Strength.assess(Plumbline.report())
+    refute changed.challenge_set == paused.challenge_set
+  end
+
   test "primary and supplemental proofs share credit within one scenario" do
     report = with_extra(Plumbline.report(), @extra)
     save([], :passed, report)

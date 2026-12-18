@@ -231,6 +231,12 @@ even then. It shows the missed change and the proof to review. After a
 test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
 The challenge is advisory. CI and the climb never start it.
 
+For a long list of survivors, read `proof_strength[].triage`. Start with
+functions the proofs called. Repeat the challenge with
+`--control test/subscription_test.exs` to check which changes other tests
+detect. Those tests earn no credit for the feature. [Stop for review](guides/contracts.md#decide-when-to-stop)
+when you cannot show a broken promise without adding a new rule.
+
 For example, a delivery test passed at $60. It missed a change that
 charged a fee at the $50 cutoff. Here is part of the output from
 `mix plumbline.climb --limit 1` in the [delivery trial](guides/contracts.md#improve-a-passing-proof).
@@ -239,13 +245,14 @@ charged a fee at the $50 cutoff. Here is part of the output from
 CI         PASS
 
 Next repairs (1 of 5)
-  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check the rule and strengthen its assertions.
+  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check supported input forms for the same promised result. …
 
 Proof strength (advisory)
   order.I1 · module · Returns · 5 killed, 0 survived, 0 timed out, 0 invalid
     order.I1/deadline · 5 detected · 5 unique
   order.I2 · module · Delivery · 5 killed, 5 survived, 0 timed out, 0 invalid
     order.I2/fee · 5 detected · 5 unique
+    Open survivors by function · 5 called, 0 uncalled, 0 unknown · other tests unmeasured
 ```
 
 The agent added checks at $49 and $50. The same challenge then showed

@@ -103,6 +103,34 @@ defmodule Plumbline.Mutation.SubjectTest do
              Standard.for_project([], only: "obligation_tests")
   end
 
+  test "control files must be local and separate from the approved proof" do
+    native()
+    scope = Obligations.resolve([])
+    proofs = Obligations.proofs(scope, [event(:boundary, @native_path, "app.band.I2")])
+    File.touch!("test/other_test.exs")
+    File.touch!(@proof)
+    opts = [control: "test/other_test.exs", control: @proof, control: @proof]
+    assert [group] = Subject.select!(scope, proofs, [], opts)
+    assert group["controls"] == [@proof, "test/other_test.exs"]
+    refute group["limited"]
+
+    for path <- [
+          @native_path,
+          "../other_test.exs",
+          "test/absent_test.exs",
+          "mix.exs",
+          Path.expand(@proof)
+        ] do
+      assert_raise Mix.Error, ~r/--control/, fn ->
+        Subject.select!(scope, proofs, [], control: path)
+      end
+    end
+
+    assert_raise Mix.Error, ~r/without --macros/, fn ->
+      Subject.select!(scope, proofs, [], [macros: true] ++ opts)
+    end
+  end
+
   test "existing Markdown activates verification without an external dependency" do
     contract()
     assert Inventory.contracts?()

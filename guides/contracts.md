@@ -192,6 +192,9 @@ specification gives `null`. Compare the value with the one you saved
 before editing. Each feature also reports its source and lock status.
 Only a maintainer can approve protection.
 
+An obligation can still have survivors when it has no repair. Check
+`proof_strength[].triage.action` for a [review stop](#decide-when-to-stop).
+
 **Challenge a new proof before you trust it.** For example, a repository
 maintainer must make no write attempt after access is revoked. A host can
 block the write. An assertion that checks only `result.applied == []`
@@ -387,6 +390,7 @@ the page's `modules` list. It operates on the whole module.
 
 ```sh
 mix plumbline.challenge pricing.I1
+mix plumbline.challenge pricing.I1 --control test/pricing_test.exs
 mix plumbline.challenge billing.band --only m001,m004
 mix plumbline.challenge pricing.I1 --module Pricing
 mix plumbline.challenge rules.I1 --macros --caller lib/client.ex
@@ -416,8 +420,8 @@ runs the mutation tests.
    `command_prefix`. For example, run
    `mix plumbline.challenge order.I2 --module Delivery`.
 2. Read the climb again, including when the challenge exits with code 1.
-   Save the JSON. An unresolved survivor produces an advisory repair
-   before optional quality work. Check the source location and mutation
+   Save the JSON and the file named by `report` before repeating the run.
+   [Sort the survivors](#sort-the-survivors). Check the source location and mutation
    against the business rule. With one case the repair includes its
    steps and test location. With several cases the repair identifies
    the group. Inspect its cases to decide which assertion is missing.
@@ -455,6 +459,72 @@ takes priority. Runs with `--only`, stale reports and damaged files give
 no strength credit. A shared detection counts once for the group and
 once for each case that caught it. A change is unique to a case if no
 other case caught it.
+
+### Sort the survivors
+
+The first change in a module can be unrelated to the feature. Start with
+`proof_strength[].triage.groups`. Each group lists mutation IDs by function.
+Read the corresponding `mutants` in the report for the exact edits. Check
+the scenario, public input contract and current proof before writing a test.
+
+- `reach` counts open survivors in functions called or uncalled during
+  the original proof run. The counter includes all processes in the
+  worker, including setup. A call does not show which branch ran. An
+  uncalled function can still matter to a different input. A missing
+  counter, shared implementation or macro run leaves reach unknown.
+- `coverage` counts open survivors by the result of separate comparison
+  tests. Without controls this is `unmeasured`. A change in a called
+  function that the selected tests missed comes first. Check unknown
+  evidence before ruling out a gap. Changes detected elsewhere and
+  functions outside the observed calls stay visible.
+
+To see which changes other ExUnit tests already detect, select one
+group and repeat `--control` for each relevant file. For example,
+
+```sh
+mix plumbline.challenge pricing.I1 --control test/pricing_test.exs \
+  --control test/tariff_test.exs
+mix plumbline.climb --agent --limit 1
+```
+
+Use local `test/**/*_test.exs` files separate from the group's proof
+files. Controls cannot run with `--macros`. After restoring the original,
+the worker checks the comparison tests, replays only surviving changes,
+then checks the original again. Missing, skipped, excluded or failing
+baseline tests invalidate the run. This extra work runs only on request.
+
+The report maps each survivor ID to `controls.results[ID].failed` and
+`inconclusive`. Look up test locations in `controls.tests`. Only a failure
+detects a change. A timeout or invalid test alone is inconclusive.
+An empty failure list with no inconclusive tests means that this selection
+missed the change. It says nothing about other tests. Controls never
+earn proof credit, change the score or resolve a survivor.
+Repeat the same control files before and after a proof edit. Their names
+and contents affect `challenge_set`.
+
+### Decide when to stop
+
+Read `triage.action` after each challenge.
+
+| Value | Next step |
+| --- | --- |
+| `review` | Find a supported input that produces the wrong promised result on the changed code. Apply `stop_when` even if some changes remain. |
+| `inspect_challenge` | Check the report for incomplete comparisons, timeouts, compilation failures or stale reviews. |
+| `stop_for_review` | Each remaining candidate was detected elsewhere or was outside observed calls. Pause unless you have a concrete example for this rule. The climb leaves the repair slot available. |
+| `complete` | This challenge has no unresolved findings. Check the counts for invalid changes and reviewed survivors. |
+
+Try other supported ways to express the same input. Keep the requirement,
+implementation and fixtures fixed. Compare the sets of detected IDs.
+Check for lost detections even when the total rises. Stop if the remaining
+changes need a new business decision or you cannot demonstrate a broken
+promise. Report the open questions and evidence limits. Only a maintainer
+can classify survivors. A pause leaves the challenge exit status unchanged.
+
+For example, a retry must make no write attempt after permission is
+revoked. Checking only completed writes detected 2 of 10 mutations.
+Checking attempts as well detected 6. A separate test for authorized
+writes detected the remaining 4. The climb returned `stop_for_review`.
+The agent left the authorized case in its own test.
 
 ### Strengthen a protected case
 

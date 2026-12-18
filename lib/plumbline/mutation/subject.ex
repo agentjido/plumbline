@@ -21,8 +21,7 @@ defmodule Plumbline.Mutation.Subject do
           "Select a declared obligation or component. Available groups are #{Enum.join(available, ", ")}."
         )
 
-    if length(selected) != 1 and (opts[:only] || opts[:module] || opts[:caller]),
-      do: Mix.raise("Select one group for --only, --module or --caller.")
+    check_options!(selected, opts)
 
     for name <- selected, do: request(name, groups[name], cases, opts)
   end
@@ -32,6 +31,14 @@ defmodule Plumbline.Mutation.Subject do
       Mix.raise(
         "Fix the declarations and passing proofs with mix plumbline --only obligations first."
       )
+
+  defp check_options!(selected, opts) do
+    if length(selected) != 1 and (opts[:only] || opts[:module] || opts[:caller] || opts[:control]),
+      do: Mix.raise("Select one group for --only, --module, --caller or --control.")
+
+    if opts[:control] && opts[:macros],
+      do: Mix.raise("Use --control without --macros.")
+  end
 
   defp component(%{path: "test/plumbline/" <> _, id: id}), do: id
 
@@ -58,11 +65,14 @@ defmodule Plumbline.Mutation.Subject do
       )
     end
 
+    tests = tests!(cases, ids, component)
+
     %{
       "component" => component,
       "modules" => Enum.uniq(selected),
       "ids" => ids,
-      "tests" => tests!(cases, ids, component),
+      "tests" => tests,
+      "controls" => controls!(opts, tests),
       "reviews" => reviews(hd(files), component),
       "seed" => Keyword.get(opts, :seed, 0),
       "timeout_ms" => Keyword.get(opts, :timeout, 3000),
@@ -72,6 +82,22 @@ defmodule Plumbline.Mutation.Subject do
         Keyword.get_values(opts, :only) |> Enum.flat_map(&String.split(&1, ",")) |> Enum.uniq(),
       "limited" => overrides != [] or Keyword.has_key?(opts, :only)
     }
+  end
+
+  defp controls!(opts, tests) do
+    proofs = for {_, test} <- tests, do: test["file"]
+    files = Keyword.get_values(opts, :control) |> Enum.uniq() |> Enum.sort()
+
+    for file <- files do
+      with {:ok, "test/" <> _ = ^file} <- Path.safe_relative(file),
+           true <- String.ends_with?(file, "_test.exs") and File.regular?(file),
+           false <- file in proofs do
+        file
+      else
+        _ ->
+          Mix.raise("Use a separate local test/**/*_test.exs file for --control. Check #{file}.")
+      end
+    end
   end
 
   defp tests!(cases, ids, component) do

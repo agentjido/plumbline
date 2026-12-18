@@ -24,6 +24,11 @@ defmodule Mix.Tasks.Plumbline.Climb do
   `mix plumbline.challenge ID --module MODULE` for a standalone feature.
   This advisory check runs only on request. After a proof edit, repeat
   CI and the challenge. Compare the specification and challenge set.
+
+  Read `triage` for survivors in functions called during the proof.
+  Repeat the challenge with `--control test/path_test.exs` to check
+  other tests. Stop when no supported input breaks a stated outcome.
+  Report the open questions. Leave survivor decisions to maintainers.
   """
 
   @impl true

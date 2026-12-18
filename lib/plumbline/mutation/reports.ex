@@ -12,6 +12,8 @@ defmodule Plumbline.Mutation.Reports do
     Mutation.Subject,
     Mutation.Collector,
     Mutation.Suite,
+    Mutation.Controls,
+    Mutation.Reach,
     Mutation.Source,
     Mutation.Worker,
     Mutation.Mutator,
@@ -45,6 +47,7 @@ defmodule Plumbline.Mutation.Reports do
       Enum.sort(Map.keys(ids)) == Enum.sort(group["ids"]),
       size == map_size(tests),
       same_proofs?(tests, group["tests"]),
+      Mutation.Triage.valid?(report, group),
       report["fail_fast"] == false,
       counts["partial"] == 0,
       length(rows) == counts["mutants"],
@@ -104,11 +107,17 @@ defmodule Plumbline.Mutation.Reports do
       length(problems) >= pending
   end
 
+  @doc "Locate the full evidence, including independent test failures for each survivor."
+  @spec path(map()) :: Path.t()
+  def path(report) do
+    dir = if report["selection"], do: Path.join(@root, "focused"), else: @root
+    Path.join(dir, report["component"] <> ".json")
+  end
+
   @doc "Save one report atomically. Fingerprint both the project and the engine implementation."
   @spec save!(map(), String.t()) :: Path.t()
   def save!(report, fingerprint) do
-    dir = if report["selection"], do: Path.join(@root, "focused"), else: @root
-    path = Path.join(dir, report["component"] <> ".json")
+    path = path(report)
     if Path.safe_relative(path) != {:ok, path}, do: Mix.raise("Unsafe report path.")
 
     body =
@@ -120,7 +129,7 @@ defmodule Plumbline.Mutation.Reports do
 
     contents = JSON.encode!(Map.put(body, "digest", Digest.hash(body)))
     tmp = path <> "." <> Base.url_encode64(:crypto.strong_rand_bytes(12))
-    File.mkdir_p!(dir)
+    File.mkdir_p!(Path.dirname(path))
 
     try do
       File.write!(tmp, contents, [:exclusive])
@@ -140,9 +149,10 @@ defmodule Plumbline.Mutation.Reports do
   # Compare runs across proof edits. Never use this key to recover a saved pass.
   defp challenge_set(report) do
     options = Map.take(report, ~w(component modules selection seed timeout_ms macros callers))
-    sources = Digest.files(report["files"] ++ report["callers"])
+    controls = get_in(report, ["controls", "files"]) || []
+    sources = Digest.files(report["files"] ++ report["callers"] ++ controls)
     changes = for m <- report["mutants"], do: Map.take(m, ~w(id at operator from to))
-    identity({options, sources, changes})
+    identity({options, sources, controls, changes})
   end
 
   @doc "Read an intact report for this revision. Prefer a complete run over a module selection."
@@ -220,6 +230,9 @@ defmodule Plumbline.Mutation.Reports do
       _ -> "  Stale or invalid report. Run mix plumbline.challenge again."
     end
   end
+
+  defp next_action(%{"reach" => _, "problems" => [_ | _] = problems}, _),
+    do: "\n    #{length(problems)} to review. Check the rule and the report before adding tests."
 
   defp next_action(%{"problems" => [first | _] = problems}, _) when is_binary(first),
     do: "\n    #{length(problems)} to review. #{first}"
