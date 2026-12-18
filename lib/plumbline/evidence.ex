@@ -77,9 +77,21 @@ defmodule Plumbline.Evidence do
     [config[:lockfile], config[:config_path] | sources ++ tests]
   end
 
-  defp files(paths) do
-    inputs = paths ++ Enum.map(@inputs, &{:glob, &1})
+  # A first run can create Dialyxir tables inside priv/. Exclude only those
+  # outputs from project discovery. An explicit plugin input still counts.
+  defp project_files do
+    caches =
+      for {path, _} <- Dialyxir.Project.plts_list([]),
+          file = Path.relative_to_cwd(Path.expand(path)),
+          String.starts_with?(file, "priv/"),
+          Path.extname(file) == ".plt",
+          suffix <- ["", ".hash"],
+          do: file <> suffix
 
+    Enum.flat_map(@inputs, &Path.wildcard(&1, match_dot: true)) -- caches
+  end
+
+  defp files(inputs) do
     paths =
       Enum.flat_map(Enum.uniq(inputs), fn
         {:path, file} -> [file]
@@ -90,7 +102,7 @@ defmodule Plumbline.Evidence do
     priv = Path.relative_to(Application.app_dir(:plumbline, "priv"), root, force: true)
 
     unique =
-      (paths ++ mix_files())
+      (paths ++ project_files() ++ mix_files())
       |> Enum.map(&Path.relative_to(&1, root, force: true))
       |> Enum.uniq()
 

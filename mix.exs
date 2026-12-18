@@ -27,7 +27,7 @@ defmodule Plumbline.MixProject do
       ],
       docs: docs(),
       test_ignore_filters: ["test/plumbline/standard.exs"],
-      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo]],
+      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir]],
       deps: deps()
     ]
   end

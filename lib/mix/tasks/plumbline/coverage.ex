@@ -14,6 +14,16 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   def run([value, "--detail"], runner), do: measure(value, runner, Coverage)
   def run(_, _), do: Mix.raise("Run coverage through mix plumbline.ci.")
 
+  # Mix has captured the measurement options. Restore the project's own
+  # settings before the application, test helper and tests inspect them.
+  @doc false
+  @spec start(String.t(), keyword()) :: (-> term())
+  def start(path, opts) do
+    {{original, tool}, opts} = Keyword.pop!(opts, :plumbline)
+    Mix.ProjectStack.merge_config(test_coverage: original)
+    tool.start(path, Keyword.put(opts, :tool, tool))
+  end
+
   defp measure(value, runner, tool) do
     unless Mix.env() == :test, do: Mix.raise("Run coverage through mix plumbline.ci.")
 
@@ -29,7 +39,13 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   defp run_tests(threshold, runner, tool) do
     original = Mix.Project.config()[:test_coverage]
     # Mix accepts the summary threshold through project configuration only.
-    opts = Keyword.merge(original || [], tool: tool, export: nil, summary: [threshold: threshold])
+    opts =
+      Keyword.merge(original || [],
+        tool: __MODULE__,
+        plumbline: {original, tool},
+        export: nil,
+        summary: [threshold: threshold]
+      )
 
     try do
       Mix.ProjectStack.merge_config(test_coverage: opts)
