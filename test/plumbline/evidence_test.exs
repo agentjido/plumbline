@@ -52,6 +52,54 @@ defmodule Plumbline.EvidenceTest do
     end)
   end
 
+  test "a cold Dialyxir run can populate its configured caches without losing evidence" do
+    File.write!("mix.exs", """
+    defmodule DialyzerFixture.MixProject do
+      use Mix.Project
+      def project do
+        [app: :dialyzer_fixture, version: "0.1.0",
+         dialyzer: [plt_core_path: "priv/plts/core.plt", plt_local_path: "priv/plts/project.plt"]]
+      end
+    end
+    """)
+
+    Mix.Project.in_project(:dialyzer_fixture, ".", fn _ ->
+      plan = Plan.current()
+      initial = Evidence.manifest(plan)
+
+      for {file, _} <- Dialyxir.Project.plts_list([]) do
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, "cache")
+        File.write!(file <> ".hash", "hash")
+      end
+
+      assert :ok == Evidence.verify!(plan, initial, nil)
+      assert initial == Evidence.manifest(plan)
+
+      file = Dialyxir.Project.plt_file()
+
+      explicit = [
+        {:custom, "plugin",
+         %Plumbline.Contract.Spec{
+           args: ["custom"],
+           description: "check cache",
+           inputs: [{:path, file}]
+         }}
+      ]
+
+      saved = Evidence.manifest(explicit)
+      File.write!(file, "updated")
+      refute saved == Evidence.manifest(explicit)
+      assert initial == Evidence.manifest(plan)
+
+      File.touch!("priv/plts/project.plt/fixture.plt")
+
+      assert_raise Mix.Error, ~r/Inputs changed/, fn ->
+        Evidence.verify!(plan, initial, nil)
+      end
+    end)
+  end
+
   test "changes to formatter inputs outside standard directories block proposals" do
     record()
     File.write!("sample.exs", "x=1\n")

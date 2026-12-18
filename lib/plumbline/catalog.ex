@@ -54,6 +54,7 @@ defmodule Plumbline.Catalog do
   @spec revisions(list()) :: [{module(), binary() | nil}]
   def revisions(plan) do
     providers = for {key, _, check} <- plan, check != nil, do: provider(key)
+    workers = if Plugins.Coverage in providers, do: [Mix.Tasks.Plumbline.Coverage], else: []
 
     proofs =
       if Plugins.Practice in providers or Plugins.TestSuite in providers do
@@ -70,7 +71,7 @@ defmodule Plumbline.Catalog do
         []
       end
 
-    for mod <- Enum.uniq([__MODULE__, Standards | providers] ++ proofs) do
+    for mod <- Enum.uniq([__MODULE__, Standards | providers] ++ workers ++ proofs) do
       {mod, if(Code.ensure_loaded?(mod), do: mod.module_info(:md5))}
     end
   end

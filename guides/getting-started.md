@@ -10,6 +10,11 @@ Use Elixir 1.20 or a later 1.x release. Add Plumbline to `deps/0` in `mix.exs`.
 {:plumbline, "~> 0.7.0", only: [:dev, :test], runtime: false}
 ```
 
+If the project already lists Credo, Doctor or Dialyxir, check each
+dependency's `:only` option. Mix rejects a dev-only declaration when
+Plumbline needs the same dependency in test. In that case, change
+`only: :dev` to `only: [:dev, :test]`. Keep the existing version requirement.
+
 Get the dependency and compile the project.
 
 ```sh
