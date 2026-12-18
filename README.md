@@ -46,7 +46,7 @@ For manual setup, use Elixir 1.20 or a later 1.x release. Add this dependency
 to `deps/0` in `mix.exs`.
 
 ```elixir
-{:plumbline, "~> 0.7.0", only: [:dev, :test], runtime: false}
+{:plumbline, "~> 0.9.0", only: [:dev, :test], runtime: false}
 ```
 
 ```sh

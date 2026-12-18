@@ -2,6 +2,39 @@
 
 <!-- changelog -->
 
+## [v0.9.0](https://github.com/agentjido/plumbline/compare/v0.7.0...v0.9.0) (2026-12-18)
+### Breaking Changes:
+
+* contracts: remove yaml_elixir and read survivor decisions as JSON
+
+BREAKING CHANGE: Convert .survivors.yml files to .survivors.json. Use a single inline or block list of unquoted module aliases in Markdown headers. by mikehostetler
+
+
+
+### Features:
+
+* climb: rank surviving mutations and protect product boundaries (#8) by mikehostetler
+
+* behavior: run Gherkin scenarios and show proof strength in the climb (#7) by mikehostetler
+
+* show the separate ExCoveralls minimum in the maintainer interview by mikehostetler
+
+* guide a maintainer interview from local quality evidence by mikehostetler
+
+### Bug Fixes:
+
+* fail CI on test failures and prioritize actionable climb repairs (#6) by mikehostetler
+
+* discover Covenant proofs and accept retired-only archives by mikehostetler
+
+* follow local Covenant proof paths and accept retired-only archives by mikehostetler
+
+* preserve host coverage settings and ignore generated Dialyzer caches by mikehostetler
+
+### Documentation:
+
+* lead with the coding agent interview and quality ladder by mikehostetler
+
 ## [v0.7.0](https://github.com/agentjido/plumbline/compare/v0.6.0...v0.7.0) (2026-12-17)
 
 
