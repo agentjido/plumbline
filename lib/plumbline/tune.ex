@@ -227,9 +227,18 @@ defmodule Plumbline.Tune do
 
   defp role("test/" <> path) do
     cond do
-      String.ends_with?(path, ".obligations.md") -> :specification
-      String.ends_with?(path, "_test.exs") -> :verifiers
-      true -> :fixtures
+      String.starts_with?(path, ["plumbline/behavior/", "contracts/features/"]) and
+          String.ends_with?(path, ".feature") ->
+        :specification
+
+      String.ends_with?(path, ".obligations.md") ->
+        :specification
+
+      String.ends_with?(path, "_test.exs") ->
+        :verifiers
+
+      true ->
+        :fixtures
     end
   end
 

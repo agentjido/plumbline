@@ -160,15 +160,34 @@ separate from the Readable standard of zero findings.
 
 ## Behavior protection at every standard
 
-The [package declaration](../README.md#define-required-behavior) defines
-each required observation. Tune and the independent `obligations` check use
+The [behavior contracts](../guides/contracts.md) define each required
+observation. Tune and the independent `obligations` check use
 the same declarations and ExUnit events. A passing case must have one
 matching execution. The checks respect the test helper's exclusions.
 A runtime error leaves conformance unverified and blocks CI.
 
+Use [Gherkin features](../guides/contracts.md#gherkin-features) to add
+business scenarios at any level. Each `.feature` file under
+`test/plumbline/behavior/` declares one obligation. Plumbline matches
+the obligation and scenario IDs to the tags on one ExUnit test. It
+records the missing or failing case in the CI evidence. The climb lists
+specific behavior repairs before general quality improvements.
+In the isolated subscription example, two passing proofs left
+`BR-001/prevent-new-claims` missing. The third proof cleared the repair
+and made Build + Behavior available for review.
+
+Run `mix plumbline.behavior` for the named scenarios. Add `--feature proofs`
+or `--scenario inconclusive` to check a smaller set. Plumbline uses
+`test/contracts/features/proofs.feature` to describe its four existing
+proof cases. The `@covers:plumbline.proofs.I1` reference must match the
+case list in the standard exactly. The lock preview adds a separate
+`contract` digest for this file. A focused run leaves the climb unchanged.
+Use `mix plumbline.ci` to update the saved outcomes and `mix plumbline --report`
+to see pass counts by obligation.
+
 Plumbline records a separate `behavior` digest in a proposal only after
 a successful check. The digest covers the paths and contents of
-`test/plumbline/standard.exs` and every file under
+`test/plumbline/standard.exs` when present and every file under
 `test/plumbline/behavior/` and `test/plumbline/fixtures/`. The lock itself stays outside that digest.
 Adding, changing or removing a protected file causes `behavior.lock`
 to fail. A matching digest still requires fresh test

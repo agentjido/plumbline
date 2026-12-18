@@ -27,6 +27,14 @@ defmodule Plumbline.Plugins.TestEvidence do
   def measure(:obligation_tests, scope, command),
     do: run(scope.paths, command, &Obligations.proofs(scope, &1))
 
+  @doc "Run the local behavior suite with additional tag exclusions. Never default to all tests."
+  @spec scenarios(Obligations.t(), MapSet.t(String.t()), [String.t()], function()) ::
+          Observation.t()
+  def scenarios(%{tests: []} = scope, ids, _, _), do: Obligations.proofs(scope, [], ids)
+
+  def scenarios(scope, ids, exclusions, command),
+    do: run(exclusions ++ scope.tests, command, &Obligations.proofs(scope, &1, ids))
+
   defp run(paths, command, assess) do
     # --only would override the project's exclusions, including offline test settings.
     args = ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All"] ++ paths

@@ -16,6 +16,167 @@ The test in `test/plumbline/api/` compares the compiled module with the
 reviewed declarations. Additions, removals and changed types fail the check.
 Restore the API or request review. Never regenerate tests to pass CI.
 
+## Gherkin features
+
+Use a `.feature` file when the people who approve the business rule need
+to read its acceptance tests. Plumbline finds these files under
+`test/plumbline/behavior/`, including subdirectories. A feature works
+without a manifest, configuration change or additional dependency.
+
+For example, an expired subscription can still receive signals. A worker
+can finish an existing claim but cannot start a new one. Save this rule as
+`test/plumbline/behavior/subscription.feature`.
+
+```gherkin
+@obligation:BR-001
+Feature: An expired subscription permits collection and completion of existing work
+
+  @scenario:accept-incoming-signals
+  Scenario: Accept incoming signals
+    Given the subscription has expired
+    When an authenticated webhook arrives
+    Then the service stores the signal
+
+  @scenario:prevent-new-claims
+  Scenario: Prevent new claims
+    Given the subscription has expired
+    And a signal is available
+    When an agent requests a claim
+    Then the service rejects the request
+    And the signal stays available
+
+  @scenario:complete-existing-work
+  Scenario: Complete existing work
+    Given an agent holds a claim
+    When the subscription expires
+    Then the agent can complete that claim
+```
+
+Bind each whole scenario to one ExUnit test. Put the tests in
+`test/plumbline/behavior/subscription_test.exs`. Replace the sample
+`Subscription` calls with the application boundary that enforces the rule.
+
+```elixir
+defmodule SubscriptionTest do
+  use ExUnit.Case
+  @moduletag obligation: "BR-001"
+
+  @tag scenario: "accept-incoming-signals"
+  test "an expired account can receive a signal" do
+    assert :stored = Subscription.receive_signal(:expired, :authenticated)
+  end
+
+  @tag scenario: "prevent-new-claims"
+  test "an expired account cannot claim available work" do
+    assert {:denied, :available} = Subscription.claim(:expired, :available)
+  end
+
+  @tag scenario: "complete-existing-work"
+  test "an agent can finish work that it has claimed" do
+    assert :completed = Subscription.complete(:expired, :claimed)
+  end
+end
+```
+
+### Run a feature
+
+```sh
+mix plumbline.behavior
+mix plumbline.behavior --feature subscription
+mix plumbline.behavior --scenario prevent-new-claims
+mix plumbline.behavior --feature BR-001 --scenario prevent-new-claims --agent
+```
+
+The first command runs all named local cases, including those declared
+in `standard.exs`. Select a feature by its filename without the extension
+or by its obligation ID. Select a scenario by its ID or use the complete
+ID, such as `BR-001/prevent-new-claims`. If two features match, supply
+the obligation ID. An empty or ambiguous selection fails.
+
+Mix loads the local behavior test files. Plumbline excludes other declared
+tags and keeps the project's ExUnit exclusions. A failed or unverified
+selection returns a nonzero exit status. These commands leave the last
+full assessment unchanged. Use `mix plumbline --only obligations` to
+include unnamed requirements and Covenant proofs.
+
+### Describe an existing standard
+
+If `test/plumbline/standard.exs` already declares the named cases, keep
+its IDs, expected results and tagged tests. Add a file under
+`test/contracts/features/` and use `@covers:ID` on the first line.
+For example, Plumbline's `proofs.feature` starts with this case.
+
+```gherkin
+@covers:plumbline.proofs.I1
+Feature: Each required case needs one passing test
+
+  @scenario:identity
+  Scenario: Keep the case identity when a test changes its name
+    Given a scenario has a passing test
+    When the maintainer renames the test or changes the execution order
+    Then the scenario keeps its ID
+```
+
+The complete file must cover every named case exactly once. Unknown
+requirements, duplicate files, extra cases and missing cases fail the check.
+The manifest still supplies the expected result and the code boundary.
+Review the prose against both the manifest and the test assertions.
+
+Use `mix plumbline.behavior --feature proofs` in the Plumbline checkout.
+The four cases use the same tests as the existing standard. The new file
+gets its own `contract` entry in the lock preview. The approved behavior
+digest stays the same. The new entry protects the file after maintainer
+approval. Until then, CI validates it when present.
+
+### Read the result
+
+1. Run `mix plumbline.ci`. A missing, duplicate, skipped, excluded or
+   failing test blocks CI. An exception leaves the result unverified.
+   Extra passing tests cannot cover a missing scenario.
+2. Run `mix plumbline.climb --limit 1`. If the second test is missing,
+   the repair asks for a passing test for `BR-001/prevent-new-claims`.
+   Syntax errors identify the feature file and line.
+3. Run `mix plumbline --only obligations` to see the passing count for each
+   feature, for example `BR-001 · 2/3 scenarios passed`. Add `--agent`
+   for JSON. Each row in `scenarios` includes the ID pair, feature title,
+   expected result, status and matching test location when available.
+   For a Gherkin case, `feature_file` identifies the source and `steps`
+   contains the scenario text. If the test run is incomplete, every
+   scenario is unverified. Use `mix plumbline --report --agent` to read
+   saved case IDs and outcomes in `observations.obligations.cases`.
+4. Fix the test or the application. Run CI again. A complete result here
+   has three passing proofs for one obligation. Use `mix plumbline.lock`
+   to preview protection. A maintainer must review changes to the rule,
+   tests or fixtures. See [CI and locks](ci-and-locks.md).
+
+### Supported syntax
+
+- Use `@obligation:ID` for a new requirement or `@covers:ID` for an
+  existing one. Write one `Feature: title` per file. The title
+  states the promise. Give each scenario an `@scenario:ID` and a
+  `Scenario: title`. Put each tag on its own line.
+- Start IDs with an ASCII letter, digit or underscore. Later characters
+  can also be dots and hyphens. Obligation IDs must be unique across
+  features, native declarations and Covenant pages. Scenario IDs must
+  be unique within the obligation. Keep IDs stable when wording changes.
+- Use one `Given`, one `When` and one `Then`, in that order. Add `And`
+  or `But` lines to any step. Use one line per step. Blank lines and
+  full-line `#` comments are allowed.
+- This English subset rejects unsupported syntax such as backgrounds,
+  outlines, tables and extra tags. Plumbline reads the text as data.
+  ExUnit runs the test. No step definitions or model calls are required.
+
+Review the assertions against **each** expected outcome. A passing test
+alone cannot show that a developer checked every sentence. For an agent,
+the host must supply authorized evidence. For example, check attempts
+when the promise forbids a merge request. A denied attempt is still an
+attempt. Keep runtime access control in the host.
+
+Use `mix plumbline.tune --agent --only obligation_tests` for a comparison
+of tagged proofs. Feature edits change the specification. For mutation
+checks on a standalone feature, select the obligation ID and supply
+`--module` because business prose does not identify an Elixir module.
+
 ## Declare a requirement
 
 Add requirements to `test/plumbline/standard.exs`. Add this path to

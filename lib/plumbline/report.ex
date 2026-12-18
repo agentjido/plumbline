@@ -116,6 +116,29 @@ defmodule Plumbline.Report do
     report |> Map.take(keys) |> Map.put(:steps, report.practices)
   end
 
+  @doc "Show passing named scenarios separately from unnamed proofs."
+  @spec scenarios(map() | nil) :: [String.t()]
+  def scenarios(%{cases: [_ | _] = rows}) do
+    groups = rows |> Enum.group_by(& &1["obligation"]) |> Enum.sort()
+
+    details =
+      for {id, group} <- groups do
+        "  #{ratio(group)}  #{id} · #{hd(group)["feature"]}"
+      end
+
+    gaps =
+      for row <- rows, row["status"] != "pass" do
+        location = if row["file"], do: " at #{row["file"]}:#{row["line"]}", else: ""
+        "    #{row["status"]}  #{row["id"]}#{location}"
+      end
+
+    ["Scenarios  #{ratio(rows)} passed" | details ++ gaps]
+  end
+
+  def scenarios(_), do: []
+
+  defp ratio(rows), do: "#{Enum.count(rows, &(&1["status"] == "pass"))}/#{length(rows)}"
+
   defp practices(statuses) do
     for {key, title} <- Standards.practices() do
       %{

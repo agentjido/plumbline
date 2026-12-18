@@ -60,6 +60,8 @@ defmodule Plumbline.Catalog do
       if Plugins.Practice in providers or Plugins.TestSuite in providers do
         [
           Plumbline.Behavior,
+          Plumbline.Behavior.Feature,
+          Plumbline.Behavior.Scenarios,
           Plumbline.Standard.Requirement,
           Plumbline.TestEvents,
           Plumbline.TestEvents.All,

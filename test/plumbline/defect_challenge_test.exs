@@ -48,6 +48,26 @@ defmodule Plumbline.DefectChallengeTest do
     %{ref: ref, event: event}
   end
 
+  defp declaration(%{feature: true}) do
+    path = "test/plumbline/behavior/lookup.feature"
+
+    write(path, """
+    @obligation:demo.lookup.I1
+    Feature: Reject an alias
+      @scenario:short
+      Scenario: Short name
+        Given a catalog with an alias
+        When I request the short name
+        Then the result is not found
+    """)
+
+    %{
+      "declaration" => path,
+      "proof" => "test/plumbline/behavior/lookup_test.exs",
+      "scenario" => "short"
+    }
+  end
+
   defp declaration(%{native: true}) do
     path = "test/plumbline/standard.exs"
 
@@ -88,6 +108,16 @@ defmodule Plumbline.DefectChallengeTest do
     write("test/plumbline/standard.lock", "plumbline 1\nthrough build\nbehavior #{digest}\n")
     report = compare_detection(context)
     assert report["behavior"]["status"] == "changed"
+  end
+
+  @tag :feature
+  test "a feature proof must refer to its own declaration", %{ref: ref, event: event} = context do
+    wrong = %{ref | "declaration" => "test/plumbline/other.feature"}
+    write(wrong["declaration"], File.read!(ref["declaration"]))
+    write(@reference, JSON.encode!(wrong))
+    assert [%{"status" => "unverified"}] = tune(event, report(wrong))["objectives"]
+    write(@reference, JSON.encode!(ref))
+    compare_detection(context)
   end
 
   defp compare_detection(%{ref: ref, event: event}) do

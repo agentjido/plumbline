@@ -80,6 +80,57 @@ branch and add a test for the behavior you expect. In this example,
 covering two more lines brings the package to 45 of 50, or 90%.
 Run `mix plumbline.ci` again to verify the result.
 
+## Add a business rule to the climb
+
+Write the rule in `test/plumbline/behavior/subscription.feature`.
+Use a stable ID for the requirement and another ID for each scenario.
+
+```gherkin
+@obligation:BR-001
+Feature: An expired account cannot claim new work
+
+  @scenario:prevent-new-claims
+  Scenario: Prevent a new claim
+    Given the subscription has expired
+    And a signal is available
+    When an agent requests a claim
+    Then the service rejects the request
+    And the signal stays available
+```
+
+Run `mix plumbline.ci`, then `mix plumbline.climb`. If the test is missing,
+the repair identifies `BR-001/prevent-new-claims`. Bind the complete
+scenario to an ExUnit test in `test/plumbline/behavior/subscription_test.exs`.
+This example assumes the application provides `Subscription.claim/2`.
+
+```elixir
+defmodule SubscriptionTest do
+  use ExUnit.Case
+
+  @tag obligation: "BR-001", scenario: "prevent-new-claims"
+  test "an expired account cannot claim available work" do
+    assert {:denied, :available} = Subscription.claim(:expired, :available)
+  end
+end
+```
+
+Run the scenarios from Mix. Plumbline reads the feature in Elixir. ExUnit
+runs each tagged test. You need no extra dependency or step definitions.
+
+```sh
+mix plumbline.behavior
+mix plumbline.behavior --feature subscription
+mix plumbline.behavior --scenario prevent-new-claims --agent
+```
+
+Run `mix plumbline.ci` again to update the climb. Use
+`mix plumbline --report` to see the results at any quality level.
+For an existing standard, use `@covers:ID` to reference its named cases.
+Plumbline uses this format for its own proofs. Try
+`mix plumbline.behavior --feature proofs` in this repository.
+See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
+and approval rules.
+
 ## Protect an improvement
 
 Preview the minimum you want. Write the lock only when you approve it.

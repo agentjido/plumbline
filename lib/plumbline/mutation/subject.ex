@@ -33,7 +33,7 @@ defmodule Plumbline.Mutation.Subject do
         "Fix the declarations and passing proofs with mix plumbline --only obligations first."
       )
 
-  defp component(%{path: "test/plumbline/standard.exs", id: id}), do: id
+  defp component(%{path: "test/plumbline/" <> _, id: id}), do: id
 
   defp component(%{path: path}) do
     path
@@ -89,7 +89,7 @@ defmodule Plumbline.Mutation.Subject do
      }}
   end
 
-  defp reviews("test/plumbline/standard.exs", component),
+  defp reviews("test/plumbline/" <> _, component),
     do: "test/plumbline/#{component}.survivors.json"
 
   defp reviews(path, _), do: String.replace_suffix(path, ".obligations.md", ".survivors.json")

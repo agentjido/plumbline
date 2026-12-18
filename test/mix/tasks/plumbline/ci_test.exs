@@ -207,7 +207,90 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert output =~ "Public API changed for PublicProbe"
   end
 
-  defp api_project(dir) do
+  test "the climb identifies a failing Gherkin scenario with coverage off", %{tmp_dir: dir} do
+    build_project(dir)
+    behavior = Path.join(dir, "test/plumbline/behavior")
+    File.mkdir_p!(behavior)
+
+    File.cp!(
+      "test/fixtures/bdd/subscription.feature",
+      Path.join(behavior, "subscription.feature")
+    )
+
+    source = Path.join(dir, "lib/subscription.ex")
+
+    implementation = """
+    defmodule Subscription do
+      def receive_signal(:expired, :authenticated), do: :stored
+      def claim(:expired, :available), do: {:denied, :available}
+      def complete(:expired, :claimed), do: :completed
+    end
+    """
+
+    File.write!(
+      source,
+      String.replace(implementation, "{:denied, :available}", "{:ok, :claimed}")
+    )
+
+    File.write!(Path.join(behavior, "subscription_test.exs"), """
+    defmodule SubscriptionTest do
+      use ExUnit.Case
+      @moduletag obligation: "BR-001"
+
+      @tag scenario: "accept-incoming-signals"
+      test "store a signal" do
+        assert :stored = Subscription.receive_signal(:expired, :authenticated)
+      end
+
+      @tag scenario: "prevent-new-claims"
+      test "deny a new claim" do
+        File.touch!("claim-ran")
+        assert {:denied, :available} = Subscription.claim(:expired, :available)
+      end
+
+      @tag scenario: "complete-existing-work"
+      test "finish work" do
+        assert :completed = Subscription.complete(:expired, :claimed)
+      end
+    end
+    """)
+
+    assert {failure, 1} = mix(dir, "plumbline.ci")
+    assert failure =~ "BR-001 · 2/3 scenarios passed"
+    assert {climb, 0} = mix(dir, ["plumbline.climb", "--limit", "1"])
+
+    assert climb =~
+             "BR-001/prevent-new-claims (assertion) at test/plumbline/behavior/subscription_test.exs:"
+
+    evidence = Path.join(dir, "cover/plumbline-run.json")
+    recorded = File.read!(evidence)
+    File.rm!(Path.join(dir, "claim-ran"))
+    assert {one, 0} = mix(dir, ~w(plumbline.behavior --scenario accept-incoming-signals --agent))
+    assert %{"scenarios" => [%{"status" => "pass"}], "passed" => 1} = JSON.decode!(one)
+    refute File.exists?(Path.join(dir, "claim-ran"))
+    assert {all, 1} = mix(dir, ~w(plumbline.behavior --feature subscription))
+    assert all =~ "fail  BR-001/prevent-new-claims"
+    assert {report, 0} = mix(dir, ~w(plumbline --report))
+    assert report =~ "Scenarios  2/3 passed"
+    assert File.read!(evidence) == recorded
+
+    File.write!(
+      Path.join(dir, "test/test_helper.exs"),
+      ~s(ExUnit.start(exclude: [scenario: "accept-incoming-signals"]\))
+    )
+
+    assert {skipped, 1} = mix(dir, ~w(plumbline.behavior --scenario accept-incoming-signals))
+    assert skipped =~ "excluded  BR-001/accept-incoming-signals"
+    File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()")
+    File.write!(source, implementation)
+    assert {success, 0} = mix(dir, "plumbline.ci")
+    assert success =~ "BR-001 · 3/3 scenarios passed"
+    assert {preview, 0} = mix(dir, "plumbline.lock")
+    assert preview =~ "obligation BR-001"
+    refute File.exists?(Path.join(dir, @lock))
+  end
+
+  defp build_project(dir) do
     File.mkdir_p!(Path.join(dir, "lib"))
     File.mkdir_p!(Path.join(dir, "test/plumbline"))
 
@@ -224,6 +307,10 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
     File.write!(Path.join(dir, ".formatter.exs"), ~s([inputs: ["lib/*.ex"]]))
     File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()")
+  end
+
+  defp api_project(dir) do
+    build_project(dir)
     source = Path.join(dir, "lib/public_probe.ex")
 
     body = """

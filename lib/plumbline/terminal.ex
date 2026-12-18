@@ -4,6 +4,7 @@ defmodule Plumbline.Terminal do
   alias Plumbline.Executor
   alias Plumbline.Ladder
   alias Plumbline.Plan
+  alias Plumbline.Report
   alias Plumbline.Runner
   alias Plumbline.Standards
   alias Plumbline.Terminal.Diagnostics
@@ -71,6 +72,7 @@ defmodule Plumbline.Terminal do
     failed = for {%{exit_code: code, id: id}, _} <- pairs, code != 0, do: id
     {mark, text} = summary(failed, level, checks, pairs, lock)
     IO.puts(["  ", mark, " ", String.pad_trailing(title(level), 14), " ", text])
+    for {%{id: "obligations"} = row, _} <- pairs, line <- Report.scenarios(row), do: IO.puts(line)
   end
 
   defp title(:contracts), do: "Contracts"
