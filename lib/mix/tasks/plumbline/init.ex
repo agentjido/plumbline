@@ -26,7 +26,7 @@ defmodule Mix.Tasks.Plumbline.Init do
     threshold = threshold(report.plan)
 
     IO.puts("""
-    #{Mix.Project.config()[:app] || "umbrella"} · #{setting(threshold)}
+    #{Mix.Project.config()[:app] || "umbrella"} · Plumbline #{setting(threshold)}#{coveralls_note(threshold)}
     #{Report.preview(report, 1)}
 
     Interview the maintainer. Start with one plain sentence about the evidence.
@@ -62,6 +62,19 @@ defmodule Mix.Tasks.Plumbline.Init do
 
   defp setting(nil), do: "coverage disabled"
   defp setting(value), do: "coverage threshold #{value}%"
+
+  defp coveralls_note(nil), do: ""
+
+  defp coveralls_note(_) do
+    with true <- File.regular?("coveralls.json"),
+         {:ok, contents} <- File.read("coveralls.json"),
+         {:ok, %{"coverage_options" => %{"minimum_coverage" => n}}}
+         when is_number(n) and n >= 0 and n <= 100 <- JSON.decode(contents) do
+      "\ncoveralls.json sets a separate ExCoveralls minimum of #{n}%. The tools can count different lines."
+    else
+      _ -> ""
+    end
+  end
 
   defp interview(%{policy_changes: [_ | _]}, _),
     do: "Report the policy change and stop for maintainer review. Do not edit files."

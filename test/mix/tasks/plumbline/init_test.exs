@@ -83,6 +83,33 @@ defmodule Mix.Tasks.Plumbline.InitTest do
     assert File.read!(".plumbline.exs") == settings
   end
 
+  test "show the ExCoveralls setting separately from the Plumbline threshold" do
+    config = ~s({"coverage_options":{"minimum_coverage":70.5}})
+    File.write!("coveralls.json", config)
+    output = interview()
+    assert output =~ "coverage threshold 90%"
+    assert output =~ "ExCoveralls minimum of 70.5%"
+    assert output =~ "Measured   unmeasured"
+    assert output =~ "Offer 90%, 95%, or a custom increase."
+    assert File.read!("coveralls.json") == config
+
+    assert_raise Mix.Error, ~r/found coverage threshold 90%/, fn ->
+      Init.run(["--check-coverage", "70.5"])
+    end
+  end
+
+  test "ignore unreadable or invalid ExCoveralls numbers in the interview" do
+    for config <- [
+          "{",
+          "{}",
+          ~s({"coverage_options":{"minimum_coverage":101}}),
+          ~s({"coverage_options":{"minimum_coverage":"70"}})
+        ] do
+      File.write!("coveralls.json", config)
+      refute interview() =~ "ExCoveralls"
+    end
+  end
+
   test "a disabled check never counts as a selected percentage" do
     File.write!(".plumbline.exs", "[coverage: false]")
     output = interview()

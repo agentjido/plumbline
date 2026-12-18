@@ -33,7 +33,10 @@ agent asks the questions. The task does not start tests or edit files.
    or name a behavior. If a challenge found a change that the tests missed,
    confirm the expected behavior, correct it, or defer the decision.
 2. Choose a line coverage target if the check is active and has no locked
-   minimum. The setting and the measured percentage can differ.
+   minimum. The setting and the measured percentage can differ. If
+   `coveralls.json` specifies an ExCoveralls minimum, the interview shows
+   it separately. The two tools can count different lines. Keep the existing
+   ExCoveralls check when you set a Plumbline target.
 3. Ask for a plan only or authorize one repair and verification. Review
    changes to the standard separately.
 
