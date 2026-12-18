@@ -8,6 +8,7 @@ defmodule Plumbline.PracticesTest do
   alias Plumbline.EvidenceHelper
   alias Plumbline.Plan
   alias Plumbline.Plugins.Inventory
+  alias Plumbline.Plugins.Obligations
   alias Plumbline.Plugins.Practice
   alias Plumbline.TestEvents
 
@@ -144,6 +145,73 @@ defmodule Plumbline.PracticesTest do
 
     assert ["test/contracts/missing.obligations.md missing obligation ID"] =
              Practice.run(:obligations, ids, events([%{obligation: "app.I1"}])).findings
+  end
+
+  test "an explicit empty owner list is valid only for retired declarations" do
+    File.mkdir_p!("test/contracts")
+    path = "test/contracts/old.obligations.md"
+    retired = "### demo.I1\n- **must:** Keep the old form.\n- **status:** retired\n"
+    empty = "---\nmodules: []\n---\n"
+    File.write!(path, empty <> retired)
+    assert {_, declared, []} = Inventory.obligations([])
+    assert declared == %{}
+
+    assert {_, %{}, ["test/contracts missing obligation demo.I1"]} =
+             Inventory.obligations(["demo.I1"])
+
+    for text <- [
+          retired,
+          "---\nmodules: false\n---\n" <> retired,
+          empty <> retired <> "### demo.I2\n- **must:** Reject the old form.\n"
+        ] do
+      File.write!(path, text)
+      {_, _, issues} = Inventory.obligations([])
+      assert "#{path} missing opening modules list" in issues
+    end
+  end
+
+  test "Covenant declarations and tagged tests can live in different directories" do
+    File.mkdir_p!("test/contracts")
+    File.mkdir_p!("test/runtime")
+    File.write!("test/runtime/demo_test.exs", "")
+    File.write!("outside_test.exs", "")
+
+    File.write!("test/contracts/demo.obligations.md", """
+    ---
+    modules: [Demo]
+    ---
+    ### demo.I1
+    - **must:** Keep the value.
+    """)
+
+    previous = Application.fetch_env(:covenant, :test_paths)
+
+    on_exit(fn ->
+      case previous do
+        :error -> Application.delete_env(:covenant, :test_paths)
+        {:ok, value} -> Application.put_env(:covenant, :test_paths, value)
+      end
+    end)
+
+    Application.put_env(:covenant, :test_paths, ["test"])
+    assert Obligations.resolve([]).paths == ["test"]
+    cmd = events([%{file: "test/runtime/demo_test.exs", obligation: "demo.I1"}])
+
+    assert %{status: :pass, proofs: 1} =
+             Practice.run(:obligations, [], fn exe, args, opts ->
+               assert List.last(args) == "test"
+               refute "--only" in args
+               cmd.(exe, args, opts)
+             end)
+
+    Application.put_env(:covenant, :test_paths, [
+      "test/runtime/**/*_test.exs",
+      "test/../outside_test.exs",
+      "--include",
+      "test/contracts"
+    ])
+
+    assert Obligations.resolve([]).paths == ["test/contracts", "test/runtime/demo_test.exs"]
   end
 
   test "unrelated executions do not increase the number of passing proofs" do
