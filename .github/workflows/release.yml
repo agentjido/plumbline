@@ -34,7 +34,8 @@ jobs:
     with:
       operation: ${{ inputs.operation }}
       tag_name: ${{ inputs.tag_name }}
-      version_override: ${{ inputs.version_override }}
+      # GitOps uses the override verbatim for the tag and strips v for mix.exs.
+      version_override: ${{ inputs.version_override != '' && format('v{0}', inputs.version_override) || '' }}
       dry_run: ${{ inputs.dry_run || (inputs.operation == 'prepare' && inputs.hex_dry_run) }}
       hex_dry_run: ${{ inputs.hex_dry_run }}
       release_branch: main
