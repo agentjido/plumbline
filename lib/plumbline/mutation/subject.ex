@@ -52,7 +52,11 @@ defmodule Plumbline.Mutation.Subject do
     unless Regex.match?(~r/^[A-Za-z0-9_][A-Za-z0-9_.-]*\z/, component) and length(files) == 1,
       do: Mix.raise("Expected one unambiguous component name for #{inspect(files)}.")
 
-    if selected == [], do: Mix.raise("Specify --module for #{component}.")
+    if selected == [] do
+      Mix.raise(
+        "Specify --module for #{component}. Check the tagged test, then run mix plumbline.challenge #{component} --module MODULE."
+      )
+    end
 
     %{
       "component" => component,

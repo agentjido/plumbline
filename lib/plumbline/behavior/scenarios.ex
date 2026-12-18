@@ -2,7 +2,48 @@ defmodule Plumbline.Behavior.Scenarios do
   @moduledoc "Match named behavior cases to ExUnit results for focused runs and full assessments."
 
   alias Plumbline.Contract.Observation
+  alias Plumbline.Digest
   alias Plumbline.Plugins.{Obligations, TestEvidence}
+
+  @doc "Identify the local declarations separately from proof edits and show which files the lock covers."
+  @spec declarations(map()) :: map()
+  def declarations(report) do
+    case List.keyfind(report.plan, :obligations, 0) do
+      {_, _, %{settings: %{scope: scope, contracts: contracts}}} ->
+        features =
+          for {id, path} <- scope.features do
+            %{id: id, file: path, source: :declaration, protection: report.behavior.status}
+          end
+
+        covers =
+          for {id, %{boundary: path}} <- scope.covers do
+            approved = get_in(report.lock, [:policy, "contract " <> URI.encode(path)])
+
+            %{
+              id: id,
+              file: path,
+              source: :covers,
+              protection: protection(approved, contracts[path])
+            }
+          end
+
+        %{
+          specification:
+            if(scope.issues == [] and scope.requirements != [],
+              do: Digest.hash({scope.requirements, scope.covers})
+            ),
+          declaration_issues: scope.issues,
+          features: Enum.sort_by(features ++ covers, & &1.id)
+        }
+
+      _ ->
+        %{specification: nil, features: [], declaration_issues: []}
+    end
+  end
+
+  defp protection(nil, _), do: :unprotected
+  defp protection(hash, hash), do: :protected
+  defp protection(_, _), do: :changed
 
   @doc "Run named local cases without replacing the full assessment or enabling excluded tests."
   @spec run(Obligations.t(), keyword(), function()) :: map()
@@ -78,7 +119,7 @@ defmodule Plumbline.Behavior.Scenarios do
       feature = scope.covers[id]
       source = if feature, do: feature.boundary, else: scope.features[id]
       title = if feature, do: feature.must, else: requirement.must
-      result = Map.put(row, "feature", title)
+      result = Map.merge(row, %{"feature" => title, "expected" => requirement.cases[name]})
 
       if source do
         Map.merge(result, %{
@@ -97,20 +138,22 @@ defmodule Plumbline.Behavior.Scenarios do
   @spec valid?(Obligations.t(), term(), non_neg_integer()) :: boolean()
   def valid?(scope, cases, code) when is_list(cases) do
     required = rows(scope, Obligations.proofs(scope, []))
-    Enum.all?(cases, &valid_row?(&1, code)) and identities(required) == identities(cases)
+
+    Enum.all?(cases, &valid_row?(&1, code, scope.tests)) and
+      identities(required) == identities(cases)
   end
 
   def valid?(_, _, _), do: false
 
   defp identities(rows), do: Enum.frequencies_by(rows, &Map.take(&1, @identity))
 
-  defp valid_row?(%{"status" => status, "file" => file, "line" => line}, code) do
-    is_binary(file) and is_integer(line) and line >= 0 and
+  defp valid_row?(%{"status" => status, "file" => file, "line" => line}, code, tests) do
+    file in tests and is_integer(line) and line > 0 and
       (status == "pass" or (code != 0 and status in ~w(fail skip excluded unverified)))
   end
 
-  defp valid_row?(%{"status" => status} = row, code),
+  defp valid_row?(%{"status" => status} = row, code, _),
     do: code != 0 and status in ~w(missing duplicate unverified) and not Map.has_key?(row, "file")
 
-  defp valid_row?(_, _), do: false
+  defp valid_row?(_, _, _), do: false
 end

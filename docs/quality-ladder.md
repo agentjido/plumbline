@@ -176,6 +176,23 @@ In the isolated subscription example, two passing proofs left
 `BR-001/prevent-new-claims` missing. The third proof cleared the repair
 and made Build + Behavior available for review.
 
+An agent can [follow the case through the climb](../guides/contracts.md#climb-a-scenario-as-an-agent)
+with `mix plumbline.climb --agent --limit 1`. In the payment retry test,
+ordinary tests passed before a proof existed. The climb identified the
+missing case. A new assertion exposed a second credit on retry. After the
+code change, the focused run passed. Full CI then cleared the failure with
+the same requirement digest. Named cases in `standard.exs` support the
+same process without a feature file.
+
+In a separate offline maintainer simulation, the host blocked a write
+after access was revoked. A check for successful writes alone passed
+despite an attempt. The proof then checked attempts and successful
+writes. After the code fix, that proof detected 6 of 10 changes from
+`mix plumbline.challenge hozen.retry.I1 --module Maintainer`. Adding
+an authorized write as a positive control in the proof detected all 10.
+The focused challenge used only the tagged proof. A separate passing
+test for authorized writes did not count in that run.
+
 Run `mix plumbline.behavior` for the named scenarios. Add `--feature proofs`
 or `--scenario inconclusive` to check a smaller set. Plumbline uses
 `test/contracts/features/proofs.feature` to describe its four existing
@@ -452,9 +469,19 @@ without demonstrating the intended assertion. Keep Tune's separate check for
 a known defect and a specific assertion. A reviewed survivor stays in the
 score. A timeout counts as a survivor. An invalid change has no score.
 
-Climb reads full results for the current inputs and engine only. A focused
-run has its own output directory. Historical Covenant matrices carry no
-verified revision. None of these reports changes the measured level or lock.
+After CI passes, [proof strength](../guides/contracts.md#improve-a-passing-proof)
+in the climb shows current detections per named case and surviving changes
+per obligation. A complete challenge takes priority. A module selection
+can supply advice for a standalone feature. Its scope stays visible.
+Selecting individual changes with `--only` cannot earn strength credit.
+Historical Covenant matrices carry no verified revision. None of these
+reports changes the measured level or lock.
+
+In a second trial, an agent received two passing features and no hint
+about which proof to edit. The climb identified the change from `>= 50`
+to `> 50` in the delivery fee rule. The agent added checks at $49 and $50.
+Detection rose from 5 to 10 of the same 10 changes. The other feature
+stayed at 5 of 5. Only the delivery test changed.
 
 StreamData and Benchee supply measurements through tests. The dependency
 declaration alone gives no evidence of tested properties or performance.

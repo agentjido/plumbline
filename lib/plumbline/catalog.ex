@@ -39,11 +39,11 @@ defmodule Plumbline.Catalog do
   end
 
   @doc "Read supplementary reports from enabled built-in tools for climb only."
-  @spec climb_notes([Plumbline.Plan.entry()], function()) :: String.t()
-  def climb_notes(plan, fingerprint) do
+  @spec climb_notes([Plumbline.Plan.entry()], function(), [String.t()]) :: String.t()
+  def climb_notes(plan, fingerprint, shown \\ []) do
     case List.keyfind(plan, :obligations, 0) do
       {:obligations, _, spec} when not is_nil(spec) ->
-        Reports.preview(fingerprint) <> Plugins.CovenantMutations.preview()
+        Reports.preview(fingerprint, shown) <> Plugins.CovenantMutations.preview()
 
       _ ->
         ""

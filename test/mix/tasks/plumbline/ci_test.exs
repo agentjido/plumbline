@@ -281,6 +281,18 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
     assert {skipped, 1} = mix(dir, ~w(plumbline.behavior --scenario accept-incoming-signals))
     assert skipped =~ "excluded  BR-001/accept-incoming-signals"
+    assert {_, 1} = mix(dir, "plumbline.ci")
+
+    assert %{
+             "ci" => "fail",
+             "repairs" => [
+               %{
+                 "action" => "verify_evidence",
+                 "scenario" => %{"id" => "BR-001/accept-incoming-signals", "status" => "excluded"}
+               }
+             ]
+           } = agent_climb(dir)
+
     File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()")
     File.write!(source, implementation)
     assert {success, 0} = mix(dir, "plumbline.ci")
@@ -288,6 +300,219 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     assert {preview, 0} = mix(dir, "plumbline.lock")
     assert preview =~ "obligation BR-001"
     refute File.exists?(Path.join(dir, @lock))
+  end
+
+  test "an agent can follow a new feature from missing proof to failed assertion to pass", %{
+    tmp_dir: dir
+  } do
+    build_project(dir)
+    behavior = Path.join(dir, "test/plumbline/behavior")
+    File.mkdir_p!(behavior)
+    file = "test/plumbline/behavior/retry.feature"
+    id = "delivery.I1/replay"
+
+    feature = """
+    @obligation:delivery.I1
+    Feature: Deliver each payment event once
+      @scenario:replay
+      Scenario: Ignore a webhook retry
+        Given the first delivery succeeded
+        When the same event arrives again
+        Then the account receives one credit
+    """
+
+    File.write!(Path.join(dir, file), feature)
+    source = Path.join(dir, "lib/credits.ex")
+
+    implementation = """
+    defmodule Credits do
+      def count(ids), do: length(ids)
+    end
+    """
+
+    File.write!(source, implementation)
+
+    File.write!(Path.join(dir, "test/credits_test.exs"), """
+    defmodule CreditsTest do
+      use ExUnit.Case
+      test "different events count separately", do: assert(Credits.count([1, 2]) == 2)
+    end
+    """)
+
+    assert {_, 0} = mix(dir, "test")
+    assert {_, 1} = mix(dir, "plumbline.ci")
+
+    assert %{
+             "ci" => "fail",
+             "specification" => digest,
+             "repairs" => [%{"action" => "add_proof", "scenario" => missing}]
+           } =
+             agent_climb(dir)
+
+    assert missing["id"] == id
+    assert missing["status"] == "missing"
+    assert missing["feature_file"] == file
+    assert missing["steps"] =~ "Then the account receives one credit"
+
+    File.write!(Path.join(behavior, "credits_test.exs"), """
+    defmodule DeliveryTest do
+      use ExUnit.Case
+      @tag obligation: "#{missing["obligation"]}", scenario: "#{missing["scenario"]}"
+      test "a retry credits once", do: assert(Credits.count([1, 1]) == 1)
+    end
+    """)
+
+    assert %{"state" => "stale", "repairs" => [%{"action" => "measure"}]} = agent_climb(dir)
+    assert {_, 1} = mix(dir, "plumbline.ci")
+
+    assert %{
+             "repairs" => [
+               %{
+                 "action" => "inspect_failure",
+                 "run" => ["mix" | args],
+                 "scenario" => %{"status" => "fail", "id" => ^id, "line" => 4}
+               }
+             ]
+           } =
+             agent_climb(dir)
+
+    assert args == ["plumbline.behavior", "--scenario", id, "--agent"]
+    assert {failed, 1} = mix(dir, args)
+    assert failed =~ "assertion"
+
+    File.write!(source, String.replace(implementation, "length(ids)", "length(Enum.uniq(ids))"))
+    assert {_, 0} = mix(dir, args)
+    assert %{"state" => "stale", "ci" => "unverified"} = agent_climb(dir)
+    assert {_, 0} = mix(dir, "plumbline.ci")
+
+    assert %{
+             "ci" => "pass",
+             "specification" => ^digest,
+             "failures" => [],
+             "scenarios" => %{"pass" => 1}
+           } = agent_climb(dir)
+
+    assert File.read!(Path.join(dir, file)) == feature
+    refute File.exists?(Path.join(dir, @lock))
+  end
+
+  @tag timeout: 120_000
+  test "a passing scenario can climb by detecting more of the same changes", %{tmp_dir: dir} do
+    build_project(dir)
+    behavior = Path.join(dir, "test/plumbline/behavior")
+    File.mkdir_p!(behavior)
+    code = Path.join(dir, "lib/maintainer.ex")
+    rule = Path.join(behavior, "retry.feature")
+    proof = Path.join(behavior, "retry_test.exs")
+
+    File.write!(code, """
+    defmodule Maintainer do
+      def retry(at_queue, current) do
+        attempts = if at_queue == :allowed and current == :allowed, do: [:write], else: []
+        applied = if current == :allowed, do: attempts, else: []
+        %{attempts: attempts, applied: applied}
+      end
+    end
+    """)
+
+    File.write!(rule, """
+    @obligation:hozen.retry.I1
+    Feature: Check current access before a retry
+      @scenario:revoked
+      Scenario: Permission changes while a write is pending
+        Given an authorized edit is queued
+        When the owner revokes access before the retry
+        Then the maintainer makes no write attempt
+        And the repository stays unchanged
+    """)
+
+    weak = """
+    defmodule RetryTest do
+      use ExUnit.Case
+      @tag obligation: "hozen.retry.I1", scenario: "revoked"
+      test "stop when access is revoked" do
+        result = Maintainer.retry(:allowed, :revoked)
+        assert result.applied == []
+      end
+    end
+    """
+
+    fixed = Enum.map([code, rule], &File.read!/1)
+    File.write!(proof, weak)
+    assert {_, 0} = mix(dir, "plumbline.ci")
+
+    assert %{
+             "ci" => "pass",
+             "specification" => spec,
+             "proof_strength" => [%{"status" => "unmeasured", "obligation" => id}]
+           } = agent_climb(dir)
+
+    challenge = ["plumbline.challenge", id, "--module", "Maintainer"]
+    assert {_, 1} = mix(dir, challenge)
+
+    assert %{
+             "ci" => "pass",
+             "scenarios" => %{"pass" => 1},
+             "proof_strength" => [
+               %{
+                 "scope" => "module",
+                 "challenge_set" => set,
+                 "killed" => 2,
+                 "survived" => 8,
+                 "cases" => [%{"id" => "hozen.retry.I1/revoked", "killed" => 2}]
+               }
+             ],
+             "repairs" => [
+               %{
+                 "action" => "strengthen_proof",
+                 "advisory" => true,
+                 "run" => ["mix" | ^challenge],
+                 "survivor" => %{"at" => "lib/maintainer.ex:" <> _},
+                 "scenario" => scenario
+               }
+             ]
+           } = agent_climb(dir)
+
+    assert scenario["steps"] =~ "no write attempt"
+    assert scenario["file"] == "test/plumbline/behavior/retry_test.exs"
+    assert {text, 0} = mix(dir, ~w(plumbline.climb --limit 1))
+    assert text =~ "hozen.retry.I1/revoked"
+    assert text =~ "2 killed, 8 survived"
+
+    strong = """
+        assert result.attempts == []
+        assert result.applied == []
+        assert Maintainer.retry(:allowed, :allowed) == %{attempts: [:write], applied: [:write]}
+    """
+
+    File.write!(proof, String.replace(weak, "    assert result.applied == []\n", strong))
+    assert %{"state" => "stale", "proof_strength" => []} = agent_climb(dir)
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert %{"proof_strength" => [%{"status" => "unverified"}]} = agent_climb(dir)
+    assert {_, 0} = mix(dir, challenge)
+
+    assert %{
+             "ci" => "pass",
+             "specification" => ^spec,
+             "proof_strength" => [
+               %{
+                 "challenge_set" => ^set,
+                 "killed" => 10,
+                 "survived" => 0,
+                 "cases" => [%{"killed" => 10}]
+               }
+             ],
+             "repairs" => repairs
+           } = agent_climb(dir)
+
+    refute Enum.any?(repairs, &(&1["action"] == "strengthen_proof"))
+    assert Enum.map([code, rule], &File.read!/1) == fixed
+    refute File.exists?(Path.join(dir, @lock))
+  end
+
+  defp agent_climb(dir) do
+    assert {json, 0} = mix(dir, ~w(plumbline.climb --agent --limit 1))
+    JSON.decode!(json)
   end
 
   defp build_project(dir) do

@@ -210,6 +210,17 @@ defmodule Plumbline.FeatureTest do
     assert Plumbline.climb(limit: 1) =~
              "Add a passing ExUnit test for BR-001/accept-incoming-signals"
 
+    assert %{
+             total: 4,
+             repairs: [first],
+             features: [%{source: :declaration, protection: :unprotected}]
+           } =
+             Report.climb(Plumbline.report(), 1)
+
+    assert first.action == :add_proof
+    assert first.scenario["id"] == "BR-001/accept-incoming-signals"
+    assert first.message == Plumbline.report().next
+
     assert {:error, _} = Plumbline.climb(propose: true)
     refute File.exists?("test/plumbline/standard.lock")
   end
@@ -237,6 +248,10 @@ defmodule Plumbline.FeatureTest do
     File.write!(@feature, String.replace(@fixture, "rejects", "allows"))
     assert %{state: :stale, failures: ["behavior.lock"]} = Plumbline.report()
     assert Plumbline.climb() =~ "request maintainer review"
+
+    assert %{repairs: [%{action: :review_contract}], scenarios: %{}} =
+             Report.climb(Plumbline.report(), 5)
+
     [result] = Tune.run(only: "obligations", against: "base.json")["objectives"]
     assert "specification" in result["incomparable"]
     File.rm!(@feature)
@@ -340,6 +355,66 @@ defmodule Plumbline.FeatureTest do
     assert List.keyfind(Plan.current(), :obligations, 0)
   end
 
+  test "agent instructions also work for a named standard without a duplicate feature" do
+    existing()
+    File.rm!(@proof)
+    assert %{repairs: [task]} = preview_missing()
+    assert task.action == :add_proof
+    assert task.scenario["id"] == "billing.I2/retry"
+    assert task.scenario["expected"] == "One"
+    refute Map.has_key?(task.scenario, "steps")
+  end
+
+  test "a cover preserves the original expectation and has independent protection" do
+    existing()
+    File.rm!(@proof)
+    File.write!(@cover, @example)
+    assert %{repairs: [task], features: [cover], specification: digest} = preview_missing()
+    assert %{source: :covers, file: @cover, protection: :unprotected} = cover
+    assert task.scenario["expected"] == "One"
+    assert task.scenario["steps"] =~ "Then the count stays at one"
+    policy = Lock.policy(Plan.current(), :build)
+    report = Plumbline.report()
+
+    assert %{features: [%{protection: :protected}]} =
+             Report.climb(%{report | lock: %{policy: policy, through: :build, floor: nil}}, 1)
+
+    File.write!(@cover, String.replace(@example, "stays at one", "is two"))
+    assert %{specification: changed} = preview_missing()
+    refute changed == digest
+
+    File.write!(@cover, String.replace(@example, "retry", "missing"))
+
+    assert %{specification: nil, repairs: [%{action: :review_contract, message: issue}]} =
+             preview_missing()
+
+    assert issue =~ "exactly these cases"
+  end
+
+  defp preview_missing do
+    plan = Plan.current()
+    {:obligations, _, spec} = List.keyfind(plan, :obligations, 0)
+    {key, :required} = spec.result_file
+    old = System.get_env(key)
+    System.put_env(key, Path.expand("missing.json"))
+    on_exit(fn -> if old, do: System.put_env(key, old), else: System.delete_env(key) end)
+
+    capture_io(fn ->
+      assert_raise Mix.Error, fn -> Practice.execute(:obligations, [], false) end
+    end)
+
+    assert {:ok, obs} =
+             Practice.decode(spec, %Execution{
+               exit_code: 1,
+               result_file: File.read!("missing.json")
+             })
+
+    results = EvidenceHelper.results(plan, [], 95.0)
+    row = Observation.result("obligations", 1, obs)
+    Evidence.save(Evidence.fingerprint(plan), [row | Enum.reject(results, &(&1.id == row.id))])
+    Report.climb(Plumbline.report(), 1)
+  end
+
   test "selectors require unique matches and never invoke an unrelated suite" do
     alias Mix.Tasks.Plumbline.Behavior, as: Task
     assert capture_io(fn -> Task.run(["--help"]) end) =~ "--scenario"
@@ -387,6 +462,7 @@ defmodule Plumbline.FeatureTest do
           tail,
           [first | rows],
           [%{first | "line" => nil} | tail],
+          [%{first | "file" => "test/unrelated_test.exs"} | tail],
           [%{first | "status" => "skip"} | tail],
           [%{first | "id" => "forged"} | tail]
         ] do

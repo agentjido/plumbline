@@ -111,7 +111,13 @@ defmodule Plumbline.Mutation.Reports do
     path = Path.join(dir, report["component"] <> ".json")
     if Path.safe_relative(path) != {:ok, path}, do: Mix.raise("Unsafe report path.")
 
-    body = Map.merge(report, %{"plumbline" => @version, "inputs" => identity(fingerprint)})
+    body =
+      Map.merge(report, %{
+        "plumbline" => @version,
+        "inputs" => identity(fingerprint),
+        "challenge_set" => challenge_set(report)
+      })
+
     contents = JSON.encode!(Map.put(body, "digest", Digest.hash(body)))
     tmp = path <> "." <> Base.url_encode64(:crypto.strong_rand_bytes(12))
     File.mkdir_p!(dir)
@@ -131,10 +137,68 @@ defmodule Plumbline.Mutation.Reports do
     Digest.hash({fingerprint, @version, revisions})
   end
 
+  # Compare runs across proof edits. Never use this key to recover a saved pass.
+  defp challenge_set(report) do
+    options = Map.take(report, ~w(component modules selection seed timeout_ms macros callers))
+    sources = Digest.files(report["files"] ++ report["callers"])
+    changes = for m <- report["mutants"], do: Map.take(m, ~w(id at operator from to))
+    identity({options, sources, changes})
+  end
+
+  @doc "Read an intact report for this revision. Prefer a complete run over a module selection."
+  @spec current(String.t(), String.t()) :: {:ok, map()} | :unverified | :unmeasured
+  def current(name, fingerprint) do
+    expected = identity(fingerprint)
+    full = Path.join(@root, name <> ".json")
+    focused = Path.join([@root, "focused", name <> ".json"])
+
+    with true <- Regex.match?(~r/^[A-Za-z0-9_][A-Za-z0-9_.-]*\z/, name),
+         {:ok, report} <- load(full, name, expected),
+         false <- Map.has_key?(report, "selection") do
+      {:ok, report}
+    else
+      false -> :unverified
+      _ -> focused(focused, name, expected, File.exists?(full))
+    end
+  end
+
+  defp focused(path, name, expected, previous?) do
+    case load(path, name, expected) do
+      {:ok, %{"selection" => %{"only" => [], "modules" => [_ | _]}} = report} ->
+        {:ok, report}
+
+      {:error, :enoent} when not previous? ->
+        :unmeasured
+
+      _ ->
+        :unverified
+    end
+  end
+
+  defp load(path, name, expected) do
+    with {:ok, text} <- File.read(path),
+         {:ok,
+          %{
+            "component" => ^name,
+            "verified_original" => true,
+            "inputs" => ^expected,
+            "fail_fast" => false,
+            "summary" => %{"partial" => 0}
+          } = report} <- JSON.decode(text),
+         true <- Digest.hash(Map.delete(report, "digest")) == report["digest"] do
+      {:ok, report}
+    else
+      {:error, :enoent} -> {:error, :enoent}
+      _ -> :error
+    end
+  end
+
   @doc "Show only saved results that match the current project and engine."
-  @spec preview(function()) :: String.t()
-  def preview(fingerprint) do
-    case Path.wildcard(@root <> "/*.json") do
+  @spec preview(function(), [String.t()]) :: String.t()
+  def preview(fingerprint, shown \\ []) do
+    paths = Path.wildcard(@root <> "/*.json")
+
+    case Enum.reject(paths, &(Path.basename(&1, ".json") in shown)) do
       [] ->
         ""
 
@@ -148,12 +212,8 @@ defmodule Plumbline.Mutation.Reports do
   defp read(path, expected) do
     name = Path.basename(path, ".json")
 
-    with {:ok, text} <- File.read(path),
-         {:ok,
-          %{"component" => ^name, "verified_original" => true, "inputs" => ^expected} = report} <-
-           JSON.decode(text),
+    with {:ok, report} <- load(path, name, expected),
          false <- Map.has_key?(report, "selection"),
-         true <- Digest.hash(Map.delete(report, "digest")) == report["digest"],
          {:ok, result} <- summary(report) do
       "  #{name} · #{result}"
     else

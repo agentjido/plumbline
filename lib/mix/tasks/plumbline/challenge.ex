@@ -9,12 +9,17 @@ defmodule Mix.Tasks.Plumbline.Challenge do
 
       mix plumbline.challenge
       mix plumbline.challenge pricing.I1
+      mix plumbline.challenge order.I2 --module Delivery
       mix plumbline.challenge pricing.I1 --only m001,m002
       mix plumbline.challenge macros.I1 --macros --caller lib/example.ex
 
   The default seed is 0. The default timeout per test is 3000 ms.
   Use `--module` for a specific project module. Focused runs with `--only`
   or `--module` keep a separate report. Repeat `--caller` in build order.
+
+  A standalone feature needs an explicit module. Read the tagged proof
+  to identify the implementation. Run `mix plumbline.climb --agent` after
+  a challenge, including when a surviving change gives exit code 1.
   """
 
   @switches [
@@ -28,6 +33,7 @@ defmodule Mix.Tasks.Plumbline.Challenge do
 
   @impl true
   @spec run([String.t()]) :: :ok
+  def run(["--help"]), do: IO.puts(@moduledoc)
   def run(args), do: execute(args, &Plumbline.Mutation.run/2)
 
   @doc "Validate the requested scope before compiling any changed source."

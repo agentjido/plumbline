@@ -205,6 +205,19 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert only =~ "listed by doctor"
   end
 
+  test "the agent preview preserves the human order and never refreshes evidence" do
+    assert %{"state" => "unmeasured", "repairs" => [%{"action" => "measure"}]} = agent([])
+    record(~w(compile format credo))
+    before = File.read!("cover/plumbline-run.json")
+    assert %{"total" => 3, "repairs" => [first, second]} = agent(~w(--limit 2))
+    assert first["action"] == "inspect"
+    assert [first["message"], second["message"]] == climb(~w(--limit 2))
+    assert File.read!("cover/plumbline-run.json") == before
+    refute File.exists?(@lock)
+  end
+
+  defp agent(args), do: capture_io(fn -> Climb.run(args ++ ["--agent"]) end) |> JSON.decode!()
+
   test "a missing, invalid, duplicate or unknown option fails before reading the project" do
     File.write!(".plumbline.exs", "raise :should_not_load")
 
@@ -216,6 +229,7 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
           ["--limit", "two"],
           ["--limit", "2x"],
           ["--limit", "2", "--limit", "3"],
+          ["--agent", "--agent"],
           ["--limit", "2", "--propose"],
           ["--propose", "--limit", "2"],
           ["--other", "1"],

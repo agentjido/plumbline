@@ -23,6 +23,20 @@ to read its acceptance tests. Plumbline finds these files under
 `test/plumbline/behavior/`, including subdirectories. A feature works
 without a manifest, configuration change or additional dependency.
 
+Choose one source for the list of required cases.
+
+- Keep a plain ExUnit test for a code detail.
+- Use named cases in `standard.exs` if the team already reviews the rule
+  in Elixir. The climb can find a missing test from that list alone.
+- Start with a feature if a reviewer wants to specify a rule before
+  anyone writes the test. For example, the tests for current cases can
+  all pass while the climb reports a missing proof for a new case.
+
+Plumbline matches IDs and checks test results. It cannot tell whether
+an assertion proves a sentence. An optional `@covers` file can say the
+opposite of the test and still pass the ID check. Review the assertions
+before you approve the file.
+
 For example, an expired subscription can still receive signals. A worker
 can finish an existing claim but cannot start a new one. Save this rule as
 `test/plumbline/behavior/subscription.feature`.
@@ -148,6 +162,51 @@ approval. Until then, CI validates it when present.
    has three passing proofs for one obligation. Use `mix plumbline.lock`
    to preview protection. A maintainer must review changes to the rule,
    tests or fixtures. See [CI and locks](ci-and-locks.md).
+
+### Climb a scenario as an agent
+
+Run `mix plumbline.ci`, even when you expect it to fail. Then read
+`mix plumbline.climb --agent --limit 1`. This command returns JSON even
+when the last assessment failed. Read `ci` for the verdict. The list of
+repairs can include optional work after CI passes.
+
+| First action | What to do |
+| --- | --- |
+| `measure` | Run the command in `refresh`. The evidence is missing or stale. |
+| `review_contract` | Stop. Check the declaration or protected files with the maintainer. |
+| `add_proof` | Read `scenario.expected` and any `steps`. Add one tagged ExUnit test for the complete case. |
+| `inspect_failure` | Reproduce the failure at the reported test location. Keep the approved rule fixed. |
+| `verify_evidence` | Check for duplicate tags, exclusions, skipped tests or errors. Keep the project exclusions in force. |
+| `strengthen_proof` | Compare the surviving change with the rule. Add a missing assertion if the rule requires it. |
+| `review_proof` | Ask the maintainer to review a protected proof. Keep the approved files intact. |
+| `inspect_challenge` | Check timeouts, compilation and review decisions before changing a test. |
+| `inspect` | Read the diagnostic for the other check or for an incomplete run. |
+
+Use the `run` argument list on a CI repair to check just that ID.
+An advisory proof repair supplies the command to repeat the challenge.
+Run `mix plumbline.ci` again to refresh the assessment. Require a fresh
+pass and the same `specification` value. This digest identifies parsed
+local requirements and their optional descriptions. It excludes the
+implementation, proof code and fixtures. A missing or invalid local
+specification gives `null`. Compare the value with the one you saved
+before editing. Each feature also reports its source and lock status.
+Only a maintainer can approve protection.
+
+**Challenge a new proof before you trust it.** For example, a repository
+maintainer must make no write attempt after access is revoked. A host can
+block the write. An assertion that checks only `result.applied == []`
+then passes even when the maintainer tried to write. Check
+`result.attempts == []` too. In an isolated copy, make the retry use
+the old permission. Confirm that this case fails. Restore the correct
+code and check that an authorized write still succeeds. Keep the same
+rule for both runs.
+
+You can also run `mix plumbline.challenge hozen.retry.I1 --module Maintainer`
+in a project with that obligation and module. This focused check runs the
+tagged proofs for the obligation. Put the positive control in the proof
+if it is needed to distinguish correct behavior from a disabled operation.
+Review each surviving change. The challenge samples possible defects.
+It cannot certify that the proof covers every outcome in the prose.
 
 ### Supported syntax
 
@@ -341,6 +400,59 @@ mix plumbline.challenge rules.I1 --macros --caller lib/client.ex
   module names.
 - The default seed is 0. The default per-test timeout is 3000 ms.
   Use `--seed` and `--timeout` to reproduce another run.
+
+### Improve a passing proof
+
+Start with `mix plumbline.ci`. Read `mix plumbline.climb --agent --limit 1`.
+After CI passes, each named local obligation has an entry in
+`proof_strength`. The climb reads evidence. Only the challenge command
+runs the mutation tests.
+
+1. For `unmeasured` or `unverified`, run a fresh challenge. Use the
+   `run` argument list when the standard specifies a boundary. For
+   `select_module`, read the tagged test and append the module name to
+   `command_prefix`. For example, run
+   `mix plumbline.challenge order.I2 --module Delivery`.
+2. Read the climb again, including when the challenge exits with code 1.
+   Save the JSON. An unresolved survivor produces an advisory repair
+   before optional quality work. Check the source location and mutation
+   against the business rule. With one case the repair includes its
+   steps and test location. With several cases the repair identifies
+   the group. Inspect its cases to decide which assertion is missing.
+3. Keep the rule and implementation fixed. Strengthen the proof if it is
+   open for changes. A protected proof requires maintainer review even
+   when its `@covers` file has no lock entry.
+4. Run CI again. Repeat the same challenge and read the climb. A proof
+   edit invalidates earlier measurements across the project. Compare
+   `specification` and `challenge_set` before comparing detection counts.
+   The second digest identifies the engine, selected sources, options
+   and generated changes. Also check the diff for changes to fixtures,
+   test setup and other inputs. These digests alone cannot show that
+   the test environment stayed the same.
+
+For example, a delivery rule charges $5 below $50 and gives free delivery
+at $50 and above. A test for $60 passes even if `>= 50` changes to `> 50`.
+An agent used the surviving change to select the two boundary checks.
+
+```elixir
+@tag obligation: "order.I2", scenario: "fee"
+test "domestic delivery fee" do
+  assert Delivery.fee(49) == 5
+  assert Delivery.fee(50) == 0
+  assert Delivery.fee(60) == 0
+end
+```
+
+In the offline trial, the original proof caught 5 of 10 changes. The
+three assertions caught all 10. The separate returns proof caught the
+same 5 changes in both runs.
+
+The `scope` field distinguishes a complete run from a module selection.
+The latter covers only the specified modules. A current complete run
+takes priority. Runs with `--only`, stale reports and damaged files give
+no strength credit. A shared detection counts once for the group and
+once for each test that failed. Zero unique detections can mean that
+two tests caught the same changes.
 
 ### Read a result
 

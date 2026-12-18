@@ -65,7 +65,7 @@ defmodule Plumbline.Plugins.Practice do
       source =
         cond do
           Behavior.covers() != [] -> "test/contracts/features/**/*.feature"
-          spec.result_file -> "test/plumbline/behavior/**/*.feature"
+          Behavior.features?() -> "test/plumbline/behavior/**/*.feature"
           native -> "test/plumbline/standard.exs"
           true -> "test/contracts"
         end
@@ -98,9 +98,10 @@ defmodule Plumbline.Plugins.Practice do
     spec = Spec.command(check(opts))
     env = if opts[:step] == :api, do: @test_env, else: []
     inputs = if opts[:step] == :components, do: Inventory.pages(), else: :project
+    settings = settings(Map.new(opts))
 
     result_file =
-      if opts[:step] == :obligations and Behavior.features?() do
+      if opts[:step] == :obligations and scenarios?(settings.scope) do
         {@result_key, :required}
       end
 
@@ -109,7 +110,7 @@ defmodule Plumbline.Plugins.Practice do
        spec
        | inputs: inputs,
          env: env,
-         settings: settings(Map.new(opts)),
+         settings: settings,
          result_file: result_file
      }}
   end
@@ -121,15 +122,28 @@ defmodule Plumbline.Plugins.Practice do
   def decode(spec, %{result_file: data, exit_code: code}) do
     with {:ok, %{"findings" => issues, "metrics" => metrics, "cases" => cases}} <-
            JSON.decode(data),
-         true <- is_list(issues) and Enum.all?(issues, &is_binary/1) and is_map(metrics),
+         true <-
+           Observation.valid?(%{
+             id: "obligations",
+             exit_code: code,
+             metrics: metrics,
+             findings: issues
+           }),
          true <- Scenarios.valid?(spec.settings.scope, cases, code),
          true <- code != 0 or issues == [] do
-      findings = for message <- issues, do: %{message: message, repair: repair(message)}
+      gaps = for row <- cases, row["status"] != "pass", into: %{}, do: {row["id"], row}
+      findings = for issue <- issues, do: finding(issue["message"], gaps[issue["id"]])
 
       {:ok, %Observation{metrics: metrics, findings: findings, cases: cases}}
     else
       _ -> {:error, "Invalid behavior results."}
     end
+  end
+
+  defp finding(message, nil), do: %{message: message, repair: repair(message)}
+
+  defp finding(message, row) do
+    %{id: row["id"], message: message, repair: repair(message)}
   end
 
   defp repair("missing passing test " <> id),
@@ -181,9 +195,14 @@ defmodule Plumbline.Plugins.Practice do
   @doc "Run an independent step and show its static or test evidence."
   @spec execute(atom(), [String.t()], boolean()) :: :ok
   def execute(key, ids, agent) do
-    result = run(key, ids)
-
-    if key == :obligations and not agent, do: save_behavior(result)
+    result =
+      if key == :obligations and not agent do
+        {result, issues} = obligations(ids, &System.cmd/3)
+        save_behavior(result, issues)
+        result
+      else
+        run(key, ids)
+      end
 
     if agent do
       IO.puts(JSON.encode!(result))
@@ -197,7 +216,7 @@ defmodule Plumbline.Plugins.Practice do
     :ok
   end
 
-  defp save_behavior(result) do
+  defp save_behavior(result, issues) do
     if path = System.get_env(@result_key) do
       metrics = Map.take(result, [:tests, :obligations, :proofs])
 
@@ -206,12 +225,12 @@ defmodule Plumbline.Plugins.Practice do
             do:
               Map.take(
                 row,
-                ~w(id obligation scenario status feature feature_file file line boundary)
+                ~w(id obligation scenario status feature feature_file file line boundary test_id)
               )
 
       File.write!(
         path,
-        JSON.encode!(%{metrics: metrics, findings: result.findings, cases: cases})
+        JSON.encode!(%{metrics: metrics, findings: issues, cases: cases})
       )
     end
   end
@@ -240,33 +259,46 @@ defmodule Plumbline.Plugins.Practice do
 
   def run(:api, ids, command), do: run_api(nil, ids, command)
 
-  def run(:obligations, ids, command) do
-    scope = Obligations.resolve(ids)
-    evidence = TestEvidence.measure(:obligation_tests, scope, command)
-
-    problems =
-      Enum.map(evidence.findings, fn
-        %{message: message} -> message
-        text -> text
-      end)
-
-    issues = if evidence.status == :error, do: scope.issues ++ problems, else: problems
-
-    result(:obligations, {issues, Map.get(evidence.metrics, :executed, 0)})
-    |> Map.put(:obligations, length(Obligations.ids(scope)))
-    |> Map.put(:proofs, Enum.count(evidence.cases, &(&1["status"] == "pass")))
-    |> attach_scenarios(scope, evidence)
-  end
+  def run(:obligations, ids, command), do: elem(obligations(ids, command), 0)
 
   def run(key, ids, command), do: result(key, assess(key, ids, command))
 
+  defp obligations(ids, command) do
+    scope = Obligations.resolve(ids)
+    evidence = TestEvidence.measure(:obligation_tests, scope, command)
+
+    errors = if evidence.status == :error, do: scope.issues, else: []
+
+    issues =
+      (errors ++ evidence.findings)
+      |> Enum.map(fn
+        %{message: _} = issue -> Map.take(issue, [:id, :message])
+        text -> %{message: text}
+      end)
+      |> Enum.uniq_by(& &1.message)
+      |> Enum.sort_by(& &1.message)
+
+    result =
+      result(
+        :obligations,
+        {Enum.map(issues, & &1.message), Map.get(evidence.metrics, :executed, 0)}
+      )
+      |> Map.put(:obligations, length(Obligations.ids(scope)))
+      |> Map.put(:proofs, Enum.count(evidence.cases, &(&1["status"] == "pass")))
+      |> attach_scenarios(scope, evidence)
+
+    {result, issues}
+  end
+
   defp attach_scenarios(result, scope, evidence) do
-    if Behavior.features?() do
+    if scenarios?(scope) do
       Map.put(result, :scenarios, Scenarios.rows(scope, evidence))
     else
       result
     end
   end
+
+  defp scenarios?(scope), do: Enum.any?(scope.requirements, & &1.cases) or Behavior.features?()
 
   @doc "Require a passing contract in each planned file and for each required module."
   @spec run_api([String.t()] | nil, [String.t()], function()) :: map()

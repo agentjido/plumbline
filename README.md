@@ -125,7 +125,10 @@ mix plumbline.behavior --scenario prevent-new-claims --agent
 
 Run `mix plumbline.ci` again to update the climb. Use
 `mix plumbline --report` to see the results at any quality level.
-For an existing standard, use `@covers:ID` to reference its named cases.
+An agent can read the next case and its focused command with
+`mix plumbline.climb --agent --limit 1`. This also works with named
+cases in `standard.exs`. Add `@covers:ID` only if reviewers need a
+Given/When/Then description. ExUnit supplies the assertions in both cases.
 Plumbline uses this format for its own proofs. Try
 `mix plumbline.behavior --feature proofs` in this repository.
 See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
@@ -165,6 +168,8 @@ change the batch size.
 | Measure the package | `mix plumbline` |
 | Read the last assessment | `mix plumbline --report` |
 | List up to five repairs | `mix plumbline.climb` |
+| Read one repair as JSON | `mix plumbline.climb --agent --limit 1` |
+| Challenge a passing feature | `mix plumbline.challenge BR-001 --module Subscription` |
 | Check the required standard | `mix plumbline.ci` |
 | Preview the highest level you can protect | `mix plumbline.lock` |
 
@@ -211,9 +216,20 @@ the ExUnit tests that prove it. Plumbline also reads [Covenant declarations](gui
 
 ### Defect detection
 
-Run `mix plumbline.challenge` to check whether a test catches a change
-to the implementation. [Review missed changes](guides/contracts.md#challenge-a-proof)
-with `mix plumbline.climb`.
+After CI passes, use `mix plumbline.climb --agent --limit 1` to read
+`proof_strength`. A passing test can miss a change to the implementation.
+Run the challenge listed for the obligation. For a standalone feature,
+choose the module that the test calls.
+
+```sh
+mix plumbline.challenge BR-001 --module Subscription
+mix plumbline.climb --agent --limit 1
+```
+
+A surviving change can give the challenge exit code 1. Read the climb
+even then. It shows the missed change and the proof to review. After a
+test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
+The challenge is advisory. CI and the climb never start it.
 
 ### Check optional tools
 
