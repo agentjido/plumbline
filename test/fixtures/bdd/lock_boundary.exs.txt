@@ -1,0 +1,122 @@
+defmodule LockFixture.ReadOnlyTest do
+  use ExUnit.Case
+
+  import ExUnit.CaptureIO
+
+  alias Mix.Tasks.Plumbline, as: Assessment
+  alias Mix.Tasks.Plumbline.{Climb, Lock}
+
+  @lock "test/plumbline/standard.lock"
+  @approved "plumbline 1\nthrough build\n"
+  @build_only "[credo: false, plumbline_credo: false, coverage: false, doctor: false, dialyzer: false]"
+
+  @tag :tmp_dir
+  @tag obligation: "plumbline.lock.N1", scenario: "read_only"
+  test "assessment, report and climb do not attempt a lock write", %{tmp_dir: dir} do
+    # Assess a second disposable project so the checks cannot run this proof recursively.
+    File.cp!("mix.exs", Path.join(dir, "mix.exs"))
+
+    File.cd!(dir, fn ->
+      assert Plumbline.Lock.path() == @lock
+      File.mkdir_p!(Path.dirname(@lock))
+      File.write!(@lock, @approved)
+      File.write!(".formatter.exs", ~s([inputs: ["mix.exs"]]\n))
+      File.write!(".plumbline.exs", @build_only <> "\n")
+
+      assert_read_only(fn ->
+        capture_io(fn ->
+          Assessment.run(["--agent"])
+          Assessment.run(["--report"])
+          Climb.run([])
+          Climb.run(["--agent"])
+        end)
+      end)
+
+      assert %{state: :measured, measured: :build, failures: []} = Plumbline.report()
+
+      # Positive control for the actual lock writer and its atomic replacement.
+      assert observe(fn -> capture_io(fn -> Lock.run(["--write"]) end) end) == [rename: :ok]
+      assert File.read!(@lock) =~ "check compile "
+      check_base_lock()
+
+      assert observe(fn -> File.write(@lock, "blocked", [:exclusive]) end) ==
+               [write_file: {:error, :eexist}]
+
+      # Seed a transient write while climb loads the project configuration.
+      File.write!(".plumbline.exs", """
+      path = Plumbline.Lock.path()
+      original = File.read!(path)
+      File.write!(path, "unauthorized change")
+      File.write!(path, original)
+      #{@build_only}
+      """)
+
+      try do
+        assert_raise ExUnit.AssertionError,
+                     ~r/Lock attempts: \[write_file: :ok, write_file: :ok\]/,
+                     fn ->
+                       assert_read_only(fn -> capture_io(fn -> Climb.run([]) end) end)
+                     end
+      after
+        File.write!(".plumbline.exs", @build_only <> "\n")
+      end
+    end)
+  end
+
+  defp check_base_lock do
+    File.rename!(@lock, "base.lock")
+    System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
+
+    try do
+      assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.report/0
+      File.write!(@lock, @approved)
+      assert_raise Mix.Error, ~r/Missing check compile/, &Plumbline.climb/0
+    after
+      System.delete_env("PLUMBLINE_BASE_LOCK")
+    end
+  end
+
+  defp assert_read_only(command) do
+    events = observe(command)
+    # The weak byte comparison passes even with the seed. The second assertion rejects it.
+    assert File.read!(@lock) == @approved
+    assert events == [], "Lock attempts: #{inspect(events)}"
+  end
+
+  # Observe the command process only. Child VMs and other file APIs are outside this proof.
+  defp observe(command) do
+    session = :trace.session_create(__MODULE__, self(), [])
+
+    try do
+      for mfa <- [{:file, :write_file, 3}, {:file, :rename, 2}] do
+        1 = :trace.function(session, mfa, [{:_, [], [{:return_trace}]}], [:local])
+      end
+
+      task =
+        Task.async(fn ->
+          1 = :trace.process(session, self(), true, [:call])
+          command.()
+        end)
+
+      Task.await(task, 30_000)
+      pid = task.pid
+      ref = :trace.delivered(session, pid)
+      assert_receive {:trace_delivered, ^pid, ^ref}, 5000
+      attempts(pid)
+    after
+      :trace.session_destroy(session)
+    end
+  end
+
+  defp attempts(pid) do
+    receive do
+      {:trace, ^pid, :call, {:file, op, args}} ->
+        assert_received {:trace, ^pid, :return_from, {:file, ^op, _}, result}
+        target = if op == :rename, do: List.last(args), else: hd(args)
+        rest = attempts(pid)
+        if Path.expand(target) == Path.expand(@lock), do: [{op, result} | rest], else: rest
+    after
+      0 -> []
+    end
+  end
+end

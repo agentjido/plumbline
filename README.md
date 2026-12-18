@@ -9,8 +9,7 @@ You decide which gains CI must protect.
 Paste this into Claude Code, Codex, or another coding agent in your project.
 
 > Install Plumbline for dev and test. Run `mix plumbline.init` and interview me.
-> If that task is unavailable, run `mix plumbline` and ask what I want to
-> improve first. Ask one question at a time. Offer a plan or one repair
+> Ask one question at a time. Offer a plan or one repair
 > with tests. Wait for my choice. Leave the quality lock to me.
 
 The agent asks about your priorities, your coverage target when applicable,
@@ -18,8 +17,6 @@ and whether you want a plan or one verified repair. No agent skill is required.
 
 The [interview task](guides/getting-started.md#interview) gives the agent
 questions based on local results. It does not run tests or edit files.
-This checkout includes the task. With version 0.7.0, the agent uses the
-second command in the prompt.
 
 ## The quality ladder
 
@@ -134,6 +131,14 @@ Plumbline uses this format for its own proofs. Try
 See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
 and approval rules.
 
+### Keep a change within scope
+
+Use a [product boundary](guides/contracts.md#product-boundaries) when a
+passing feature could still do harm. Give a `must_not` requirement a reason
+and a named test. Use an `Exclusion` for work the product leaves to its host.
+Both stay visible in `mix plumbline.climb --agent --limit 1` after CI passes.
+An exclusion needs human judgment even if its dependency check is clear.
+
 ## Protect an improvement
 
 Preview the minimum you want. Write the lock only when you approve it.
@@ -164,7 +169,7 @@ change the batch size.
 
 | Goal | Command |
 | --- | --- |
-| Start an agent interview in this checkout | `mix plumbline.init` |
+| Start an agent interview | `mix plumbline.init` |
 | Measure the package | `mix plumbline` |
 | Read the last assessment | `mix plumbline --report` |
 | List up to five repairs | `mix plumbline.climb` |

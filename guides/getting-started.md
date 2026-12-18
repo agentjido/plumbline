@@ -24,7 +24,7 @@ mix compile
 
 ## Interview
 
-With a checkout that includes the interview task, tell your coding agent
+Tell your coding agent
 “Run `mix plumbline.init` and interview me.” No skill or interactive shell
 is required. The task reads local evidence and prints instructions. The
 agent asks the questions. The task does not start tests or edit files.

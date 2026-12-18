@@ -38,7 +38,9 @@ defmodule Plumbline.Repairs do
     required_actions(report, required) ++ standard_actions(later)
   end
 
-  defp standard_actions(standards) do
+  @doc "List independent standard repairs that can proceed during contract review."
+  @spec standard_actions([{atom(), String.t(), [String.t()]}]) :: [String.t()]
+  def standard_actions(standards) do
     for {_, title, issues} <- standards, action <- issues, do: "#{title} · #{action}"
   end
 

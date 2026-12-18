@@ -166,6 +166,13 @@ the same declarations and ExUnit events. A passing case must have one
 matching primary test. The checks respect the test helper's exclusions.
 A runtime error leaves conformance unverified and blocks CI.
 
+[Product boundaries](../guides/contracts.md#product-boundaries) apply at
+every level. A negative requirement needs a named proof. An exclusion
+records a scope decision. Its optional direct dependency check can block
+CI, but the exclusion itself earns no proof credit. The climb shows the
+reason for each boundary even when no repairs remain. A change to an
+approved boundary needs maintainer review.
+
 Use [Gherkin features](../guides/contracts.md#gherkin-features) to add
 business scenarios at any level. Each `.feature` file under
 `test/plumbline/behavior/` declares one obligation. Plumbline matches

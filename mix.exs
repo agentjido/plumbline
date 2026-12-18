@@ -42,7 +42,12 @@ defmodule Plumbline.MixProject do
         ~w(guides/overview.md guides/getting-started.md guides/tune.md guides/contracts.md guides/ci-and-locks.md CHANGELOG.md),
       groups_for_extras: [Guides: ~r/^guides\//, Project: ["CHANGELOG.md"]],
       groups_for_modules: [
-        "Public API": [Plumbline, Plumbline.APICase, Plumbline.Standard.Requirement],
+        "Public API": [
+          Plumbline,
+          Plumbline.APICase,
+          Plumbline.Standard.Requirement,
+          Plumbline.Standard.Exclusion
+        ],
         "Plugin API": [Plumbline.Plugin, ~r/^Plumbline\.Contract\./],
         "Built-in checks": ~r/^Plumbline\.(Plugins|Credo)\./,
         "Mix tasks": ~r/^Mix\.Tasks\.Plumbline/,

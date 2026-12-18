@@ -65,7 +65,11 @@ defmodule Plumbline.Tune do
       "standard" => %{
         "id" => to_string(standard.id),
         "version" => standard.version,
-        "digest" => Digest.hash({standard.steps, policy, standard.obligations.requirements})
+        "digest" =>
+          Digest.hash(
+            {standard.steps, policy, standard.obligations.requirements,
+             standard.obligations.exclusions}
+          )
       },
       "api" => contract(API.contracts(lock[:api])),
       "behavior" => contract(Behavior.contracts(lock[:behavior])),

@@ -270,6 +270,141 @@ defmodule Catalog.LookupTest do
 end
 ```
 
+## Product boundaries
+
+Decide which question you need to answer.
+
+* **What must never happen?** Use a requirement with `must_not`, a reason
+  and at least one named case. Each case needs a primary ExUnit proof.
+* **What work belongs outside this package?** Use an exclusion. Give it
+  a stable ID, a capability and a reason. Review it even when CI passes.
+
+These examples are proposals from an isolated pricing trial. They do
+not change the approved scope of either package.
+
+```elixir
+# test/plumbline/standard.exs
+[
+  %Plumbline.Standard.Requirement{
+    id: "llmdb.pricing.N1",
+    boundary: "LLMDB.Pricing.resolve/2",
+    must_not: "quote a price if the discount depends on an unknown API",
+    reason: "The caller must supply the missing fact before it can use a price.",
+    cases: %{"missing_api" => "Return a missing context error for api without a price."}
+  },
+  %Plumbline.Standard.Exclusion{
+    id: "llmdb.scope.X1",
+    capability: "Retrieve live prices from a provider while resolving a quote",
+    reason: "A quote must depend only on the supplied tariff and context.",
+    check: {:direct_dependency, :req_llm}
+  },
+  %Plumbline.Standard.Exclusion{
+    id: "llmdb.scope.X2",
+    capability: "Calculate the final invoice",
+    reason: "The billing application owns quantities, rounding and tax."
+  }
+]
+```
+
+Use exactly one of `must` and `must_not`. Existing `must` requirements
+work without changes. Use unique IDs across requirements and exclusions.
+Give a negative case a stable name. You can describe it in Gherkin with
+the same IDs. A word such as “never” in a feature title has no special effect.
+
+```gherkin
+@covers:llmdb.pricing.N1
+Feature: Never infer a quote from missing API context
+  @scenario:missing_api
+  Scenario: A tariff requires an API
+    Given a discount applies only to batch requests
+    When the caller omits the API
+    Then the resolver identifies api as missing and supplies no price
+```
+
+Assert the exact result. A timeout or an unrelated error must not satisfy
+the test. The example uses the trial package's local tariff fixture.
+
+```elixir
+@tag obligation: "llmdb.pricing.N1", scenario: "missing_api"
+test "a missing API prevents a quote" do
+  model = File.read!("test/plumbline/fixtures/pricing.json") |> Jason.decode!()
+
+  assert {:error, {:missing_context, ["api"]}} =
+           LLMDB.Pricing.resolve(model, meters: ["input_tokens"])
+end
+```
+
+### Read the boundary in the climb
+
+```shell
+mix plumbline.behavior --scenario llmdb.pricing.N1/missing_api --agent
+mix plumbline.ci
+mix plumbline.climb
+mix plumbline.climb --agent --limit 1
+```
+
+The focused command checks the selected case. Use full CI to check the
+complete standard, including dependency exclusions. An excerpt from a
+passing climb follows.
+
+```text
+Product boundaries · Scope changes require maintainer review.
+  llmdb.pricing.N1 · pass · LLMDB.Pricing.resolve/2 must not quote a price if the discount depends on an unknown API
+    Reason · The caller must supply the missing fact before it can use a price.
+  llmdb.scope.X1 · declared exclusion · Retrieve live prices from a provider while resolving a quote
+    Reason · A quote must depend only on the supplied tariff and context.
+    Forbidden direct dependency :req_llm · clear. Direct dependencies returned by mix.exs in this Mix environment, including optional and environment-limited entries. Does not inspect transitive dependencies, runtime calls or the capability itself.
+  llmdb.scope.X2 · declared exclusion · Calculate the final invoice
+    Reason · The billing application owns quantities, rounding and tax.
+    No technical check. Requires judgment.
+```
+
+The agent reads `boundaries` outside the repair limit. Each entry gives
+its ID, reason, protection and status. `scope_change` is `maintainer_review`.
+
+| Evidence | Next action |
+| --- | --- |
+| A negative case failed or a direct dependency is forbidden | Use `restore_boundary` to investigate the failure and restore conformance. |
+| A required test is missing, skipped or inconclusive | Supply the missing proof or resolve the evidence gap. CI cannot verify the rule. |
+| An exclusion is `declared` | Read the reason. A null `check` means there is no technical check. |
+| The proposal changes an approved declaration or proof | Stop that change at `review_contract`. Continue independent repairs. |
+
+The only supported exclusion check inspects the dependency tuples from
+the current Mix project. It catches an optional or test-only declaration
+in that list, even when the package is absent. That can be too broad for
+a rule about production use alone. It can miss another environment's
+conditional dependencies, an indirect dependency or a direct HTTP call.
+A clear check says only that this name is absent from the list. The
+exclusion always stays `declared` and adds no passing tests.
+
+Use `PLUMBLINE_BASE_LOCK` in CI with an independent copy from the approved
+revision. The behavior lock covers the manifest and primary proofs. Check
+the lock preview for separate feature and additional proof entries.
+Local protection alone cannot establish approval. A new local lock, a high
+score or a survivor annotation cannot grant permission to change scope.
+An agent can add an [independent proof](#strengthen-a-protected-case)
+and challenge it without editing the existing test.
+
+For example, run `mix plumbline.challenge llmdb.pricing.N1` in the trial
+project. Use [comparison tests](#sort-the-survivors) before claiming a
+new detection. A change can escape a named proof and still fail another
+ExUnit test. The Gherkin file explains the rule. The assertions decide
+if this input violates it.
+
+### Check an attempted write
+
+Run `mix test test/plumbline/lock_boundary_test.exs` in the Plumbline
+checkout. The test uses a disposable project and a proposed negative
+case, `plumbline.lock.N1/read_only`. A seeded climb writes to the lock and
+restores the original bytes. A final byte comparison passes. An observer
+detects two successful writes and the stronger assertion rejects the seed.
+An explicit lock update in the fixture confirms that the observer sees
+a successful rename. A rejected exclusive write still counts as an attempt.
+
+The observer traces `:file.write_file/3` and `:file.rename/2` in the command
+process. Other file operations, path aliases and child processes can escape
+this check. Use operating system controls if the host needs to prevent writes.
+
 ## Covenant declarations
 
 Plumbline also reads Covenant files that match
