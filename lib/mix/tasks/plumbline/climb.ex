@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Plumbline.Climb do
 
   @shortdoc "Preview the next repairs"
   @moduledoc """
-  Show the protected and measured standards, available protection and up to
+  Show the protected and measured standards, CI verdict, available protection and up to
   five distinct actions in priority order. A proposal never uses a repair slot.
 
       mix plumbline.climb

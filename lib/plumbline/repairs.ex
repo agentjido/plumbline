@@ -29,10 +29,21 @@ defmodule Plumbline.Repairs do
   end
 
   defp actions(report) do
-    repairs =
-      for {_, title, issues} <- report.standards, action <- issues do
-        "#{title} · #{action}"
-      end
+    {required, later} =
+      Enum.split_with(report.standards, fn {level, _, _} ->
+        is_nil(report.protected) or Standards.covers?(report.protected, level) or
+          Enum.any?(report.failures, &(Standards.owner(&1) == level))
+      end)
+
+    required_actions(report, required) ++ standard_actions(later)
+  end
+
+  defp standard_actions(standards) do
+    for {_, title, issues} <- standards, action <- issues, do: "#{title} · #{action}"
+  end
+
+  defp required_actions(report, standards) do
+    repairs = standard_actions(standards)
 
     steps =
       for %{status: :fail, step: step, run: run} <- report.practices,

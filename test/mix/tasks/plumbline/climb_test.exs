@@ -74,6 +74,67 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert climb(["--limit", "2"]) == Enum.take(climb([]), 2)
   end
 
+  test "a failing independent requirement is visible before the next advisory level" do
+    File.write!(@lock, "plumbline 1\nthrough readable\n")
+    File.write!(".plumbline.exs", "[covenant: true]")
+    Plumbline.EvidenceHelper.record(["coverage", "obligations"], 87.29, [])
+
+    assert Plumbline.climb() =~ "CI         FAIL · obligations"
+    assert Plumbline.climb() =~ "Measured   Readable"
+    assert [first] = climb(["--limit", "1"])
+    assert first == "Inspect obligations with mix plumbline --only obligations --agent."
+    assert Plumbline.report().next == first
+
+    Plumbline.EvidenceHelper.record(["coverage"], 87.29, [])
+    assert Plumbline.climb() =~ "CI         PASS"
+    assert [next] = climb([])
+    assert next =~ "Raise coverage"
+    File.write!("mix.lock", "changed")
+    assert Plumbline.climb() =~ "CI         unverified"
+  end
+
+  test "both rule sets give file, line, rule and count from one saved run" do
+    issue = fn file, line, priority ->
+      %{
+        filename: "lib/#{file}.ex",
+        check: "Credo.Check.Rule#{priority}",
+        line_no: line,
+        priority: priority,
+        message: "Use a shorter name."
+      }
+    end
+
+    many = for i <- 1..6, do: issue.("file#{i}", i, 1)
+    issues = [%{issue.("file6", 17, 3) | check: "Credo.Check.Rule1"} | many]
+    extra = [%{issue.("extra", 1501, 8) | check: "Plumbline.Credo.MaxFileLength"}]
+
+    capture_io(fn ->
+      Runner.run(Plan.current(), fn
+        "mix", ["credo", "--strict", "--format", "json"], _ ->
+          {JSON.encode!(%{issues: issues}), 4}
+
+        "mix", ["credo", "--strict", "--config-file", _, "--format", "json"], _ ->
+          {JSON.encode!(%{issues: extra}), 8}
+
+        "mix", ["plumbline.coverage" | _], _ ->
+          {"| 94.00% | Total |", 0}
+
+        _, _, _ ->
+          {"", 0}
+      end)
+    end)
+
+    evidence = File.read!("cover/plumbline-run.json")
+    assert length(climb([])) == 5
+    assert [first, second] = climb(["--limit", "2"])
+    assert first =~ "lib/file6.ex:17 · Rule1 · 2 findings"
+    assert second =~ "lib/file1.ex:1 · Rule1 · 1 finding"
+    assert Plumbline.climb(limit: 7) =~ "lib/extra.ex:1501 · MaxFileLength"
+    assert Plumbline.report().observations["credo"].metrics["findings"] == 7
+    assert Plumbline.report().next == first
+    assert File.read!("cover/plumbline-run.json") == evidence
+  end
+
   test "available protection does not consume a repair slot" do
     File.write!(@lock, "plumbline 1\nthrough build\n")
     record(~w(doctor dialyzer), ["Fix module A.", "Fix module A.", "Fix module B."])

@@ -66,7 +66,7 @@ defmodule Plumbline.Runner do
     result = Executor.run(item, command)
 
     if result.exit_code != 0 do
-      verdict = if advisory, do: "advisory", else: "failed"
+      verdict = if Standards.advisory?(result, protected), do: "advisory", else: "failed"
       Mix.shell().info("Plumbline · #{name} #{verdict} (check exit #{result.exit_code})")
     end
 

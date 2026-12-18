@@ -50,6 +50,29 @@ defmodule Mix.Tasks.Plumbline.CoverageTest do
     verify_host(dir, [])
   end
 
+  @tag :tmp_dir
+  test "report the ExUnit failure when the coverage threshold also fails", %{tmp_dir: dir} do
+    verify_host(dir, [])
+
+    File.write!(Path.join(dir, "test/broken_test.exs"), """
+    defmodule BrokenTest do
+      use ExUnit.Case
+      test "failure", do: flunk("expected failure")
+    end
+    """)
+
+    {output, status} =
+      System.cmd("mix", ["plumbline.coverage", "94"],
+        cd: dir,
+        env: [{"ERL_LIBS", Path.dirname(Application.app_dir(:plumbline))}, {"MIX_ENV", "test"}],
+        stderr_to_stdout: true
+      )
+
+    assert status != 0
+    assert output =~ "50.00%", output
+    assert output =~ "PLUMBLINE_TEST_FAILURES 1", output
+  end
+
   defp verify_host(dir, config) do
     File.mkdir_p!(Path.join(dir, "lib"))
     File.mkdir_p!(Path.join(dir, "test"))

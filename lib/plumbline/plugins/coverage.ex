@@ -23,6 +23,33 @@ defmodule Plumbline.Plugins.Coverage do
   @impl true
   @spec decode(Spec.t(), Execution.t()) :: {:ok, Observation.t()} | {:error, String.t()}
   def decode(_, %{output: output}) do
+    case failures(output) do
+      0 ->
+        total_from(output)
+
+      count ->
+        {:ok,
+         %Observation{
+           metrics: %{test_failures: count},
+           findings: [test_error(count)],
+           status: :error
+         }}
+    end
+  end
+
+  defp failures(output) do
+    case Regex.run(~r/^PLUMBLINE_TEST_FAILURES ([1-9]\d*)\r?$/m, output) do
+      [_, count] -> String.to_integer(count)
+      nil -> 0
+    end
+  end
+
+  defp test_error(count) do
+    label = if count == 1, do: "1 test failed", else: "#{count} tests failed"
+    "#{label} during coverage. Run mix test --seed 0 before measuring again."
+  end
+
+  defp total_from(output) do
     with [_, percent] <-
            Regex.scan(~r/^\|([^|\r\n]*)\|\s*Total\s*\|/m, strip(output)) |> List.last(),
          {number, "%"} when number >= 0 and number <= 100 <- Float.parse(String.trim(percent)) do
@@ -55,6 +82,15 @@ defmodule Plumbline.Plugins.Coverage do
     {output, code} =
       System.cmd("mix", check.args ++ ["--detail"], env: check.env, stderr_to_stdout: true)
 
+    count = failures(output)
+
+    if count > 0 do
+      if agent,
+        do: IO.puts(JSON.encode!(%{step: "coverage", status: "fail", test_failures: count}))
+
+      Mix.raise(test_error(count))
+    end
+
     data =
       detail_from(output) || Mix.raise("No coverage detail. Run mix test --cover.\n" <> output)
 
@@ -71,13 +107,15 @@ defmodule Plumbline.Plugins.Coverage do
     {output, code} =
       command.("mix", spec.args ++ ["--detail"], env: spec.env, stderr_to_stdout: true)
 
-    with {:ok, observation} <- decode(spec, %Execution{output: output, exit_code: code}),
+    with {:ok, %Observation{status: :complete} = observation} <-
+           decode(spec, %Execution{output: output, exit_code: code}),
          %{"covered" => covered, "total" => total}
          when is_integer(covered) and
                 is_integer(total) and covered >= 0 and covered <= total <- detail_from(output) do
       metrics = Map.merge(observation.metrics, %{covered: covered, total: total, exit_code: code})
       %{observation | metrics: metrics}
     else
+      {:ok, %Observation{} = incomplete} -> incomplete
       _ -> %Observation{status: :error, findings: ["Incomplete coverage result"]}
     end
   end
@@ -182,6 +220,8 @@ defmodule Plumbline.Plugins.Coverage do
 
   @impl true
   @spec gap({String.t(), term()} | nil, map() | nil, number() | nil) :: String.t() | nil
+  def gap(_, %{metrics: %{"test_failures" => count}}, _) when count > 0, do: test_error(count)
+
   def gap({_, %{settings: %{threshold: threshold}}}, result, floor) do
     minimum = max(floor || 90, threshold)
     percent = get_in(result, [:metrics, "line_percent"])

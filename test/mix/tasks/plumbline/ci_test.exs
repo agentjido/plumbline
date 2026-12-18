@@ -267,7 +267,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert_received {["plumbline.coverage" | _], [{"MIX_ENV", "test"}]}
       assert_received {["plumbline.api.check" | _], [{"MIX_ENV", "test"}]}
 
-      assert_received {["credo", "--strict", "--format" | _],
+      assert_received {["credo", "--strict", "--config-file", _, "--format", "json"],
                        [{"MIX_ENV", _}, {"PLUMBLINE_CREDO_RULES", rules}]}
 
       assert length(String.split(rules, "\n")) == 29
@@ -315,7 +315,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
       check = fn "mix", args, _ ->
         case args do
-          ["credo", "--strict"] ->
+          ["credo", "--strict", "--format", "json"] ->
             {"", 16}
 
           ["plumbline.coverage" | _] ->

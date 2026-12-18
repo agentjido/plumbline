@@ -21,8 +21,9 @@ defmodule Plumbline.Executor do
 
     try do
       {output, code} = execute(spec, command, path, device)
-      input = if spec.output == :capture, do: output
+      input = if spec.output != :stream, do: output
       result = decode(check, %Execution{exit_code: code, output: input}, path)
+      if device && spec.output == :json, do: display(device, result, output)
       {result, output}
     rescue
       error -> {failure(id, 1, Exception.message(error)), ""}
@@ -42,10 +43,17 @@ defmodule Plumbline.Executor do
     if spec.output == :stream and device do
       command.("mix", spec.args, Keyword.put(opts, :into, IO.stream(device, :line)))
     else
-      {output, status} = command.("mix", spec.args, opts)
-      if device, do: IO.binwrite(device, output)
+      {output, status} = command.("mix", Spec.execution_args(spec), opts)
+      if device && spec.output != :json, do: IO.binwrite(device, output)
       {output, status}
     end
+  end
+
+  defp display(_, %{exit_code: 0}, _), do: :ok
+  defp display(device, %{findings: []}, output), do: IO.binwrite(device, output)
+
+  defp display(device, result, _) do
+    for item <- result.findings, do: IO.puts(device, item["repair"] || item["message"])
   end
 
   defp environment(spec, path) do

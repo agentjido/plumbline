@@ -92,7 +92,7 @@ defmodule Mix.Tasks.Plumbline do
       end
 
     [
-      "CI         #{verdict(report)} · #{policy(report)}",
+      "CI         #{Report.verdict(report)} · #{policy(report)}",
       Report.levels(report),
       issues("Failed", report.failures),
       issues("Advisory", report.advisories),
@@ -108,10 +108,6 @@ defmodule Mix.Tasks.Plumbline do
       )
     ]
   end
-
-  defp verdict(%{failures: [_ | _]}), do: "FAIL"
-  defp verdict(%{state: :measured}), do: "PASS"
-  defp verdict(_), do: "unverified"
 
   defp policy(%{protected: nil}), do: "no lock · all enabled checks required"
 

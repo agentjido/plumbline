@@ -157,7 +157,10 @@ defmodule Plumbline.Lock do
            "\n"
          )}
 
-      not Enum.all?(report.failures, &Standards.advisory?(&1, report.measured)) ->
+      not Enum.all?(
+        report.failures,
+        &Standards.advisory?(Map.get(report.observations, &1, &1), report.measured)
+      ) ->
         {:error, "Resolve the required checks before proposing a lock."}
 
       true ->
