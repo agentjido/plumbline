@@ -81,7 +81,7 @@ defmodule Plumbline.Terminal do
     gap = Ladder.gap(:coverage, {check.id, check.spec}, row, lock[:floor])
 
     cond do
-      gap -> {failure_mark(row.id, lock), gap}
+      gap -> {failure_mark(row, lock), gap}
       failed != [] -> {failure_mark(row.id, lock), "Test run failed"}
       true -> {Spinner.color(:green, "✓"), success(:tested, %{}, pairs)}
     end
@@ -93,12 +93,16 @@ defmodule Plumbline.Terminal do
   end
 
   defp summary([first | _] = failed, :readable, _, pairs, lock) do
-    logs = for {%{exit_code: code}, output} <- pairs, code != 0, do: Diagnostics.credo(output)
-    count = length(List.flatten(logs))
+    counts =
+      for {%{exit_code: code} = row, output} <- pairs,
+          code != 0,
+          do: row.metrics["findings"] || length(Diagnostics.credo(output))
+
+    count = Enum.sum(counts)
 
     text =
       cond do
-        [] in logs -> Enum.join(failed, ", ")
+        0 in counts -> Enum.join(failed, ", ")
         count == 1 -> "1 Credo finding"
         true -> "#{count} Credo findings"
       end

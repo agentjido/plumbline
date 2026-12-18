@@ -71,6 +71,7 @@ defmodule Plumbline.Plugins.PlumblineCredo do
 
     {:ok,
      %Spec{
+       output: :json,
        args: ["credo", "--strict", "--format", "oneline", "--config-file", path],
        description:
          "#{length(rules)} Credo " <> if(length(rules) == 1, do: "rule", else: "rules"),
@@ -79,6 +80,12 @@ defmodule Plumbline.Plugins.PlumblineCredo do
        settings: %{rules: revisions}
      }}
   end
+
+  @impl true
+  defdelegate decode(spec, execution), to: Plumbline.Plugins.Credo
+
+  @impl true
+  defdelegate summary(actions), to: Plumbline.Plugins.Credo
 
   defp enabled?(app, packages, deps) do
     case Keyword.get(packages, app, app in deps) do

@@ -34,7 +34,10 @@ defmodule Plumbline.Ladder do
     inputs = %{entries: entries, observations: observations, floor: lock[:floor]}
     steps = Enum.map(Standards.ordered(), &assess_standard(&1, state, inputs))
     measured = measured(steps, nil)
-    {advisories, required} = Enum.split_with(failed, &Standards.advisory?(&1, protected))
+
+    {advisories, required} =
+      Enum.split_with(failed, &Standards.advisory?(observations[&1], protected))
+
     changes = Lock.changes(lock, Lock.policy(plan, protected))
 
     statuses =

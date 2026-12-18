@@ -85,17 +85,26 @@ A changed declared input requires new evidence before a proposal.
 
 ## Decide what to protect
 
-The preview shows three facts before it lists repairs.
+The preview shows four facts before it lists repairs.
 
 1. **Protected** shows the standard, coverage floor and contract protection
    in `test/plumbline/standard.lock`. A regression fails CI.
 2. **Measured** shows the last standard met in sequence. CI runs every
    enabled check. Higher checks are advisory when a lock exists.
-3. **Available** shows what `mix plumbline.lock` can propose.
+3. **CI** shows whether the saved run passed the required checks. It lists
+   failed checks even when the measured standard meets the lock.
+4. **Available** shows what `mix plumbline.lock` can propose.
    Use `--through NAME` to select a smaller step.
 
 `mix plumbline.climb` lists up to five distinct repairs. The proposal
 does not use a repair slot. Use `--limit N` to select a different batch.
+Fix required checks before working on higher standards. For each Credo
+check, the list groups findings by file. Start with the rule and line
+shown for that file. Run `mix plumbline.ci` to refresh the list.
+
+A lower coverage percentage can be advisory. An ExUnit failure during
+coverage fails CI at every protected level. Plumbline discards the
+incomplete percentage. Run `mix test --seed 0` to investigate the tests.
 
 Without a lock, every enabled check is required. A package can propose the
 standard it reached even when a later check fails. API tests, behavioral

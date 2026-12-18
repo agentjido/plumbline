@@ -21,6 +21,11 @@ defmodule Mix.Tasks.Plumbline.Coverage do
   def start(path, opts) do
     {{original, tool}, opts} = Keyword.pop!(opts, :plumbline)
     Mix.ProjectStack.merge_config(test_coverage: original)
+    # Mix can return the threshold exit code even when ExUnit failed.
+    ExUnit.after_suite(fn %{failures: count} ->
+      if count > 0, do: IO.puts("\nPLUMBLINE_TEST_FAILURES #{count}")
+    end)
+
     tool.start(path, Keyword.put(opts, :tool, tool))
   end
 

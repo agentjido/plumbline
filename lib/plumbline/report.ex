@@ -130,8 +130,28 @@ defmodule Plumbline.Report do
   @doc "Show the next batch of repairs separately from the available protection."
   @spec preview(t(), pos_integer()) :: String.t()
   def preview(report, limit \\ 5) when is_integer(limit) and limit > 0 do
-    Enum.join([levels(report), available(report), "", repairs(report.suggestions, limit)], "\n") <>
+    Enum.join(
+      [
+        levels(report),
+        decision(report),
+        available(report),
+        "",
+        repairs(report.suggestions, limit)
+      ],
+      "\n"
+    ) <>
       Catalog.climb_notes(report.plan, fn -> Plumbline.Evidence.fingerprint(report.plan) end)
+  end
+
+  @doc "Describe the recorded CI decision independently of the measured standard."
+  @spec verdict(t()) :: String.t()
+  def verdict(%{failures: [_ | _]}), do: "FAIL"
+  def verdict(%{state: :measured}), do: "PASS"
+  def verdict(_), do: "unverified"
+
+  defp decision(report) do
+    suffix = if report.failures == [], do: "", else: " · " <> Enum.join(report.failures, ", ")
+    "CI         " <> verdict(report) <> suffix
   end
 
   @doc "Show the same protection and measurement in both commands."

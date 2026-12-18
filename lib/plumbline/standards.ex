@@ -135,7 +135,12 @@ defmodule Plumbline.Standards do
   end
 
   @doc "Keep standalone checks and API contracts mandatory at every standard."
-  @spec advisory?(String.t(), atom() | nil) :: boolean()
+  @spec advisory?(String.t() | Plumbline.Contract.Observation.result(), atom() | nil) :: boolean()
+  def advisory?(%{id: "coverage", metrics: %{"test_failures" => count}}, _) when count > 0,
+    do: false
+
+  def advisory?(%{id: id}, protected), do: advisory?(id, protected)
+
   def advisory?(task, protected),
     do: not is_nil(protected) and not covers?(protected, owner(task))
 end

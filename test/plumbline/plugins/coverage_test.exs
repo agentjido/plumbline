@@ -3,6 +3,7 @@ defmodule Plumbline.Plugins.CoverageTest do
   import ExUnit.CaptureIO
 
   alias Mix.Tasks.Plumbline, as: ReportTask
+  alias Mix.Tasks.Plumbline.Ci
   alias Plumbline.Plan
   alias Plumbline.Plugins.Coverage
   alias Plumbline.Report
@@ -68,6 +69,41 @@ defmodule Plumbline.Plugins.CoverageTest do
 
       assert Plumbline.report().coverage == nil
       assert capture_io(fn -> ReportTask.run(["--report"]) end) =~ "no local measurement"
+    end)
+  end
+
+  test "an advisory percentage cannot hide a failing suite", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.touch!(".formatter.exs")
+      File.mkdir_p!("test/plumbline")
+      File.write!("test/plumbline/standard.lock", "plumbline 1\nthrough readable\n")
+
+      run = fn prefix ->
+        Ci.run_plan(Plan.current(), fn
+          "mix", ["plumbline.coverage" | _], _ -> {prefix <> "| 87.00% | Total |", 3}
+          _, _, _ -> {"", 0}
+        end)
+      end
+
+      capture_io(fn -> assert :ok == run.("") end)
+      assert %{advisories: ["coverage"], failures: [], coverage: 87.0} = Plumbline.report()
+
+      capture_io(fn ->
+        assert_raise Mix.Error, ~r/failed checks: coverage/, fn ->
+          run.("PLUMBLINE_TEST_FAILURES 4\n")
+        end
+      end)
+
+      report = Plumbline.report()
+
+      assert %{failures: ["coverage"], advisories: [], measured: :readable, coverage: nil} =
+               report
+
+      assert report.next =~ "4 tests failed during coverage"
+      assert Report.agent(report).observations["coverage"].metrics == %{"test_failures" => 4}
+      assert Plumbline.climb() =~ "CI         FAIL"
+      refute Plumbline.climb() =~ "Raise coverage"
+      assert {:error, _} = Plumbline.climb(propose: true)
     end)
   end
 

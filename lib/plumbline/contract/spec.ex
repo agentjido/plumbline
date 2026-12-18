@@ -1,6 +1,7 @@
 defmodule Plumbline.Contract.Spec do
   @moduledoc """
   A validated Mix command. Use `:capture` to pass its output to the decoder.
+  Use `:json` for commands with a `--format json` output option.
   A result file request names an environment variable for a unique path and
   specifies whether the child must write it. The runner reads and removes it.
 
@@ -25,7 +26,7 @@ defmodule Plumbline.Contract.Spec do
           args: nonempty_list(String.t()),
           description: String.t(),
           env: [{String.t(), String.t() | nil}],
-          output: :stream | :capture,
+          output: :stream | :capture | :json,
           inputs: :project | :unknown | [input()],
           settings: map(),
           result_file: {String.t(), :required | :optional} | nil
@@ -35,12 +36,21 @@ defmodule Plumbline.Contract.Spec do
   @spec command(Plumbline.Plugin.command()) :: t()
   def command({args, description}), do: %__MODULE__{args: args, description: description}
 
+  @doc "Select structured output for assessment without changing the approved check arguments."
+  @spec execution_args(t()) :: [String.t()]
+  def execution_args(%{output: :json, args: args}) do
+    {before, rest} = Enum.split_while(args, &(&1 != "--format"))
+    before ++ Enum.drop(rest, 2) ++ ["--format", "json"]
+  end
+
+  def execution_args(%{args: args}), do: args
+
   @doc "Reject invalid process options before starting any check."
   @spec validate!(t(), module()) :: t()
   def validate!(%__MODULE__{} = spec, provider) do
     unless valid_args?(spec.args) and string?(spec.description) and
              String.trim(spec.description) != "" and
-             spec.output in [:capture, :stream] and is_map(spec.settings) and
+             spec.output in [:capture, :stream, :json] and is_map(spec.settings) and
              valid_env?(spec.env) and valid_file?(spec.result_file, spec.env) and
              valid_inputs?(spec.inputs) do
       Mix.raise("Invalid check specification from #{inspect(provider)}.")

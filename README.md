@@ -95,7 +95,13 @@ as soon as you write it. [Set up CI](guides/ci-and-locks.md) to run
 
 Without a lock, CI requires every enabled check. With a lock, higher
 ladder checks are advisory. Independent checks, such as public API and
-behavior contracts, remain required at every level.
+behavior contracts, remain required at every level. A failing test during
+coverage blocks CI even if the coverage target is advisory.
+
+`mix plumbline.climb` shows the saved CI verdict and puts required repairs
+before work on higher levels. For Credo, it shows up to five files by
+default, with a rule, location and count for each. Use `--limit N` to
+change the batch size.
 
 [Getting started](guides/getting-started.md) · [Compare agent changes](guides/tune.md) ·
 [Protect contracts](guides/contracts.md) · [CI and locks](guides/ci-and-locks.md)

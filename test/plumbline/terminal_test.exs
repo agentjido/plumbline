@@ -61,7 +61,7 @@ defmodule Plumbline.TerminalTest do
       output =
         capture_io(fn ->
           Terminal.run(fn
-            "mix", ["credo", "--strict"], _ ->
+            "mix", ["credo", "--strict", "--format", "json"], _ ->
               {"Checking 5 files...\n┃ [W] ↗ Remove debug code.\n┃       lib/a.ex:5:3 #(A)\nPlease report incorrect results: ...",
                16}
 
