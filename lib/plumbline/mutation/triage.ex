@@ -78,7 +78,7 @@ defmodule Plumbline.Mutation.Triage do
 
     {first,
      %{
-       action: action(first, rows, report["problems"]),
+       action: action(rows, report["problems"]),
        controls: controls["files"] || [],
        reach: Enum.frequencies_by(rows, & &1["reach"]),
        coverage: Enum.frequencies_by(rows, & &1["control"]),
@@ -87,12 +87,23 @@ defmodule Plumbline.Mutation.Triage do
      }}
   end
 
-  defp action(_, _, []), do: :complete
-  defp action(_, rows, problems) when length(problems) > length(rows), do: :inspect_challenge
-  defp action(%{"control" => "inconclusive"}, _, _), do: :inspect_challenge
-  defp action(%{"reach" => "uncalled"}, _, _), do: :stop_for_review
-  defp action(%{"control" => "detected"}, _, _), do: :stop_for_review
-  defp action(_, _, _), do: :review
+  defp action(_, []), do: :complete
+
+  defp action(rows, problems) do
+    cond do
+      length(problems) > length(rows) ->
+        :inspect_challenge
+
+      Enum.any?(rows, &(&1["control"] == "inconclusive")) ->
+        :inspect_challenge
+
+      Enum.all?(rows, &(&1["reach"] == "uncalled" or &1["control"] == "detected")) ->
+        :stop_for_review
+
+      true ->
+        :review
+    end
+  end
 
   defp function(%{"module" => mod, "function" => name}) when is_binary(mod) and is_binary(name),
     do: mod <> "." <> name

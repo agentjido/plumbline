@@ -68,6 +68,7 @@ defmodule Plumbline.Mutation.TriageTest do
            ] = triage.groups
 
     assert triage.stop_when =~ "supported input"
+    assert triage.action == :inspect_challenge
   end
 
   test "unknown calls and absent comparisons give no detection credit" do
@@ -80,6 +81,7 @@ defmodule Plumbline.Mutation.TriageTest do
     assert triage.reach == %{"unknown" => 5}
     assert triage.coverage == %{"unmeasured" => 5}
     assert triage.controls == []
+    assert triage.action == :review
   end
 
   test "a stop retains unresolved survivors and cannot hide a timeout or stale review" do
