@@ -61,6 +61,20 @@ the project's Covenant `:test_paths` directories and file patterns under
 For example, `config :covenant, test_paths: ["test"]` selects the full test
 directory. Only passing tests with matching IDs count as proofs.
 
+Start each Markdown page with a module list between two `---` lines.
+Use `modules: [Pricing, Pricing.Band]` or a block list.
+
+```text
+---
+modules:
+  - Pricing
+  - Pricing.Band
+---
+```
+
+Use unquoted Elixir aliases. Move other metadata and comments outside
+the header. Plumbline reads only this list and rejects other YAML syntax.
+
 A page with only retired IDs can declare `modules: []`. Every active ID
 still needs a module owner, a `must` statement and a passing proof.
 
@@ -183,16 +197,25 @@ start a worker or change CI results, locks or Tune comparisons.
 
 Prefer a test for a missing guarantee. If a change should survive, copy
 its `at`, `operator` and `mutation` fields into
-`test/plumbline/pricing.I1.survivors.yml`. For Markdown, replace
-`.obligations.md` with `.survivors.yml` beside the page.
+`test/plumbline/pricing.I1.survivors.json`. For Markdown, replace
+`.obligations.md` with `.survivors.json` beside the page.
 
-```yaml
-- at: lib/pricing.ex:18:25
-  operator: string_empty
-  mutation: '`"short band"` → `""`'
-  sort: log-only
-  reason: Only the diagnostic label changes. The selected band is unchanged.
+```json
+[
+  {
+    "at": "lib/pricing.ex:18:25",
+    "operator": "string_empty",
+    "mutation": "`\"short band\"` → `\"\"`",
+    "sort": "log-only",
+    "reason": "Only the diagnostic label changes. The selected band is unchanged."
+  }
+]
 ```
+
+To migrate a `.survivors.yml` file, convert the list to a JSON array.
+Keep all five fields as strings and preserve the exact mutation text.
+Compare the records, then remove the old file. The challenge stops if
+the old file remains, even when the JSON file exists.
 
 Use `equivalent`, `log-only`, `dead-code`, `timeout`, `evaluation-gap`,
 `decision-hole` or `unpromised`. A decision explains a survivor. It does

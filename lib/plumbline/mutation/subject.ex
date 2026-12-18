@@ -90,7 +90,7 @@ defmodule Plumbline.Mutation.Subject do
   end
 
   defp reviews("test/plumbline/standard.exs", component),
-    do: "test/plumbline/#{component}.survivors.yml"
+    do: "test/plumbline/#{component}.survivors.json"
 
-  defp reviews(path, _), do: String.replace_suffix(path, ".obligations.md", ".survivors.yml")
+  defp reviews(path, _), do: String.replace_suffix(path, ".obligations.md", ".survivors.json")
 end

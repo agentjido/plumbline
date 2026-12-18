@@ -192,14 +192,35 @@ defmodule Plumbline.Plugins.Inventory do
   end
 
   defp modules(text) do
-    with [_, yaml] <- Regex.run(~r/\A---\R(.*?)^---(?:\R|\z)/ms, text),
-         {:ok, %{"modules" => names}} <- YamlElixir.read_from_string(yaml),
-         true <- names?(names) do
+    with [_, header] <- Regex.run(~r/\A---\R(.*?)^---(?:\R|\z)/ms, text),
+         names when is_list(names) <- module_list(String.trim(header)),
+         true <- Enum.all?(names, &Regex.match?(~r/\A[A-Z]\w*(?:\.[A-Z]\w*)*\z/, &1)) do
       Enum.uniq(names)
     else
       _ -> nil
     end
   end
+
+  defp module_list(header) do
+    case Regex.run(~r/\Amodules:\h*\[(.*)\]\z/, header) do
+      [_, items] -> split_modules(String.trim(items))
+      nil -> block_modules(String.split(header, ~r/\R/))
+    end
+  end
+
+  defp split_modules(""), do: []
+  defp split_modules(items), do: Enum.map(String.split(items, ","), &String.trim/1)
+
+  defp block_modules(["modules:", _ | _] = lines) do
+    Enum.map(tl(lines), fn line ->
+      case Regex.run(~r/\A\h*-\h+(\S+)\h*\z/, line) do
+        [_, name] -> name
+        nil -> ""
+      end
+    end)
+  end
+
+  defp block_modules(_), do: nil
 
   defp field(body, pattern) do
     case Regex.run(pattern, body) do

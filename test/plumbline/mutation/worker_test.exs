@@ -108,7 +108,7 @@ defmodule Plumbline.Mutation.WorkerTest do
       "tests" => %{@id => %{"file" => @proof, "line" => 3, "obligations" => ["price.I1"]}},
       "macros" => callers != [],
       "callers" => callers,
-      "reviews" => "price.survivors.yml"
+      "reviews" => "price.survivors.json"
     }
   end
 

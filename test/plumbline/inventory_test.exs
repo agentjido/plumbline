@@ -60,6 +60,34 @@ defmodule Plumbline.InventoryTest do
     end)
   end
 
+  test "read every module or reject the whole list", %{tmp_dir: dir} do
+    File.cd!(dir, fn ->
+      File.mkdir_p!("test/contracts")
+      path = "test/contracts/demo.obligations.md"
+
+      write = fn header ->
+        File.write!(path, "---\n#{header}\n---\n### demo.I1\n- **must:** Return a value.")
+        Inventory.obligations([])
+      end
+
+      for header <- [
+            "modules: [Demo, Demo.Price, Demo]",
+            "modules:\r\n  - Demo\r\n  - Demo.Price"
+          ] do
+        assert {_, %{"demo.I1" => %{modules: ["Demo", "Demo.Price"]}}, []} = write.(header)
+      end
+
+      for header <- [
+            "modules: [Demo, ]",
+            "modules: [Demo, false]",
+            "modules:\n  - Demo\n  invalid",
+            "modules: [Demo]\nmodules: [Other]"
+          ] do
+        assert {_, _, [_]} = write.(header)
+      end
+    end)
+  end
+
   test "configured task uses the same settings as the plan", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       File.write!(

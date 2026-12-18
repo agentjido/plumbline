@@ -18,13 +18,14 @@ defmodule Plumbline.Mutation.MatrixTest do
     id: "m001"
   }
 
-  @decision """
-  - at: lib/band.ex:4:6
-    operator: comparison_swap
-    mutation: "`<=` → `<`"
-    sort: evaluation-gap
-    reason: No public example fixes this boundary yet.
-  """
+  @row %{
+    "at" => "lib/band.ex:4:6",
+    "operator" => "comparison_swap",
+    "mutation" => "`<=` → `<`",
+    "sort" => "evaluation-gap",
+    "reason" => "No public example fixes this boundary yet."
+  }
+  @decision JSON.encode!([@row])
 
   defp build(dir, mutations, opts \\ []) do
     tests = %{
@@ -37,7 +38,7 @@ defmodule Plumbline.Mutation.MatrixTest do
       "component" => "band",
       "modules" => ["Band"],
       "ids" => ~w(band.I1 band.I2 band.I3),
-      "reviews" => Path.join(dir, "band.survivors.yml"),
+      "reviews" => Path.join(dir, "band.survivors.json"),
       "seed" => 0,
       "timeout_ms" => 500,
       "macros" => false,
@@ -95,7 +96,7 @@ defmodule Plumbline.Mutation.MatrixTest do
   end
 
   test "a reviewed survivor stays in the denominator", %{tmp_dir: dir} do
-    file = Path.join(dir, "band.survivors.yml")
+    file = Path.join(dir, "band.survivors.json")
     File.write!(file, @decision)
     survivor = Matrix.verdict(@change, %{"A" => :passed})
     report = build(dir, [survivor])
@@ -136,21 +137,34 @@ defmodule Plumbline.Mutation.MatrixTest do
     assert message =~ "No change compiled"
   end
 
-  test "bad YAML, duplicate decisions and incomplete records fail", %{tmp_dir: dir} do
-    path = Path.join(dir, "decisions.yml")
+  test "legacy decisions must be migrated even when JSON exists", %{tmp_dir: dir} do
+    path = Path.join(dir, "band.survivors.json")
+    File.write!(Path.join(dir, "band.survivors.yml"), "- at: lib/band.ex:4:6")
+
+    assert_raise Mix.Error, ~r/Convert .*survivors.yml to a JSON array/, fn ->
+      Reviews.load!(path)
+    end
+
+    File.write!(path, @decision)
+    assert_raise Mix.Error, ~r/Convert .*survivors.yml/, fn -> Reviews.load!(path) end
+  end
+
+  test "bad JSON, duplicate decisions and incomplete records fail", %{tmp_dir: dir} do
+    path = Path.join(dir, "decisions.json")
     assert [] = Reviews.load!(path)
     File.write!(path, "")
     assert [] = Reviews.load!(path)
     assert_raise Mix.Error, ~r/Cannot read/, fn -> Reviews.load!(dir) end
 
     for text <- [
-          "- [",
-          "key: value",
-          "- false",
-          @decision <> @decision,
+          "[",
+          "{}",
+          "null",
+          "[false]",
+          JSON.encode!([@row, @row]),
           String.replace(@decision, "comparison_swap", "guess"),
           String.replace(@decision, "evaluation-gap", "acceptable"),
-          String.replace(@decision, "reason:", "rationale:")
+          String.replace(@decision, "reason", "rationale")
         ] do
       File.write!(path, text)
       assert_raise Mix.Error, fn -> Reviews.load!(path) end
