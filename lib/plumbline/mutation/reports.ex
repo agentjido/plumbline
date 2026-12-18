@@ -231,7 +231,7 @@ defmodule Plumbline.Mutation.Reports do
     end
   end
 
-  defp next_action(%{"reach" => _, "problems" => [_ | _] = problems}, _),
+  defp next_action(%{"reach" => _, "problems" => [_, _ | _] = problems}, _),
     do: "\n    #{length(problems)} to review. Check the rule and the report before adding tests."
 
   defp next_action(%{"problems" => [first | _] = problems}, _) when is_binary(first),
