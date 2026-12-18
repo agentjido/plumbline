@@ -231,6 +231,34 @@ even then. It shows the missed change and the proof to review. After a
 test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
 The challenge is advisory. CI and the climb never start it.
 
+For example, a delivery test passed at $60. It missed a change that
+charged a fee at the $50 cutoff. Here is part of the output from
+`mix plumbline.climb --limit 1` in the [delivery trial](guides/contracts.md#improve-a-passing-proof).
+
+```text
+CI         PASS
+
+Next repairs (1 of 5)
+  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check the rule and strengthen its assertions.
+
+Proof strength (advisory)
+  order.I1 · module · Returns · 5 killed, 0 survived, 0 timed out, 0 invalid
+    order.I1/deadline · 5 detected · 5 unique
+  order.I2 · module · Delivery · 5 killed, 5 survived, 0 timed out, 0 invalid
+    order.I2/fee · 5 detected · 5 unique
+```
+
+The agent added checks at $49 and $50. The same challenge then showed
+this result.
+
+```text
+  order.I2 · module · Delivery · 10 killed, 0 survived, 0 timed out, 0 invalid
+    order.I2/fee · 10 detected · 10 unique
+```
+
+If the original test is protected, [add a separate test](guides/contracts.md#strengthen-a-protected-case)
+with the same case ID. Keep the approved test and the lock intact.
+
 ### Check optional tools
 
 A direct dependency activates its matching key in the current Mix environment.

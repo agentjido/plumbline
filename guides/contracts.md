@@ -66,7 +66,7 @@ Feature: An expired subscription permits collection and completion of existing w
     Then the agent can complete that claim
 ```
 
-Bind each whole scenario to one ExUnit test. Put the tests in
+Bind each whole scenario to one primary ExUnit test. Put the tests in
 `test/plumbline/behavior/subscription_test.exs`. Replace the sample
 `Subscription` calls with the application boundary that enforces the rule.
 
@@ -178,7 +178,7 @@ repairs can include optional work after CI passes.
 | `inspect_failure` | Reproduce the failure at the reported test location. Keep the approved rule fixed. |
 | `verify_evidence` | Check for duplicate tags, exclusions, skipped tests or errors. Keep the project exclusions in force. |
 | `strengthen_proof` | Compare the surviving change with the rule. Add a missing assertion if the rule requires it. |
-| `review_proof` | Ask the maintainer to review a protected proof. Keep the approved files intact. |
+| `review_proof` | Keep the approved proof. Add a separate test for an existing requirement or ask the maintainer to review a change. |
 | `inspect_challenge` | Check timeouts, compilation and review decisions before changing a test. |
 | `inspect` | Read the diagnostic for the other check or for an incomplete run. |
 
@@ -302,7 +302,8 @@ still needs a module owner, a `must` statement and a passing proof.
 
 Run `mix plumbline --only obligations --agent` for three counts.
 `tests` counts executed tests in the selected files. `proofs` counts
-passing bindings to a declared case or obligation. A test with two
+passing bindings to a declared case or obligation. Additional tests for
+one named case increase `tests` and leave the case count unchanged. A test with two
 obligation IDs supplies two bindings.
 `obligations` counts the distinct IDs in scope, including missing required
 IDs. An unrelated passing test adds only to `tests`. Check the verdict
@@ -311,7 +312,8 @@ and findings before you use these counts.
 - **Declarations.** The `obligations` objective checks that each required ID
   has a written declaration with a must statement. It runs no tests.
 - **Passing proofs.** The `obligation_tests` objective binds each native case
-  to exactly one test. An assertion failure is a violation. Missing,
+  to exactly one primary test and requires every additional test to pass.
+  An assertion failure is a violation. Missing,
   duplicate or skipped tests and exceptions leave the case unverified.
 - **Defect detection.** Tune checks a trusted runner's report against
   `test/fixtures/defect.json`. A proof detects the defect if it passes on
@@ -420,8 +422,8 @@ runs the mutation tests.
    steps and test location. With several cases the repair identifies
    the group. Inspect its cases to decide which assertion is missing.
 3. Keep the rule and implementation fixed. Strengthen the proof if it is
-   open for changes. A protected proof requires maintainer review even
-   when its `@covers` file has no lock entry.
+   open for changes. If the proof is protected, [add a separate test](#strengthen-a-protected-case).
+   Changes to the approved files need maintainer review.
 4. Run CI again. Repeat the same challenge and read the climb. A proof
    edit invalidates earlier measurements across the project. Compare
    `specification` and `challenge_set` before comparing detection counts.
@@ -451,8 +453,36 @@ The `scope` field distinguishes a complete run from a module selection.
 The latter covers only the specified modules. A current complete run
 takes priority. Runs with `--only`, stale reports and damaged files give
 no strength credit. A shared detection counts once for the group and
-once for each test that failed. Zero unique detections can mean that
-two tests caught the same changes.
+once for each case that caught it. A change is unique to a case if no
+other case caught it.
+
+### Strengthen a protected case
+
+Keep the approved primary test in `test/plumbline/behavior/`. Put each
+new assertion in an ExUnit test under `test/contracts/strength/` with
+the same obligation and scenario tags. For example, a price can have
+the correct amount and the wrong unit. In LLMDB, the original test
+checked the rate and the number of units. A separate test checks the unit.
+
+```elixir
+@tag obligation: "llmdb.pricing.I1", scenario: "batch"
+test "the batch price is per million input tokens" do
+  assert {:ok, %{rates: %{"input_tokens" => %{per: 1_000_000, unit: "token"}}}} =
+           Pricing.resolve(@model, meters: ["input_tokens"], context: %{api: "batch"})
+end
+```
+
+Use the same fixture and call as the primary test. Run
+`mix plumbline.behavior --scenario llmdb.pricing.I1/batch --agent`.
+The result keeps the primary `test_id` and lists the new test under
+`additional`. A second primary, a missing primary, an unknown case or
+a skipped additional test blocks the check. Each additional test must
+name one case. CI, the focused run and the challenge use the same tests.
+
+The lock preview lists each new file as a separate contract. CI checks
+it while it is present. A maintainer can approve the new entry to
+protect it against later edits or removal. The behavior digest stays
+unchanged.
 
 ### Read a result
 

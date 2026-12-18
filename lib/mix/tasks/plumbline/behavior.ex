@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Plumbline.Behavior do
   use Mix.Task
+  alias Plumbline.{Behavior, Plan, Standard}
   alias Plumbline.Behavior.Scenarios
-  alias Plumbline.{Plan, Standard}
 
   @shortdoc "Run named behavior scenarios with ExUnit"
   @moduledoc """
@@ -37,8 +37,14 @@ defmodule Mix.Tasks.Plumbline.Behavior do
 
   defp show(result) do
     for row <- result.scenarios do
-      location = if row["file"], do: " at #{row["file"]}:#{row["line"]}", else: ""
+      source = Behavior.decisive_test(row)
+      location = if source["file"], do: " at #{source["file"]}:#{source["line"]}", else: ""
       IO.puts("#{row["status"]}  #{row["id"]}#{location}")
+
+      for test <- Map.get(row, "additional", []) do
+        IO.puts("  #{test["status"]}  additional test at #{test["file"]}:#{test["line"]}")
+      end
+
       text = row["steps"] || row["expected"]
       IO.puts("  " <> String.replace(text, "\n", "\n  "))
     end

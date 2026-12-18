@@ -1,6 +1,7 @@
 defmodule Plumbline.Behavior.Scenarios do
   @moduledoc "Match named behavior cases to ExUnit results for focused runs and full assessments."
 
+  alias Plumbline.Behavior
   alias Plumbline.Contract.Observation
   alias Plumbline.Digest
   alias Plumbline.Plugins.{Obligations, TestEvidence}
@@ -136,16 +137,54 @@ defmodule Plumbline.Behavior.Scenarios do
 
   @doc "Check the identities and outcomes of all saved or fresh named cases."
   @spec valid?(Obligations.t(), term(), non_neg_integer()) :: boolean()
-  def valid?(scope, cases, code) when is_list(cases) do
+  @spec valid?(Obligations.t(), term(), non_neg_integer(), map() | :fresh) :: boolean()
+  def valid?(scope, cases, code, metrics \\ :fresh)
+
+  def valid?(scope, cases, code, metrics) when is_list(cases) do
     required = rows(scope, Obligations.proofs(scope, []))
 
-    Enum.all?(cases, &valid_row?(&1, code, scope.tests)) and
-      identities(required) == identities(cases)
+    Enum.all?(cases, &valid_case?(&1, code, scope)) and
+      identities(required) == identities(cases) and complete?(scope, cases, code, metrics)
   end
 
-  def valid?(_, _, _), do: false
+  def valid?(_, _, _, _), do: false
 
   defp identities(rows), do: Enum.frequencies_by(rows, &Map.take(&1, @identity))
+
+  defp valid_case?(
+         %{"additional" => [_ | _] = tests, "primary_status" => status} = row,
+         code,
+         scope
+       ) do
+    primary = Map.put(row, "status", status)
+
+    valid_row?(primary, code, scope.tests) and
+      Enum.all?(tests, &valid_test?(&1, row["id"], code, scope.additional)) and
+      row["status"] == Behavior.decisive_test(primary)["status"]
+  end
+
+  defp valid_case?(row, code, scope) when is_map(row) do
+    not Map.has_key?(row, "additional") and not Map.has_key?(row, "primary_status") and
+      valid_row?(row, code, scope.tests)
+  end
+
+  defp valid_case?(_, _, _), do: false
+
+  defp valid_test?(%{"test_id" => id, "file" => _, "case_id" => key} = test, key, code, paths),
+    do: is_binary(id) and String.trim(id) != "" and valid_row?(test, code, paths)
+
+  defp valid_test?(_, _, _, _), do: false
+
+  defp complete?(scope, cases, code, metrics) do
+    extra = Enum.flat_map(cases, &Map.get(&1, "additional", []))
+    # A single primary may bind to several obligations. Extra tests bind once.
+    primary = MapSet.new(cases, & &1["test_id"])
+    ids = MapSet.new(extra, & &1["test_id"])
+
+    MapSet.disjoint?(primary, ids) and MapSet.size(ids) == length(extra) and
+      (metrics == :fresh or Map.get(metrics, "additional_tests", 0) == length(extra)) and
+      (code != 0 or scope.additional -- Enum.map(extra, & &1["file"]) == [])
+  end
 
   defp valid_row?(%{"status" => status, "file" => file, "line" => line}, code, tests) do
     file in tests and is_integer(line) and line > 0 and

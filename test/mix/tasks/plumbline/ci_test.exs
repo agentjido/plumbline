@@ -751,4 +751,66 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     refute output =~ "Compiling 1 file"
     refute File.exists?(Path.join(dir, "cover/plumbline-run.json"))
   end
+
+  test "a separate proof can fail a protected scenario", %{tmp_dir: dir} do
+    build_project(dir)
+    behavior = Path.join(dir, "test/plumbline/behavior")
+    File.mkdir_p!(behavior)
+    source = Path.join(dir, "lib/pricing.ex")
+    File.write!(source, "defmodule Pricing do\n  def batch, do: {2, :call}\nend\n")
+
+    File.write!(Path.join(behavior, "pricing.feature"), """
+    @obligation:pricing.I1
+    Feature: Quote batch prices
+      @scenario:batch
+      Scenario: Apply the discount
+        Given a token costs 4
+        When the caller requests a batch price
+        Then the price is 2 per token
+    """)
+
+    File.write!(Path.join(behavior, "price_test.exs"), """
+    defmodule PriceTest do
+      use ExUnit.Case
+      @tag obligation: "pricing.I1", scenario: "batch"
+      test "amount", do: assert({2, _} = Pricing.batch())
+    end
+    """)
+
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert {_, 0} = mix(dir, ~w(plumbline.lock --write))
+    approved = File.read!(Path.join(dir, @lock))
+    assert approved =~ "\nbehavior "
+
+    extra = "test/contracts/strength/unit_test.exs"
+    File.mkdir_p!(Path.join(dir, Path.dirname(extra)))
+
+    File.write!(Path.join(dir, extra), """
+    defmodule UnitTest do
+      use ExUnit.Case
+      @tag obligation: "pricing.I1", scenario: "batch"
+      test "unit", do: assert({_, :token} = Pricing.batch())
+    end
+    """)
+
+    assert {_, 1} = mix(dir, "plumbline.ci")
+    assert %{"ci" => "fail", "repairs" => [repair]} = agent_climb(dir)
+    assert %{"action" => "inspect_failure", "run" => ["mix" | args]} = repair
+    assert repair["message"] =~ "#{extra}:4"
+    assert args == ~w(plumbline.behavior --scenario pricing.I1/batch --agent)
+    assert {failed, 1} = mix(dir, args)
+    assert failed =~ extra
+
+    File.write!(source, String.replace(File.read!(source), ":call", ":token"))
+    assert {_, 0} = mix(dir, "plumbline.ci")
+    assert {json, 0} = mix(dir, args)
+    assert %{"passed" => 1, "scenarios" => [scenario]} = JSON.decode!(json)
+    assert scenario["test_id"] == "PriceTest.test amount"
+
+    assert [proof] = scenario["additional"]
+    assert proof["test_id"] == "UnitTest.test unit"
+    assert %{"file" => ^extra, "line" => 4, "status" => "pass"} = proof
+
+    assert File.read!(Path.join(dir, @lock)) == approved
+  end
 end

@@ -163,14 +163,17 @@ separate from the Readable standard of zero findings.
 The [behavior contracts](../guides/contracts.md) define each required
 observation. Tune and the independent `obligations` check use
 the same declarations and ExUnit events. A passing case must have one
-matching execution. The checks respect the test helper's exclusions.
+matching primary test. The checks respect the test helper's exclusions.
 A runtime error leaves conformance unverified and blocks CI.
 
 Use [Gherkin features](../guides/contracts.md#gherkin-features) to add
 business scenarios at any level. Each `.feature` file under
 `test/plumbline/behavior/` declares one obligation. Plumbline matches
-the obligation and scenario IDs to the tags on one ExUnit test. It
-records the missing or failing case in the CI evidence. The climb lists
+the obligation and scenario IDs to the tags on one primary ExUnit test.
+An agent can [add a separate test](../guides/contracts.md#strengthen-a-protected-case)
+under `test/contracts/strength/` without changing an approved proof.
+All tests for the case must pass. CI records a missing or failing case.
+The climb lists
 specific behavior repairs before general quality improvements.
 In the isolated subscription example, two passing proofs left
 `BR-001/prevent-new-claims` missing. The third proof cleared the repair
@@ -429,7 +432,8 @@ count, sorted findings and a repair hint on failure. Static checks have zero
 tests. A focused failure returns a nonzero exit code. Run full CI after edits.
 
 For obligations, `tests` includes all executed tests in the selected files.
-`proofs` counts only passing tests linked to declared obligations.
+`proofs` counts each passing named case once, including cases with extra tests.
+It also counts passing bindings to unnamed obligations.
 `obligations` includes missing required IDs. Check the findings for
 unverified cases even when the total number of tests increases.
 

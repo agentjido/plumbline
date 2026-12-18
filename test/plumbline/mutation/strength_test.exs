@@ -15,6 +15,12 @@ defmodule Plumbline.Mutation.StrengthTest do
   @moduletag :tmp_dir
   @proof "test/plumbline/behavior/band_test.exs"
   @id "band.I1"
+  @extra %{
+    "test_id" => "ExtraTest.test boundary",
+    "file" => "test/contracts/strength/edge_test.exs",
+    "line" => 9,
+    "status" => "pass"
+  }
   @change %Mutant{
     file: "lib/band.ex",
     module: "Band",
@@ -156,7 +162,32 @@ defmodule Plumbline.Mutation.StrengthTest do
     save()
     assert %{ci: "pass", repairs: [repair]} = Report.climb(Plumbline.report(), 1)
     assert %{action: :review_proof, advisory: true} = repair
+    assert repair.message =~ "test/contracts/strength/"
     assert File.read!("test/plumbline/standard.lock") == lock
+  end
+
+  test "primary and supplemental proofs share credit within one scenario" do
+    report = with_extra(Plumbline.report(), @extra)
+    save([], :passed, report)
+
+    assert [%{killed: 3, survived: 0, cases: cases}] = Strength.assess(report)
+
+    assert [
+             %{id: "band.I1/edge", killed: 3, unique: 2},
+             %{id: "band.I1/over", killed: 1, unique: 0}
+           ] = Enum.sort_by(cases, & &1.id)
+
+    for change <- [%{"test_id" => "Other.test boundary"}, %{"line" => 10}] do
+      changed = with_extra(report, Map.merge(@extra, change))
+      assert [%{status: :unverified}] = Strength.assess(changed)
+    end
+  end
+
+  test "a passing primary cannot hide an excluded or unidentified supplemental test" do
+    for test <- [Map.put(@extra, "status", "excluded"), Map.delete(@extra, "test_id")] do
+      report = with_extra(Plumbline.report(), test)
+      assert_raise Mix.Error, ~r/No clean test baseline/, fn -> save([], :passed, report) end
+    end
   end
 
   test "a single selected change cannot establish strength or replace a complete run" do
@@ -196,6 +227,10 @@ defmodule Plumbline.Mutation.StrengthTest do
     refute Report.preview(changed) =~ "2 killed"
   end
 
+  defp with_extra(report, extra) do
+    put_in(report, [:observations, "obligations", :cases, Access.at(0), "additional"], [extra])
+  end
+
   defp measure do
     plan = Plan.current()
     scope = Obligations.resolve([])
@@ -218,14 +253,14 @@ defmodule Plumbline.Mutation.StrengthTest do
     Evidence.save(Evidence.fingerprint(plan), [row | others])
   end
 
-  defp save(opts \\ [], last \\ :passed) do
-    report = Plumbline.report()
+  defp save(opts \\ [], last \\ :passed, report \\ Plumbline.report()) do
     proofs = %Observation{cases: report.observations["obligations"].cases}
     [group] = Subject.select!(Obligations.resolve([]), proofs, [@id], opts)
 
     tests =
-      for {"BandTest." <> name, data} <- group["tests"], into: %{} do
-        {"BandTest:" <> name, Map.merge(data, %{"module" => "BandTest", "name" => name})}
+      for {id, data} <- group["tests"], into: %{} do
+        [mod, name] = String.split(id, ".", parts: 2)
+        {mod <> ":" <> name, Map.merge(data, %{"module" => mod, "name" => name})}
       end
 
     shared = %{@change | id: "m001", operator: :return_nil, from: "n <= 10", to: "nil"}
@@ -237,7 +272,13 @@ defmodule Plumbline.Mutation.StrengthTest do
             {%{@change | id: "m003"}, last, :passed}
           ],
           opts[:only] in [nil, mutant.id] do
-        Matrix.verdict(mutant, %{"BandTest:test edge" => edge, "BandTest:test over" => over})
+        outcomes = %{
+          "BandTest:test edge" => edge,
+          "BandTest:test over" => over,
+          "ExtraTest:test boundary" => :failed
+        }
+
+        Matrix.verdict(mutant, Map.take(outcomes, Map.keys(tests)))
       end
 
     matrix = Matrix.build(group, changes, tests, [@change.file], 1)

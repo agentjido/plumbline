@@ -118,15 +118,18 @@ defmodule Plumbline.Mutation.Strength do
     tests = Map.new(matrix["tests"], fn {key, t} -> {t["module"] <> "." <> t["name"], key} end)
 
     for row <- rows do
-      key = Map.fetch!(tests, row["test_id"])
-      detected = for m <- matrix["mutants"], key in m["killed_by"], do: m
+      proofs = [row | Map.get(row, "additional", [])]
+      keys = Enum.map(proofs, &Map.fetch!(tests, &1["test_id"]))
+
+      detected =
+        for %{"killed_by" => by} <- matrix["mutants"], Enum.any?(by, &(&1 in keys)), do: by
 
       %{
         id: row["id"],
         file: row["file"],
         line: row["line"],
         killed: length(detected),
-        unique: Enum.count(detected, &(&1["killed_by"] == [key]))
+        unique: Enum.count(detected, &(&1 -- keys == []))
       }
     end
   end
@@ -170,7 +173,10 @@ defmodule Plumbline.Mutation.Strength do
     message = "#{subject} missed #{change["id"]} at #{change["at"]} (#{change["mutation"]})."
 
     if item.protected,
-      do: {:review_proof, "#{message} Ask the maintainer to review the protected proof."},
+      do:
+        {:review_proof,
+         "#{message} Keep the approved proof. Add a tagged test in test/contracts/strength/ " <>
+           "or ask the maintainer to review the protected proof."},
       else: {:strengthen_proof, "#{message} Check the rule and strengthen its assertions."}
   end
 

@@ -129,7 +129,7 @@ defmodule Plumbline.Plugins.Practice do
              metrics: metrics,
              findings: issues
            }),
-         true <- Scenarios.valid?(spec.settings.scope, cases, code),
+         true <- Scenarios.valid?(spec.settings.scope, cases, code, metrics),
          true <- code != 0 or issues == [] do
       gaps = for row <- cases, row["status"] != "pass", into: %{}, do: {row["id"], row}
       findings = for issue <- issues, do: finding(issue["message"], gaps[issue["id"]])
@@ -158,7 +158,8 @@ defmodule Plumbline.Plugins.Practice do
   defp settings(%{step: :obligations} = settings) do
     scope = Obligations.resolve(Map.get(settings, :required, []))
 
-    files = Path.wildcard("test/contracts/**/*{.obligations.md,_test.exs}") ++ Behavior.covers()
+    contracts = Path.wildcard("test/contracts/**/*{.obligations.md,_test.exs}")
+    files = Enum.uniq(contracts ++ Behavior.covers() ++ scope.additional)
     Map.merge(settings, %{scope: scope, contracts: Digest.files(files)})
   end
 
@@ -225,8 +226,11 @@ defmodule Plumbline.Plugins.Practice do
             do:
               Map.take(
                 row,
-                ~w(id obligation scenario status feature feature_file file line boundary test_id)
+                ~w(id obligation scenario status feature feature_file file line boundary test_id primary_status additional)
               )
+
+      count = Enum.sum_by(cases, &length(Map.get(&1, "additional", [])))
+      metrics = if count > 0, do: Map.put(metrics, :additional_tests, count), else: metrics
 
       File.write!(
         path,

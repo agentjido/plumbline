@@ -2,6 +2,7 @@ defmodule Plumbline.Report do
   @moduledoc "Present an assessment with independent API and behavior protection."
 
   alias Plumbline.API
+  alias Plumbline.Behavior
   alias Plumbline.Behavior.Scenarios
   alias Plumbline.Catalog
   alias Plumbline.Contract.Observation
@@ -204,7 +205,8 @@ defmodule Plumbline.Report do
 
     gaps =
       for row <- rows, row["status"] != "pass" do
-        location = if row["file"], do: " at #{row["file"]}:#{row["line"]}", else: ""
+        test = Behavior.decisive_test(row)
+        location = if test["file"], do: " at #{test["file"]}:#{test["line"]}", else: ""
         "    #{row["status"]}  #{row["id"]}#{location}"
       end
 

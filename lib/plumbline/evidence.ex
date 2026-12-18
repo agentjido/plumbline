@@ -164,7 +164,7 @@ defmodule Plumbline.Evidence do
         row = Enum.find(results, &(&1.id == "obligations"))
 
         row != nil and
-          Scenarios.valid?(scope, Map.get(row, :cases, []), row.exit_code)
+          Scenarios.valid?(scope, Map.get(row, :cases, []), row.exit_code, row.metrics)
 
       _ ->
         true

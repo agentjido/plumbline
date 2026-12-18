@@ -75,14 +75,25 @@ defmodule Plumbline.Mutation.Subject do
   end
 
   defp tests!(cases, ids, component) do
-    tests = for row <- cases, row["obligation"] in ids, do: row
+    tests =
+      for row <- cases,
+          row["obligation"] in ids,
+          test <- [row | Map.get(row, "additional", [])],
+          do: Map.put(test, "obligation", row["obligation"])
 
     if ids -- Enum.map(tests, & &1["obligation"]) != [] or
-         Enum.any?(tests, &(&1["status"] != "pass")),
+         not Enum.all?(tests, &passing?/1),
        do: Mix.raise("No clean test baseline for #{component}.")
 
     tests |> Enum.group_by(&(&1["test_id"] || &1["id"])) |> Map.new(&proof/1)
   end
+
+  defp passing?(%{"status" => "pass"} = test) do
+    id = test["test_id"] || test["id"]
+    is_binary(id) and id != ""
+  end
+
+  defp passing?(_), do: false
 
   defp proof({id, [first | _] = tests}) do
     {id,

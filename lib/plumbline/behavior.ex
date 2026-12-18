@@ -11,7 +11,22 @@ defmodule Plumbline.Behavior do
 
   @doc "Detect the local standard even when the manifest or its tests are missing."
   @spec active?() :: boolean()
-  def active?, do: File.regular?(@manifest) or files() != [] or covers() != []
+  def active?,
+    do: File.regular?(@manifest) or files() != [] or covers() != [] or additional() != []
+
+  @doc "List separate contract tests that strengthen an existing named case."
+  @spec additional() :: [Path.t()]
+  def additional,
+    do: Enum.filter(files("test/contracts/strength"), &String.ends_with?(&1, "_test.exs"))
+
+  @doc "Locate the test that decided the outcome. Prefer a failed assertion to an incomplete check."
+  @spec decisive_test(map()) :: map()
+  def decisive_test(%{"primary_status" => "pass", "additional" => tests} = row) do
+    Enum.find(tests, &(&1["status"] == "fail")) ||
+      Enum.find(tests, row, &(&1["status"] != "pass"))
+  end
+
+  def decisive_test(row), do: row
 
   @doc "Detect feature files even when parsing fails."
   @spec features?() :: boolean()
