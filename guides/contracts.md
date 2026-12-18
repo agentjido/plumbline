@@ -55,6 +55,15 @@ ID. Tune reports the Covenant `scope` as `boundary` and removes enclosing
 backticks. Without a scope, the boundary is `null`. The `must` text is the
 declared promise and the `expected` value of each proof.
 
+Tests can live beside the code they verify under `test/`. Plumbline reads
+the project's Covenant `:test_paths` directories and file patterns under
+`test/`. It keeps the tests in `test/contracts` and the project's exclusions.
+For example, `config :covenant, test_paths: ["test"]` selects the full test
+directory. Only passing tests with matching IDs count as proofs.
+
+A page with only retired IDs can declare `modules: []`. Every active ID
+still needs a module owner, a `must` statement and a passing proof.
+
 ## Three kinds of evidence
 
 Run `mix plumbline --only obligations --agent` for three counts.
