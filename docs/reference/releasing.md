@@ -1,7 +1,7 @@
 ---
 title: Release Plumbline
 status: current
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-18
 ---
 
 # Release Plumbline
@@ -69,6 +69,14 @@ release. The workflow needs permission to push to `main` and create tags.
 
 ```sh
 gh workflow run release.yml --ref main -f dry_run=false
+```
+
+To request a specific version, pass the same bare version to both runs.
+Check the preview before you start the second run.
+
+```sh
+gh workflow run release.yml --ref main -f operation=prepare -f version_override=0.9.0 -f dry_run=true
+gh workflow run release.yml --ref main -f operation=prepare -f version_override=0.9.0 -f dry_run=false
 ```
 
 Check both the prepare and publish runs. If Hex stages the release, approve
