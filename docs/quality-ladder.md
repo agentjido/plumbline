@@ -160,15 +160,54 @@ separate from the Readable standard of zero findings.
 
 ## Behavior protection at every standard
 
-The [package declaration](../README.md#define-required-behavior) defines
-each required observation. Tune and the independent `obligations` check use
+The [behavior contracts](../guides/contracts.md) define each required
+observation. Tune and the independent `obligations` check use
 the same declarations and ExUnit events. A passing case must have one
-matching execution. The checks respect the test helper's exclusions.
+matching primary test. The checks respect the test helper's exclusions.
 A runtime error leaves conformance unverified and blocks CI.
+
+Use [Gherkin features](../guides/contracts.md#gherkin-features) to add
+business scenarios at any level. Each `.feature` file under
+`test/plumbline/behavior/` declares one obligation. Plumbline matches
+the obligation and scenario IDs to the tags on one primary ExUnit test.
+An agent can [add a separate test](../guides/contracts.md#strengthen-a-protected-case)
+under `test/contracts/strength/` without changing an approved proof.
+All tests for the case must pass. CI records a missing or failing case.
+The climb lists
+specific behavior repairs before general quality improvements.
+In the isolated subscription example, two passing proofs left
+`BR-001/prevent-new-claims` missing. The third proof cleared the repair
+and made Build + Behavior available for review.
+
+An agent can [follow the case through the climb](../guides/contracts.md#climb-a-scenario-as-an-agent)
+with `mix plumbline.climb --agent --limit 1`. In the payment retry test,
+ordinary tests passed before a proof existed. The climb identified the
+missing case. A new assertion exposed a second credit on retry. After the
+code change, the focused run passed. Full CI then cleared the failure with
+the same requirement digest. Named cases in `standard.exs` support the
+same process without a feature file.
+
+In a separate offline maintainer simulation, the host blocked a write
+after access was revoked. A check for successful writes alone passed
+despite an attempt. The proof then checked attempts and successful
+writes. After the code fix, that proof detected 6 of 10 changes from
+`mix plumbline.challenge hozen.retry.I1 --module Maintainer`. Adding
+an authorized write as a positive control in the proof detected all 10.
+The focused challenge used only the tagged proof. A separate passing
+test for authorized writes did not count in that run.
+
+Run `mix plumbline.behavior` for the named scenarios. Add `--feature proofs`
+or `--scenario inconclusive` to check a smaller set. Plumbline uses
+`test/contracts/features/proofs.feature` to describe its four existing
+proof cases. The `@covers:plumbline.proofs.I1` reference must match the
+case list in the standard exactly. The lock preview adds a separate
+`contract` digest for this file. A focused run leaves the climb unchanged.
+Use `mix plumbline.ci` to update the saved outcomes and `mix plumbline --report`
+to see pass counts by obligation.
 
 Plumbline records a separate `behavior` digest in a proposal only after
 a successful check. The digest covers the paths and contents of
-`test/plumbline/standard.exs` and every file under
+`test/plumbline/standard.exs` when present and every file under
 `test/plumbline/behavior/` and `test/plumbline/fixtures/`. The lock itself stays outside that digest.
 Adding, changing or removing a protected file causes `behavior.lock`
 to fail. A matching digest still requires fresh test
@@ -393,7 +432,8 @@ count, sorted findings and a repair hint on failure. Static checks have zero
 tests. A focused failure returns a nonzero exit code. Run full CI after edits.
 
 For obligations, `tests` includes all executed tests in the selected files.
-`proofs` counts only passing tests linked to declared obligations.
+`proofs` counts each passing named case once, including cases with extra tests.
+It also counts passing bindings to unnamed obligations.
 `obligations` includes missing required IDs. Check the findings for
 unverified cases even when the total number of tests increases.
 
@@ -433,9 +473,19 @@ without demonstrating the intended assertion. Keep Tune's separate check for
 a known defect and a specific assertion. A reviewed survivor stays in the
 score. A timeout counts as a survivor. An invalid change has no score.
 
-Climb reads full results for the current inputs and engine only. A focused
-run has its own output directory. Historical Covenant matrices carry no
-verified revision. None of these reports changes the measured level or lock.
+After CI passes, [proof strength](../guides/contracts.md#improve-a-passing-proof)
+in the climb shows current detections per named case and surviving changes
+per obligation. A complete challenge takes priority. A module selection
+can supply advice for a standalone feature. Its scope stays visible.
+Selecting individual changes with `--only` cannot earn strength credit.
+Historical Covenant matrices carry no verified revision. None of these
+reports changes the measured level or lock.
+
+In a second trial, an agent received two passing features and no hint
+about which proof to edit. The climb identified the change from `>= 50`
+to `> 50` in the delivery fee rule. The agent added checks at $49 and $50.
+Detection rose from 5 to 10 of the same 10 changes. The other feature
+stayed at 5 of 5. Only the delivery test changed.
 
 StreamData and Benchee supply measurements through tests. The dependency
 declaration alone gives no evidence of tested properties or performance.

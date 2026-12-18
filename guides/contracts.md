@@ -16,6 +16,226 @@ The test in `test/plumbline/api/` compares the compiled module with the
 reviewed declarations. Additions, removals and changed types fail the check.
 Restore the API or request review. Never regenerate tests to pass CI.
 
+## Gherkin features
+
+Use a `.feature` file when the people who approve the business rule need
+to read its acceptance tests. Plumbline finds these files under
+`test/plumbline/behavior/`, including subdirectories. A feature works
+without a manifest, configuration change or additional dependency.
+
+Choose one source for the list of required cases.
+
+- Keep a plain ExUnit test for a code detail.
+- Use named cases in `standard.exs` if the team already reviews the rule
+  in Elixir. The climb can find a missing test from that list alone.
+- Start with a feature if a reviewer wants to specify a rule before
+  anyone writes the test. For example, the tests for current cases can
+  all pass while the climb reports a missing proof for a new case.
+
+Plumbline matches IDs and checks test results. It cannot tell whether
+an assertion proves a sentence. An optional `@covers` file can say the
+opposite of the test and still pass the ID check. Review the assertions
+before you approve the file.
+
+For example, an expired subscription can still receive signals. A worker
+can finish an existing claim but cannot start a new one. Save this rule as
+`test/plumbline/behavior/subscription.feature`.
+
+```gherkin
+@obligation:BR-001
+Feature: An expired subscription permits collection and completion of existing work
+
+  @scenario:accept-incoming-signals
+  Scenario: Accept incoming signals
+    Given the subscription has expired
+    When an authenticated webhook arrives
+    Then the service stores the signal
+
+  @scenario:prevent-new-claims
+  Scenario: Prevent new claims
+    Given the subscription has expired
+    And a signal is available
+    When an agent requests a claim
+    Then the service rejects the request
+    And the signal stays available
+
+  @scenario:complete-existing-work
+  Scenario: Complete existing work
+    Given an agent holds a claim
+    When the subscription expires
+    Then the agent can complete that claim
+```
+
+Bind each whole scenario to one primary ExUnit test. Put the tests in
+`test/plumbline/behavior/subscription_test.exs`. Replace the sample
+`Subscription` calls with the application boundary that enforces the rule.
+
+```elixir
+defmodule SubscriptionTest do
+  use ExUnit.Case
+  @moduletag obligation: "BR-001"
+
+  @tag scenario: "accept-incoming-signals"
+  test "an expired account can receive a signal" do
+    assert :stored = Subscription.receive_signal(:expired, :authenticated)
+  end
+
+  @tag scenario: "prevent-new-claims"
+  test "an expired account cannot claim available work" do
+    assert {:denied, :available} = Subscription.claim(:expired, :available)
+  end
+
+  @tag scenario: "complete-existing-work"
+  test "an agent can finish work that it has claimed" do
+    assert :completed = Subscription.complete(:expired, :claimed)
+  end
+end
+```
+
+### Run a feature
+
+```sh
+mix plumbline.behavior
+mix plumbline.behavior --feature subscription
+mix plumbline.behavior --scenario prevent-new-claims
+mix plumbline.behavior --feature BR-001 --scenario prevent-new-claims --agent
+```
+
+The first command runs all named local cases, including those declared
+in `standard.exs`. Select a feature by its filename without the extension
+or by its obligation ID. Select a scenario by its ID or use the complete
+ID, such as `BR-001/prevent-new-claims`. If two features match, supply
+the obligation ID. An empty or ambiguous selection fails.
+
+Mix loads the local behavior test files. Plumbline excludes other declared
+tags and keeps the project's ExUnit exclusions. A failed or unverified
+selection returns a nonzero exit status. These commands leave the last
+full assessment unchanged. Use `mix plumbline --only obligations` to
+include unnamed requirements and Covenant proofs.
+
+### Describe an existing standard
+
+If `test/plumbline/standard.exs` already declares the named cases, keep
+its IDs, expected results and tagged tests. Add a file under
+`test/contracts/features/` and use `@covers:ID` on the first line.
+For example, Plumbline's `proofs.feature` starts with this case.
+
+```gherkin
+@covers:plumbline.proofs.I1
+Feature: Each required case needs one passing test
+
+  @scenario:identity
+  Scenario: Keep the case identity when a test changes its name
+    Given a scenario has a passing test
+    When the maintainer renames the test or changes the execution order
+    Then the scenario keeps its ID
+```
+
+The complete file must cover every named case exactly once. Unknown
+requirements, duplicate files, extra cases and missing cases fail the check.
+The manifest still supplies the expected result and the code boundary.
+Review the prose against both the manifest and the test assertions.
+
+Use `mix plumbline.behavior --feature proofs` in the Plumbline checkout.
+The four cases use the same tests as the existing standard. The new file
+gets its own `contract` entry in the lock preview. The approved behavior
+digest stays the same. The new entry protects the file after maintainer
+approval. Until then, CI validates it when present.
+
+### Read the result
+
+1. Run `mix plumbline.ci`. A missing, duplicate, skipped, excluded or
+   failing test blocks CI. An exception leaves the result unverified.
+   Extra passing tests cannot cover a missing scenario.
+2. Run `mix plumbline.climb --limit 1`. If the second test is missing,
+   the repair asks for a passing test for `BR-001/prevent-new-claims`.
+   Syntax errors identify the feature file and line.
+3. Run `mix plumbline --only obligations` to see the passing count for each
+   feature, for example `BR-001 · 2/3 scenarios passed`. Add `--agent`
+   for JSON. Each row in `scenarios` includes the ID pair, feature title,
+   expected result, status and matching test location when available.
+   For a Gherkin case, `feature_file` identifies the source and `steps`
+   contains the scenario text. If the test run is incomplete, every
+   scenario is unverified. Use `mix plumbline --report --agent` to read
+   saved case IDs and outcomes in `observations.obligations.cases`.
+4. Fix the test or the application. Run CI again. A complete result here
+   has three passing proofs for one obligation. Use `mix plumbline.lock`
+   to preview protection. A maintainer must review changes to the rule,
+   tests or fixtures. See [CI and locks](ci-and-locks.md).
+
+### Climb a scenario as an agent
+
+Run `mix plumbline.ci`, even when you expect it to fail. Then read
+`mix plumbline.climb --agent --limit 1`. This command returns JSON even
+when the last assessment failed. Read `ci` for the verdict. The list of
+repairs can include optional work after CI passes.
+
+| First action | What to do |
+| --- | --- |
+| `measure` | Run the command in `refresh`. The evidence is missing or stale. |
+| `review_contract` | Stop. Check the declaration or protected files with the maintainer. |
+| `add_proof` | Read `scenario.expected` and any `steps`. Add one tagged ExUnit test for the complete case. |
+| `inspect_failure` | Reproduce the failure at the reported test location. Keep the approved rule fixed. |
+| `verify_evidence` | Check for duplicate tags, exclusions, skipped tests or errors. Keep the project exclusions in force. |
+| `strengthen_proof` | Compare the surviving change with the rule. Add a missing assertion if the rule requires it. |
+| `review_proof` | Keep the approved proof. Add a separate test for an existing requirement or ask the maintainer to review a change. |
+| `inspect_challenge` | Check timeouts, compilation and review decisions before changing a test. |
+| `inspect` | Read the diagnostic for the other check or for an incomplete run. |
+
+Use the `run` argument list on a CI repair to check just that ID.
+An advisory proof repair supplies the command to repeat the challenge.
+Run `mix plumbline.ci` again to refresh the assessment. Require a fresh
+pass and the same `specification` value. This digest identifies parsed
+local requirements and their optional descriptions. It excludes the
+implementation, proof code and fixtures. A missing or invalid local
+specification gives `null`. Compare the value with the one you saved
+before editing. Each feature also reports its source and lock status.
+Only a maintainer can approve protection.
+
+**Challenge a new proof before you trust it.** For example, a repository
+maintainer must make no write attempt after access is revoked. A host can
+block the write. An assertion that checks only `result.applied == []`
+then passes even when the maintainer tried to write. Check
+`result.attempts == []` too. In an isolated copy, make the retry use
+the old permission. Confirm that this case fails. Restore the correct
+code and check that an authorized write still succeeds. Keep the same
+rule for both runs.
+
+You can also run `mix plumbline.challenge hozen.retry.I1 --module Maintainer`
+in a project with that obligation and module. This focused check runs the
+tagged proofs for the obligation. Put the positive control in the proof
+if it is needed to distinguish correct behavior from a disabled operation.
+Review each surviving change. The challenge samples possible defects.
+It cannot certify that the proof covers every outcome in the prose.
+
+### Supported syntax
+
+- Use `@obligation:ID` for a new requirement or `@covers:ID` for an
+  existing one. Write one `Feature: title` per file. The title
+  states the promise. Give each scenario an `@scenario:ID` and a
+  `Scenario: title`. Put each tag on its own line.
+- Start IDs with an ASCII letter, digit or underscore. Later characters
+  can also be dots and hyphens. Obligation IDs must be unique across
+  features, native declarations and Covenant pages. Scenario IDs must
+  be unique within the obligation. Keep IDs stable when wording changes.
+- Use one `Given`, one `When` and one `Then`, in that order. Add `And`
+  or `But` lines to any step. Use one line per step. Blank lines and
+  full-line `#` comments are allowed.
+- This English subset rejects unsupported syntax such as backgrounds,
+  outlines, tables and extra tags. Plumbline reads the text as data.
+  ExUnit runs the test. No step definitions or model calls are required.
+
+Review the assertions against **each** expected outcome. A passing test
+alone cannot show that a developer checked every sentence. For an agent,
+the host must supply authorized evidence. For example, check attempts
+when the promise forbids a merge request. A denied attempt is still an
+attempt. Keep runtime access control in the host.
+
+Use `mix plumbline.tune --agent --only obligation_tests` for a comparison
+of tagged proofs. Feature edits change the specification. For mutation
+checks on a standalone feature, select the obligation ID and supply
+`--module` because business prose does not identify an Elixir module.
+
 ## Declare a requirement
 
 Add requirements to `test/plumbline/standard.exs`. Add this path to
@@ -82,7 +302,8 @@ still needs a module owner, a `must` statement and a passing proof.
 
 Run `mix plumbline --only obligations --agent` for three counts.
 `tests` counts executed tests in the selected files. `proofs` counts
-passing bindings to a declared case or obligation. A test with two
+passing bindings to a declared case or obligation. Additional tests for
+one named case increase `tests` and leave the case count unchanged. A test with two
 obligation IDs supplies two bindings.
 `obligations` counts the distinct IDs in scope, including missing required
 IDs. An unrelated passing test adds only to `tests`. Check the verdict
@@ -91,7 +312,8 @@ and findings before you use these counts.
 - **Declarations.** The `obligations` objective checks that each required ID
   has a written declaration with a must statement. It runs no tests.
 - **Passing proofs.** The `obligation_tests` objective binds each native case
-  to exactly one test. An assertion failure is a violation. Missing,
+  to exactly one primary test and requires every additional test to pass.
+  An assertion failure is a violation. Missing,
   duplicate or skipped tests and exceptions leave the case unverified.
 - **Defect detection.** Tune checks a trusted runner's report against
   `test/fixtures/defect.json`. A proof detects the defect if it passes on
@@ -180,6 +402,87 @@ mix plumbline.challenge rules.I1 --macros --caller lib/client.ex
   module names.
 - The default seed is 0. The default per-test timeout is 3000 ms.
   Use `--seed` and `--timeout` to reproduce another run.
+
+### Improve a passing proof
+
+Start with `mix plumbline.ci`. Read `mix plumbline.climb --agent --limit 1`.
+After CI passes, each named local obligation has an entry in
+`proof_strength`. The climb reads evidence. Only the challenge command
+runs the mutation tests.
+
+1. For `unmeasured` or `unverified`, run a fresh challenge. Use the
+   `run` argument list when the standard specifies a boundary. For
+   `select_module`, read the tagged test and append the module name to
+   `command_prefix`. For example, run
+   `mix plumbline.challenge order.I2 --module Delivery`.
+2. Read the climb again, including when the challenge exits with code 1.
+   Save the JSON. An unresolved survivor produces an advisory repair
+   before optional quality work. Check the source location and mutation
+   against the business rule. With one case the repair includes its
+   steps and test location. With several cases the repair identifies
+   the group. Inspect its cases to decide which assertion is missing.
+3. Keep the rule and implementation fixed. Strengthen the proof if it is
+   open for changes. If the proof is protected, [add a separate test](#strengthen-a-protected-case).
+   Changes to the approved files need maintainer review.
+4. Run CI again. Repeat the same challenge and read the climb. A proof
+   edit invalidates earlier measurements across the project. Compare
+   `specification` and `challenge_set` before comparing detection counts.
+   The second digest identifies the engine, selected sources, options
+   and generated changes. Also check the diff for changes to fixtures,
+   test setup and other inputs. These digests alone cannot show that
+   the test environment stayed the same.
+
+For example, a delivery rule charges $5 below $50 and gives free delivery
+at $50 and above. A test for $60 passes even if `>= 50` changes to `> 50`.
+An agent used the surviving change to select the two boundary checks.
+
+```elixir
+@tag obligation: "order.I2", scenario: "fee"
+test "domestic delivery fee" do
+  assert Delivery.fee(49) == 5
+  assert Delivery.fee(50) == 0
+  assert Delivery.fee(60) == 0
+end
+```
+
+In the offline trial, the original proof caught 5 of 10 changes. The
+three assertions caught all 10. The separate returns proof caught the
+same 5 changes in both runs.
+
+The `scope` field distinguishes a complete run from a module selection.
+The latter covers only the specified modules. A current complete run
+takes priority. Runs with `--only`, stale reports and damaged files give
+no strength credit. A shared detection counts once for the group and
+once for each case that caught it. A change is unique to a case if no
+other case caught it.
+
+### Strengthen a protected case
+
+Keep the approved primary test in `test/plumbline/behavior/`. Put each
+new assertion in an ExUnit test under `test/contracts/strength/` with
+the same obligation and scenario tags. For example, a price can have
+the correct amount and the wrong unit. In LLMDB, the original test
+checked the rate and the number of units. A separate test checks the unit.
+
+```elixir
+@tag obligation: "llmdb.pricing.I1", scenario: "batch"
+test "the batch price is per million input tokens" do
+  assert {:ok, %{rates: %{"input_tokens" => %{per: 1_000_000, unit: "token"}}}} =
+           Pricing.resolve(@model, meters: ["input_tokens"], context: %{api: "batch"})
+end
+```
+
+Use the same fixture and call as the primary test. Run
+`mix plumbline.behavior --scenario llmdb.pricing.I1/batch --agent`.
+The result keeps the primary `test_id` and lists the new test under
+`additional`. A second primary, a missing primary, an unknown case or
+a skipped additional test blocks the check. Each additional test must
+name one case. CI, the focused run and the challenge use the same tests.
+
+The lock preview lists each new file as a separate contract. CI checks
+it while it is present. A maintainer can approve the new entry to
+protect it against later edits or removal. The behavior digest stays
+unchanged.
 
 ### Read a result
 

@@ -1,6 +1,7 @@
 defmodule Plumbline.Evidence do
   @moduledoc "Project input digests and local observations. CI never uses a saved pass."
 
+  alias Plumbline.Behavior.Scenarios
   alias Plumbline.Catalog
   alias Plumbline.Contract.{Observation, Spec}
   alias Plumbline.Digest
@@ -148,6 +149,7 @@ defmodule Plumbline.Evidence do
          true <- Enum.all?(results, &valid?/1) do
       cond do
         is_nil(key) or key != fingerprint(plan) -> {:stale, results}
+        not valid_cases?(plan, results) -> {:unmeasured, []}
         ids == Enum.sort(Enum.map(Plan.executions(plan), & &1.id)) -> {:measured, results}
         true -> {:unmeasured, []}
       end
@@ -156,8 +158,26 @@ defmodule Plumbline.Evidence do
     end
   end
 
-  defp row(id, %{"exit_code" => code, "metrics" => metrics, "findings" => findings}),
-    do: %{id: id, exit_code: code, metrics: metrics, findings: findings}
+  defp valid_cases?(plan, results) do
+    case List.keyfind(plan, :obligations, 0) do
+      {_, _, %{result_file: {_, :required}, settings: %{scope: scope}}} ->
+        row = Enum.find(results, &(&1.id == "obligations"))
+
+        row != nil and
+          Scenarios.valid?(scope, Map.get(row, :cases, []), row.exit_code, row.metrics)
+
+      _ ->
+        true
+    end
+  end
+
+  defp row(id, %{"exit_code" => code, "metrics" => metrics, "findings" => findings} = saved) do
+    row = %{id: id, exit_code: code, metrics: metrics, findings: findings}
+
+    if id == "obligations" and is_list(saved["cases"]),
+      do: Map.put(row, :cases, saved["cases"]),
+      else: row
+  end
 
   defp row(_, _), do: nil
 

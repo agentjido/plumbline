@@ -6,21 +6,33 @@ defmodule Plumbline.Plugins.Obligations do
   alias Plumbline.Plugins.Inventory
   alias Plumbline.Standard.Requirement
 
-  defstruct requirements: [], covenants: %{}, missing: [], issues: [], tests: [], paths: []
+  defstruct requirements: [],
+            features: %{},
+            covers: %{},
+            covenants: %{},
+            missing: [],
+            issues: [],
+            tests: [],
+            additional: [],
+            paths: []
 
   @type t :: %__MODULE__{
           requirements: [Requirement.t()],
+          features: %{String.t() => Path.t()},
+          covers: %{String.t() => Requirement.t()},
           covenants: %{String.t() => Inventory.covenant()},
           missing: [String.t()],
           issues: [String.t()],
           tests: [Path.t()],
+          additional: [Path.t()],
           paths: [Path.t()]
         }
 
   @doc "Combine local requirements with Covenant declarations and any additional required IDs."
   @spec resolve([String.t()]) :: t()
   def resolve(required) do
-    {requirements, tests, errors} = Behavior.load()
+    {requirements, tests, errors, features, covers} = Behavior.resolve()
+    additional = Behavior.additional()
     local = Enum.map(requirements, & &1.id)
     {paths, covenants, issues} = Inventory.obligations(Enum.uniq(required) -- local)
     declared = Map.keys(covenants)
@@ -31,11 +43,14 @@ defmodule Plumbline.Plugins.Obligations do
 
     %__MODULE__{
       requirements: requirements,
+      features: features,
+      covers: covers,
       covenants: Map.drop(covenants, local),
       missing: Enum.sort(missing),
       issues: if(empty, do: ["No declared obligations"], else: Enum.sort(issues)),
       tests: tests,
-      paths: proof_paths(paths, tests)
+      additional: additional,
+      paths: proof_paths(paths, tests ++ additional)
     }
   end
 
@@ -76,8 +91,8 @@ defmodule Plumbline.Plugins.Obligations do
           boundary: r.boundary,
           must: r.must,
           cases: r.cases,
-          path: "test/plumbline/standard.exs",
-          modules: aliases(r.boundary)
+          path: Map.get(scope.features, r.id, "test/plumbline/standard.exs"),
+          modules: if(Map.has_key?(scope.features, r.id), do: [], else: aliases(r.boundary))
         }
       end
 
@@ -127,16 +142,22 @@ defmodule Plumbline.Plugins.Obligations do
     if requirement.cases, do: Map.put(row, "cases", requirement.cases), else: row
   end
 
-  @doc "Bind each expected scenario to exactly one test in the behavior directory."
-  @spec proofs(t(), [map()]) :: Observation.t()
-  def proofs(scope, rows) do
+  @doc "Require one primary test per scenario plus every separate proof of that scenario."
+  @spec proofs(t(), [map()], :all | MapSet.t(String.t())) :: Observation.t()
+  def proofs(scope, rows, selection \\ :all) do
     executed = Enum.count(rows, &(&1["status"] in ~w(pass fail)))
+    {extra, rows} = Enum.split_with(rows, &(&1["file"] in scope.additional))
     tests = MapSet.new(scope.tests)
     rows = Enum.flat_map(rows, &bindings/1)
     {local, other} = Enum.split_with(rows, &MapSet.member?(tests, &1["file"]))
     groups = Enum.group_by(local, &case_key/1)
-    expected = scenarios(scope.requirements, groups)
-    cases = expected ++ covenant_proofs(scope, other)
+    expected = scenarios(scope.requirements, groups, Enum.group_by(extra, &case_key/1))
+
+    cases =
+      case selection do
+        :all -> expected ++ covenant_proofs(scope, other)
+        ids -> Enum.filter(expected, &(&1["id"] in ids))
+      end
 
     unexpected =
       for row <- other,
@@ -144,7 +165,10 @@ defmodule Plumbline.Plugins.Obligations do
           row["status"] in ~w(fail unverified) or undeclared?(row),
           do: unexpected(row)
 
-    unknown = scope.issues ++ unbound(local, expected) ++ unexpected
+    unknown =
+      scope.issues ++
+        unbound(local, expected) ++ additional_issues(scope, extra, expected) ++ unexpected
+
     gaps = Enum.reject(cases, &(&1["status"] == "pass"))
     partial = cases == [] or unknown != [] or Enum.any?(gaps, &(&1["status"] != "fail"))
     missing = gaps |> Enum.map(& &1["obligation"]) |> Enum.uniq() |> length()
@@ -156,7 +180,7 @@ defmodule Plumbline.Plugins.Obligations do
       metrics: metrics,
       status: if(partial, do: :partial, else: :complete),
       cases: cases,
-      findings: Enum.map(gaps, &finding/1) ++ unknown
+      findings: Enum.map(gaps, &proof_finding(&1, scope)) ++ unknown
     }
   end
 
@@ -189,7 +213,14 @@ defmodule Plumbline.Plugins.Obligations do
       else: finding(row)
   end
 
-  defp scenarios(requirements, groups) do
+  defp additional_issues(scope, extra, expected) do
+    missing = scope.additional -- Enum.map(extra, & &1["file"])
+
+    unbound(extra, Enum.filter(expected, & &1["scenario"])) ++
+      Enum.map(missing, &"No test evidence for #{&1}")
+  end
+
+  defp scenarios(requirements, groups, additional) do
     for r <- requirements, {name, expected} <- cases(r) do
       item = %{
         "id" => key(r.id, name),
@@ -199,8 +230,24 @@ defmodule Plumbline.Plugins.Obligations do
         "expected" => expected
       }
 
-      bind(item, Map.get(groups, {r.id, name}, []))
+      primary = bind(item, Map.get(groups, {r.id, name}, []))
+      if name, do: strengthen(primary, Map.get(additional, {r.id, name}, [])), else: primary
     end
+  end
+
+  defp strengthen(primary, []), do: primary
+
+  defp strengthen(primary, extra) do
+    tests =
+      for row <- extra do
+        row
+        |> proof_status()
+        |> Map.take(~w(file line status failure))
+        |> Map.merge(%{"test_id" => row["id"], "case_id" => primary["id"]})
+      end
+
+    result = Map.merge(primary, %{"primary_status" => primary["status"], "additional" => tests})
+    Map.put(result, "status", Behavior.decisive_test(result)["status"])
   end
 
   defp bind(item, []), do: Map.put(item, "status", "missing")
@@ -246,6 +293,17 @@ defmodule Plumbline.Plugins.Obligations do
   end
 
   defp absent(id), do: %{"id" => id, "obligation" => id, "status" => "missing"}
+
+  defp proof_finding(%{"obligation" => id, "file" => _, "line" => _} = row, scope)
+       when map_size(scope.features) > 0 or map_size(scope.covers) > 0 or
+              is_map_key(row, "additional") do
+    row = Map.merge(row, Behavior.decisive_test(row))
+    key = if row["scenario"], do: row["id"], else: id
+    message = "#{key} (#{row["failure"] || row["status"]}) at #{row["file"]}:#{row["line"]}"
+    %{finding(row) | message: message}
+  end
+
+  defp proof_finding(row, _), do: finding(row)
 
   defp finding(%{"status" => "missing", "id" => id}),
     do: %{id: id, message: "missing passing test #{id}"}

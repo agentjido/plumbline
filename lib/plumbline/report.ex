@@ -2,9 +2,12 @@ defmodule Plumbline.Report do
   @moduledoc "Present an assessment with independent API and behavior protection."
 
   alias Plumbline.API
+  alias Plumbline.Behavior
+  alias Plumbline.Behavior.Scenarios
   alias Plumbline.Catalog
   alias Plumbline.Contract.Observation
   alias Plumbline.Lock
+  alias Plumbline.Mutation.Strength
   alias Plumbline.Plan
   alias Plumbline.Repairs
   alias Plumbline.Standards
@@ -116,6 +119,104 @@ defmodule Plumbline.Report do
     report |> Map.take(keys) |> Map.put(:steps, report.practices)
   end
 
+  @doc "Return a bounded repair list for an agent without running tests or changing protection."
+  @spec climb(t(), pos_integer()) :: map()
+  def climb(report, limit) when is_integer(limit) and limit > 0 do
+    row = report.observations["obligations"] || %{}
+    cases = Map.get(row, :cases, [])
+    declarations = Scenarios.declarations(report)
+    strength = Strength.assess(report)
+    repairs = agent_repairs(report, row, cases, declarations.declaration_issues, strength)
+
+    %{
+      state: report.state,
+      ci: String.downcase(verdict(report)),
+      failures: report.failures,
+      protected: report.protected,
+      measured: report.measured,
+      scenarios: Enum.frequencies_by(cases, & &1["status"]),
+      proof_strength: strength,
+      repairs: Enum.take(repairs, limit),
+      total: length(repairs),
+      refresh: ["mix", "plumbline.ci"]
+    }
+    |> Map.merge(declarations)
+  end
+
+  defp agent_repairs(report, row, cases, issues, strength) do
+    cond do
+      report.policy_changes != [] or report.behavior.status == :changed or
+          report.api.status == :changed ->
+        [%{action: :review_contract, message: report.next}]
+
+      report.state != :measured ->
+        [%{action: :measure, message: report.next}]
+
+      issues != [] ->
+        for issue <- issues, do: %{action: :review_contract, message: issue}
+
+      true ->
+        scenarios = scenario_index(report.plan, cases)
+        details = scenario_repairs(row, scenarios)
+
+        general =
+          for message <- report.suggestions,
+              do: Map.get(details, message, %{action: :inspect, message: message})
+
+        Strength.repairs(strength, scenarios) ++ general
+    end
+  end
+
+  defp scenario_index(_, []), do: %{}
+
+  defp scenario_index(plan, cases) do
+    {_, _, %{settings: %{scope: scope}}} = List.keyfind(plan, :obligations, 0)
+    Map.new(Scenarios.rows(scope, %Observation{cases: cases}), &{&1["id"], &1})
+  end
+
+  defp scenario_repairs(row, scenarios) do
+    for %{"id" => id, "repair" => message} <- Map.get(row, :findings, []),
+        scenario = scenarios[id],
+        scenario["status"] != "pass",
+        into: %{} do
+      {message,
+       %{
+         action: scenario_action(scenario["status"]),
+         message: message,
+         scenario: scenario,
+         run: ["mix", "plumbline.behavior", "--scenario", id, "--agent"]
+       }}
+    end
+  end
+
+  defp scenario_action("missing"), do: :add_proof
+  defp scenario_action("fail"), do: :inspect_failure
+  defp scenario_action(_), do: :verify_evidence
+
+  @doc "Show passing named scenarios separately from unnamed proofs."
+  @spec scenarios(map() | nil) :: [String.t()]
+  def scenarios(%{cases: [_ | _] = rows}) do
+    groups = rows |> Enum.group_by(& &1["obligation"]) |> Enum.sort()
+
+    details =
+      for {id, group} <- groups do
+        "  #{ratio(group)}  #{id} · #{hd(group)["feature"]}"
+      end
+
+    gaps =
+      for row <- rows, row["status"] != "pass" do
+        test = Behavior.decisive_test(row)
+        location = if test["file"], do: " at #{test["file"]}:#{test["line"]}", else: ""
+        "    #{row["status"]}  #{row["id"]}#{location}"
+      end
+
+    ["Scenarios  #{ratio(rows)} passed" | details ++ gaps]
+  end
+
+  def scenarios(_), do: []
+
+  defp ratio(rows), do: "#{Enum.count(rows, &(&1["status"] == "pass"))}/#{length(rows)}"
+
   defp practices(statuses) do
     for {key, title} <- Standards.practices() do
       %{
@@ -130,17 +231,25 @@ defmodule Plumbline.Report do
   @doc "Show the next batch of repairs separately from the available protection."
   @spec preview(t(), pos_integer()) :: String.t()
   def preview(report, limit \\ 5) when is_integer(limit) and limit > 0 do
+    strength = Strength.assess(report)
+    advice = for repair <- Strength.repairs(strength, %{}), do: "Advisory · " <> repair.message
+
     Enum.join(
       [
         levels(report),
         decision(report),
         available(report),
         "",
-        repairs(report.suggestions, limit)
+        repairs(advice ++ report.suggestions, limit)
       ],
       "\n"
     ) <>
-      Catalog.climb_notes(report.plan, fn -> Plumbline.Evidence.fingerprint(report.plan) end)
+      Strength.preview(strength) <>
+      Catalog.climb_notes(
+        report.plan,
+        fn -> Plumbline.Evidence.fingerprint(report.plan) end,
+        Enum.map(strength, & &1.obligation)
+      )
   end
 
   @doc "Describe the recorded CI decision independently of the measured standard."

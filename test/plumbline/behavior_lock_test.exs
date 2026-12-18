@@ -6,6 +6,7 @@ defmodule Plumbline.BehaviorLockTest do
   alias Mix.Tasks.Plumbline.Ci
   alias Plumbline.API
   alias Plumbline.Behavior
+  alias Plumbline.Evidence
   alias Plumbline.EvidenceHelper
   alias Plumbline.Ladder
   alias Plumbline.Lock
@@ -41,11 +42,11 @@ defmodule Plumbline.BehaviorLockTest do
   end
 
   test "passing obligations can add protection at the same standard without an API lock" do
-    EvidenceHelper.record(["obligations"], 95.0)
+    record(["obligations"], 95.0)
     assert %{failures: ["obligations"], behavior: %{result: :failed}} = Plumbline.report()
     assert {:error, _} = Plumbline.climb(propose: :build)
     File.write!(@lock, @build)
-    EvidenceHelper.record([], 95.0)
+    record([], 95.0)
 
     assert %{count: 2, status: :unprotected, result: :passed, digest: digest} =
              Plumbline.report().behavior
@@ -65,7 +66,7 @@ defmodule Plumbline.BehaviorLockTest do
 
     assert {:error, _} = Plumbline.climb(propose: :build)
 
-    EvidenceHelper.record(["obligations"], 95.0)
+    record(["obligations"], 95.0)
     assert %{failures: ["obligations"], advisories: []} = Plumbline.report()
     assert {:error, _} = Plumbline.climb(propose: true)
   end
@@ -85,12 +86,12 @@ defmodule Plumbline.BehaviorLockTest do
 
   test "coverage, API and behavior are protected independently" do
     File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
-    EvidenceHelper.record([], 95.0)
+    record([], 95.0)
     assert {:ok, text} = Plumbline.climb(propose: :tested)
     assert text =~ ~r/coverage 95\napi [0-9A-F]{64}\nbehavior [0-9A-F]{64}\ncheck /
     File.write!(@lock, text)
     File.touch!("test/plumbline/unrelated_test.exs")
-    EvidenceHelper.record([], 96.0)
+    record([], 96.0)
     assert Plumbline.climb() =~ "Protected  Tested + API + Behavior · 95% coverage"
     assert {:ok, stronger} = Plumbline.climb(propose: :tested)
     assert stronger == String.replace(text, "coverage 95", "coverage 96")
@@ -101,7 +102,7 @@ defmodule Plumbline.BehaviorLockTest do
              Plumbline.report()
 
     assert Plumbline.climb() =~ "request maintainer review"
-    EvidenceHelper.record([], 99.0)
+    record([], 99.0)
     assert %{failures: ["behavior.lock"]} = Plumbline.report()
     assert {:error, reason} = Plumbline.climb(propose: true)
     assert reason =~ "maintainer review"
@@ -154,6 +155,29 @@ defmodule Plumbline.BehaviorLockTest do
       File.write!(@lock, @build <> body)
       assert_raise Mix.Error, ~r/Invalid/, &Lock.read/0
     end
+  end
+
+  defp record(failures, percent) do
+    plan = Plan.current()
+
+    proof = %{
+      "id" => "lookup.I1/empty",
+      "obligation" => "lookup.I1",
+      "scenario" => "empty",
+      "feature" => "Return nil for an absent key.",
+      "boundary" => "Map.get/2",
+      "file" => @case_file,
+      "line" => 4,
+      "status" => if("obligations" in failures, do: "fail", else: "pass")
+    }
+
+    rows =
+      Enum.map(EvidenceHelper.results(plan, failures, percent), fn
+        %{id: "obligations"} = item -> Map.put(item, :cases, [proof])
+        item -> item
+      end)
+
+    Evidence.save(Evidence.fingerprint(plan), rows)
   end
 
   defp assert_ci_failure(plan, message) do

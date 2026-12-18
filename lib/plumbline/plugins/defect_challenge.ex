@@ -76,8 +76,10 @@ defmodule Plumbline.Plugins.DefectChallenge do
     File.regular?(file) and Base.encode16(:crypto.hash(:sha256, File.read!(file))) == digest
   end
 
-  defp declared?(%{"declaration" => "test/plumbline/standard.exs"} = ref, scope) do
-    ref["proof"] in scope.tests and
+  defp declared?(%{"declaration" => "test/plumbline/" <> _} = ref, scope) do
+    ref["declaration"] ==
+      Map.get(scope.features, ref["obligation"], "test/plumbline/standard.exs") and
+      ref["proof"] in scope.tests and
       Enum.any?(
         scope.requirements,
         &(&1.id == ref["obligation"] and

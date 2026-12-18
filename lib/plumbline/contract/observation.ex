@@ -25,6 +25,7 @@ defmodule Plumbline.Contract.Observation do
         }
 
   @type result :: %{
+          optional(:cases) => [map()],
           id: String.t(),
           exit_code: non_neg_integer(),
           metrics: %{optional(String.t()) => number()},
@@ -33,7 +34,7 @@ defmodule Plumbline.Contract.Observation do
 
   @doc "Normalize decoder output to the same shape as a saved observation."
   @spec result(String.t(), non_neg_integer(), t()) :: result()
-  def result(id, code, %__MODULE__{metrics: metrics, findings: findings}) do
+  def result(id, code, %__MODULE__{metrics: metrics, findings: findings, cases: cases}) do
     row = %{
       id: id,
       exit_code: code,
@@ -41,6 +42,7 @@ defmodule Plumbline.Contract.Observation do
       findings: Enum.map(findings, &finding/1)
     }
 
+    row = if id == "obligations" and cases != [], do: Map.put(row, :cases, cases), else: row
     if valid?(row), do: row, else: raise(ArgumentError, "invalid observation")
   end
 

@@ -33,7 +33,7 @@ defmodule Plumbline.Mutation.Subject do
         "Fix the declarations and passing proofs with mix plumbline --only obligations first."
       )
 
-  defp component(%{path: "test/plumbline/standard.exs", id: id}), do: id
+  defp component(%{path: "test/plumbline/" <> _, id: id}), do: id
 
   defp component(%{path: path}) do
     path
@@ -52,7 +52,11 @@ defmodule Plumbline.Mutation.Subject do
     unless Regex.match?(~r/^[A-Za-z0-9_][A-Za-z0-9_.-]*\z/, component) and length(files) == 1,
       do: Mix.raise("Expected one unambiguous component name for #{inspect(files)}.")
 
-    if selected == [], do: Mix.raise("Specify --module for #{component}.")
+    if selected == [] do
+      Mix.raise(
+        "Specify --module for #{component}. Check the tagged test, then run mix plumbline.challenge #{component} --module MODULE."
+      )
+    end
 
     %{
       "component" => component,
@@ -71,14 +75,25 @@ defmodule Plumbline.Mutation.Subject do
   end
 
   defp tests!(cases, ids, component) do
-    tests = for row <- cases, row["obligation"] in ids, do: row
+    tests =
+      for row <- cases,
+          row["obligation"] in ids,
+          test <- [row | Map.get(row, "additional", [])],
+          do: Map.put(test, "obligation", row["obligation"])
 
     if ids -- Enum.map(tests, & &1["obligation"]) != [] or
-         Enum.any?(tests, &(&1["status"] != "pass")),
+         not Enum.all?(tests, &passing?/1),
        do: Mix.raise("No clean test baseline for #{component}.")
 
     tests |> Enum.group_by(&(&1["test_id"] || &1["id"])) |> Map.new(&proof/1)
   end
+
+  defp passing?(%{"status" => "pass"} = test) do
+    id = test["test_id"] || test["id"]
+    is_binary(id) and id != ""
+  end
+
+  defp passing?(_), do: false
 
   defp proof({id, [first | _] = tests}) do
     {id,
@@ -89,7 +104,7 @@ defmodule Plumbline.Mutation.Subject do
      }}
   end
 
-  defp reviews("test/plumbline/standard.exs", component),
+  defp reviews("test/plumbline/" <> _, component),
     do: "test/plumbline/#{component}.survivors.json"
 
   defp reviews(path, _), do: String.replace_suffix(path, ".obligations.md", ".survivors.json")

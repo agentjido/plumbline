@@ -80,6 +80,60 @@ branch and add a test for the behavior you expect. In this example,
 covering two more lines brings the package to 45 of 50, or 90%.
 Run `mix plumbline.ci` again to verify the result.
 
+## Add a business rule to the climb
+
+Write the rule in `test/plumbline/behavior/subscription.feature`.
+Use a stable ID for the requirement and another ID for each scenario.
+
+```gherkin
+@obligation:BR-001
+Feature: An expired account cannot claim new work
+
+  @scenario:prevent-new-claims
+  Scenario: Prevent a new claim
+    Given the subscription has expired
+    And a signal is available
+    When an agent requests a claim
+    Then the service rejects the request
+    And the signal stays available
+```
+
+Run `mix plumbline.ci`, then `mix plumbline.climb`. If the test is missing,
+the repair identifies `BR-001/prevent-new-claims`. Bind the complete
+scenario to an ExUnit test in `test/plumbline/behavior/subscription_test.exs`.
+This example assumes the application provides `Subscription.claim/2`.
+
+```elixir
+defmodule SubscriptionTest do
+  use ExUnit.Case
+
+  @tag obligation: "BR-001", scenario: "prevent-new-claims"
+  test "an expired account cannot claim available work" do
+    assert {:denied, :available} = Subscription.claim(:expired, :available)
+  end
+end
+```
+
+Run the scenarios from Mix. Plumbline reads the feature in Elixir. ExUnit
+runs each tagged test. You need no extra dependency or step definitions.
+
+```sh
+mix plumbline.behavior
+mix plumbline.behavior --feature subscription
+mix plumbline.behavior --scenario prevent-new-claims --agent
+```
+
+Run `mix plumbline.ci` again to update the climb. Use
+`mix plumbline --report` to see the results at any quality level.
+An agent can read the next case and its focused command with
+`mix plumbline.climb --agent --limit 1`. This also works with named
+cases in `standard.exs`. Add `@covers:ID` only if reviewers need a
+Given/When/Then description. ExUnit supplies the assertions in both cases.
+Plumbline uses this format for its own proofs. Try
+`mix plumbline.behavior --feature proofs` in this repository.
+See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
+and approval rules.
+
 ## Protect an improvement
 
 Preview the minimum you want. Write the lock only when you approve it.
@@ -114,6 +168,8 @@ change the batch size.
 | Measure the package | `mix plumbline` |
 | Read the last assessment | `mix plumbline --report` |
 | List up to five repairs | `mix plumbline.climb` |
+| Read one repair as JSON | `mix plumbline.climb --agent --limit 1` |
+| Challenge a passing feature | `mix plumbline.challenge BR-001 --module Subscription` |
 | Check the required standard | `mix plumbline.ci` |
 | Preview the highest level you can protect | `mix plumbline.lock` |
 
@@ -160,9 +216,48 @@ the ExUnit tests that prove it. Plumbline also reads [Covenant declarations](gui
 
 ### Defect detection
 
-Run `mix plumbline.challenge` to check whether a test catches a change
-to the implementation. [Review missed changes](guides/contracts.md#challenge-a-proof)
-with `mix plumbline.climb`.
+After CI passes, use `mix plumbline.climb --agent --limit 1` to read
+`proof_strength`. A passing test can miss a change to the implementation.
+Run the challenge listed for the obligation. For a standalone feature,
+choose the module that the test calls.
+
+```sh
+mix plumbline.challenge BR-001 --module Subscription
+mix plumbline.climb --agent --limit 1
+```
+
+A surviving change can give the challenge exit code 1. Read the climb
+even then. It shows the missed change and the proof to review. After a
+test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
+The challenge is advisory. CI and the climb never start it.
+
+For example, a delivery test passed at $60. It missed a change that
+charged a fee at the $50 cutoff. Here is part of the output from
+`mix plumbline.climb --limit 1` in the [delivery trial](guides/contracts.md#improve-a-passing-proof).
+
+```text
+CI         PASS
+
+Next repairs (1 of 5)
+  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check the rule and strengthen its assertions.
+
+Proof strength (advisory)
+  order.I1 · module · Returns · 5 killed, 0 survived, 0 timed out, 0 invalid
+    order.I1/deadline · 5 detected · 5 unique
+  order.I2 · module · Delivery · 5 killed, 5 survived, 0 timed out, 0 invalid
+    order.I2/fee · 5 detected · 5 unique
+```
+
+The agent added checks at $49 and $50. The same challenge then showed
+this result.
+
+```text
+  order.I2 · module · Delivery · 10 killed, 0 survived, 0 timed out, 0 invalid
+    order.I2/fee · 10 detected · 10 unique
+```
+
+If the original test is protected, [add a separate test](guides/contracts.md#strengthen-a-protected-case)
+with the same case ID. Keep the approved test and the lock intact.
 
 ### Check optional tools
 

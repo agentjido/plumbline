@@ -45,13 +45,23 @@ defmodule Plumbline.Repairs do
   defp required_actions(report, standards) do
     repairs = standard_actions(standards)
 
-    steps =
-      for %{status: :fail, step: step, run: run} <- report.practices,
-          step != "api",
-          do: "Inspect #{step} with #{run}."
+    failed = Enum.filter(report.practices, &(&1.status == :fail and &1.step != "api"))
+
+    {specific, remaining} =
+      Enum.split_with(failed, fn %{step: step} ->
+        Enum.any?(report.observations[step].findings, & &1["repair"])
+      end)
 
     api_actions(report.api) ++
-      behavior_actions(report.behavior) ++ plugin_actions(report) ++ repairs ++ steps
+      behavior_actions(report.behavior) ++
+      practice_actions(specific, report) ++
+      plugin_actions(report) ++ repairs ++ practice_actions(remaining, report)
+  end
+
+  defp practice_actions(steps, report) do
+    Enum.flat_map(steps, fn %{step: step, run: run} ->
+      actions_for(report.observations[step], "Inspect #{step} with #{run}.", nil)
+    end)
   end
 
   defp api_actions(%{status: :changed}), do: ["Restore the approved API tests or request review."]
