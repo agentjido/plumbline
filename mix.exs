@@ -27,9 +27,7 @@ defmodule Plumbline.MixProject do
       ],
       docs: docs(),
       test_ignore_filters: ["test/plumbline/standard.exs"],
-      dialyzer: [
-        plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir, :yaml_elixir]
-      ],
+      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir]],
       deps: deps()
     ]
   end
@@ -58,7 +56,6 @@ defmodule Plumbline.MixProject do
       {:credo, "~> 1.7", runtime: false},
       {:dialyxir, "~> 1.4", runtime: false},
       {:doctor, "~> 0.23.0", runtime: false},
-      {:yaml_elixir, "~> 2.13", runtime: false},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:git_ops, "~> 2.12.4", only: :dev, runtime: false},
       # Exercise every supported Credo package during Plumbline development.

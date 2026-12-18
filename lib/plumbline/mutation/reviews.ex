@@ -14,6 +14,12 @@ defmodule Plumbline.Mutation.Reviews do
   @doc "Read optional survivor decisions. Ignore absent files and reject incomplete rows."
   @spec load!(Path.t()) :: [map()]
   def load!(path) do
+    legacy = Path.rootname(path) <> ".yml"
+
+    if File.exists?(legacy) do
+      Mix.raise("Convert #{legacy} to a JSON array in #{path}, then remove #{legacy}.")
+    end
+
     case File.read(path) do
       {:ok, text} -> parse!(String.trim(text), path)
       {:error, :enoent} -> []
@@ -24,10 +30,9 @@ defmodule Plumbline.Mutation.Reviews do
   defp parse!("", _), do: []
 
   defp parse!(text, path) do
-    case YamlElixir.read_from_string(text) do
+    case JSON.decode(text) do
       {:ok, rows} when is_list(rows) -> validate!(rows, path)
-      {:ok, nil} -> []
-      _ -> Mix.raise("Expected a YAML list of survivor decisions in #{path}.")
+      _ -> Mix.raise("Expected a JSON array of survivor decisions in #{path}.")
     end
   end
 

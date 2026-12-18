@@ -85,7 +85,7 @@ defmodule Plumbline.Mutation.SubjectTest do
     end
 
     assert [group] = Subject.select!(scope, proofs, [], [])
-    assert group["reviews"] == "test/plumbline/app.band.I2.survivors.yml"
+    assert group["reviews"] == "test/plumbline/app.band.I2.survivors.json"
 
     assert group["tests"] == %{
              "PriceTest.boundary" => %{
@@ -126,7 +126,7 @@ defmodule Plumbline.Mutation.SubjectTest do
 
     assert [group] = Subject.select!(scope, observation, [], [])
     assert group["component"] == "app.band"
-    assert group["reviews"] == "test/contracts/app/band.survivors.yml"
+    assert group["reviews"] == "test/contracts/app/band.survivors.json"
     assert group["modules"] == ["Price"]
     assert group["tests"]["PriceTest.price"]["obligations"] == ~w(app.band.I1 app.band.I3)
 
