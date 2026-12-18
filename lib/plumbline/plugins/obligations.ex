@@ -35,8 +35,29 @@ defmodule Plumbline.Plugins.Obligations do
       missing: Enum.sort(missing),
       issues: if(empty, do: ["No declared obligations"], else: Enum.sort(issues)),
       tests: tests,
-      paths: paths ++ tests
+      paths: proof_paths(paths, tests)
     }
+  end
+
+  defp proof_paths([], tests), do: tests
+
+  defp proof_paths(paths, tests) do
+    # Add configured local proof locations. Always keep the original suites.
+    root = Application.get_env(:covenant, :root) || "."
+    configured = List.wrap(Application.get_env(:covenant, :test_paths))
+
+    extra =
+      for entry <- configured,
+          is_binary(entry),
+          pattern = entry |> Path.expand(root) |> Path.relative_to_cwd(),
+          pattern == "test" or String.starts_with?(pattern, "test/"),
+          path <- Path.wildcard(pattern),
+          File.dir?(path) or String.ends_with?(path, "_test.exs"),
+          do: path
+
+    all = Enum.uniq(paths ++ tests ++ extra)
+    directories = for path <- all, File.dir?(path), do: path <> "/"
+    Enum.reject(all, &String.starts_with?(&1, directories))
   end
 
   @doc "Return stable obligation IDs, including missing declarations."

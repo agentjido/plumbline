@@ -154,15 +154,18 @@ defmodule Plumbline.Plugins.Inventory do
     sections =
       Regex.scan(~r/^###\h+(\S+)(.*?)(?=^[#]{1,3}\h|\z)/ms, text, capture: :all_but_first)
 
-    issues = [
-      {modules != [], "#{path} missing opening modules list"},
-      {sections != [], "#{path} missing obligation ID"}
-    ]
-
     entries =
       for [id, body] <- sections, field(body, @status) != "retired" do
-        {id, %{path: path, modules: modules, boundary: boundary(body), must: field(body, @must)}}
+        {id,
+         %{path: path, modules: modules || [], boundary: boundary(body), must: field(body, @must)}}
       end
+
+    # An archive can retain retired IDs after its last module has moved.
+    issues = [
+      {is_list(modules) and (modules != [] or entries == []),
+       "#{path} missing opening modules list"},
+      {sections != [], "#{path} missing obligation ID"}
+    ]
 
     missing = for {id, %{must: nil}} <- entries, do: "#{path} #{id} missing must statement"
 
@@ -194,7 +197,7 @@ defmodule Plumbline.Plugins.Inventory do
          true <- names?(names) do
       Enum.uniq(names)
     else
-      _ -> []
+      _ -> nil
     end
   end
 
