@@ -9,6 +9,7 @@ defmodule Mix.Tasks.Plumbline.Challenge do
 
       mix plumbline.challenge
       mix plumbline.challenge pricing.I1
+      mix plumbline.challenge pricing.I1 --control test/pricing_test.exs
       mix plumbline.challenge order.I2 --module Delivery
       mix plumbline.challenge pricing.I1 --only m001,m002
       mix plumbline.challenge macros.I1 --macros --caller lib/example.ex
@@ -17,12 +18,18 @@ defmodule Mix.Tasks.Plumbline.Challenge do
   Use `--module` for a specific project module. Focused runs with `--only`
   or `--module` keep a separate report. Repeat `--caller` in build order.
 
+  Repeat `--control test/path_test.exs` to compare other ExUnit tests
+  against surviving changes for one group. Choose separate files under
+  `test/`. The comparisons give no proof credit. They require a passing
+  baseline and cannot run with `--macros`.
+
   A standalone feature needs an explicit module. Read the tagged proof
   to identify the implementation. Run `mix plumbline.climb --agent` after
   a challenge, including when a surviving change gives exit code 1.
   """
 
   @switches [
+    control: :keep,
     only: :keep,
     module: :keep,
     macros: :boolean,
@@ -56,7 +63,7 @@ defmodule Mix.Tasks.Plumbline.Challenge do
       hint =
         if opts[:module] || opts[:only],
           do: "See the focused report above.",
-          else: "Run mix plumbline.climb."
+          else: "Run mix plumbline.climb --agent."
 
       Mix.raise("Review #{count} mutation finding(s). #{hint}", exit_status: 1)
     end

@@ -2,9 +2,11 @@ defmodule Plumbline.Behavior.Scenarios do
   @moduledoc "Match named behavior cases to ExUnit results for focused runs and full assessments."
 
   alias Plumbline.Behavior
+  alias Plumbline.Behavior.Boundaries
   alias Plumbline.Contract.Observation
   alias Plumbline.Digest
   alias Plumbline.Plugins.{Obligations, TestEvidence}
+  alias Plumbline.Standard.Requirement
 
   @doc "Identify the local declarations separately from proof edits and show which files the lock covers."
   @spec declarations(map()) :: map()
@@ -29,10 +31,7 @@ defmodule Plumbline.Behavior.Scenarios do
           end
 
         %{
-          specification:
-            if(scope.issues == [] and scope.requirements != [],
-              do: Digest.hash({scope.requirements, scope.covers})
-            ),
+          specification: specification(scope),
           declaration_issues: scope.issues,
           features: Enum.sort_by(features ++ covers, & &1.id)
         }
@@ -40,6 +39,15 @@ defmodule Plumbline.Behavior.Scenarios do
       _ ->
         %{specification: nil, features: [], declaration_issues: []}
     end
+  end
+
+  defp specification(%{issues: [_ | _]}), do: nil
+  defp specification(%{requirements: [], exclusions: []}), do: nil
+
+  defp specification(scope) do
+    if scope.exclusions == [],
+      do: Digest.hash({scope.requirements, scope.covers}),
+      else: Digest.hash({scope.requirements, scope.covers, scope.exclusions})
   end
 
   defp protection(nil, _), do: :unprotected
@@ -119,7 +127,7 @@ defmodule Plumbline.Behavior.Scenarios do
         requirement = requirements[id] do
       feature = scope.covers[id]
       source = if feature, do: feature.boundary, else: scope.features[id]
-      title = if feature, do: feature.must, else: requirement.must
+      title = if feature, do: feature.must, else: Requirement.statement(requirement)
       result = Map.merge(row, %{"feature" => title, "expected" => requirement.cases[name]})
 
       if source do
@@ -133,7 +141,7 @@ defmodule Plumbline.Behavior.Scenarios do
     end
   end
 
-  @identity ~w(id obligation scenario feature feature_file boundary)
+  @identity ~w(id obligation scenario feature feature_file boundary must_not reason)
 
   @doc "Check the identities and outcomes of all saved or fresh named cases."
   @spec valid?(Obligations.t(), term(), non_neg_integer()) :: boolean()
@@ -143,7 +151,7 @@ defmodule Plumbline.Behavior.Scenarios do
   def valid?(scope, cases, code, metrics) when is_list(cases) do
     required = rows(scope, Obligations.proofs(scope, []))
 
-    Enum.all?(cases, &valid_case?(&1, code, scope)) and
+    Boundaries.valid?(scope, code, metrics) and Enum.all?(cases, &valid_case?(&1, code, scope)) and
       identities(required) == identities(cases) and complete?(scope, cases, code, metrics)
   end
 
@@ -182,8 +190,35 @@ defmodule Plumbline.Behavior.Scenarios do
     ids = MapSet.new(extra, & &1["test_id"])
 
     MapSet.disjoint?(primary, ids) and MapSet.size(ids) == length(extra) and
+      consistent_proofs?(cases, metrics) and
       (metrics == :fresh or Map.get(metrics, "additional_tests", 0) == length(extra)) and
       (code != 0 or scope.additional -- Enum.map(extra, & &1["file"]) == [])
+  end
+
+  defp consistent_proofs?(cases, metrics) do
+    passed = for %{"must_not" => _, "status" => "pass"} = row <- cases, do: row
+    # One ExUnit event can carry several obligations but only one scenario and location.
+    tests = MapSet.new(passed, & &1["test_id"])
+    bindings = MapSet.new(passed, &Map.take(&1, ~w(test_id scenario file line)))
+    additional = Enum.sum_by(passed, &length(Map.get(&1, "additional", [])))
+
+    MapSet.size(tests) == MapSet.size(bindings) and
+      enough_evidence?(metrics, length(passed), MapSet.size(tests) + additional)
+  end
+
+  defp enough_evidence?(:fresh, _, _), do: true
+  defp enough_evidence?(_, 0, _), do: true
+
+  defp enough_evidence?(%{"proofs" => proofs, "tests" => tests}, required, executed),
+    do: is_integer(proofs) and proofs >= required and is_integer(tests) and tests >= executed
+
+  defp enough_evidence?(_, _, _), do: false
+
+  defp valid_row?(%{"must_not" => _, "status" => "pass"} = row, code, tests) do
+    id = row["test_id"]
+
+    is_binary(id) and String.trim(id) != "" and
+      valid_row?(Map.delete(row, "must_not"), code, tests)
   end
 
   defp valid_row?(%{"status" => status, "file" => file, "line" => line}, code, tests) do

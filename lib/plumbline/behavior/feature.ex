@@ -36,10 +36,17 @@ defmodule Plumbline.Behavior.Feature do
     entries ++ [{length(lines), :end}]
   end
 
+  @doc "Check an ID shared by feature tags and product boundaries."
+  @spec valid_id?(term()) :: boolean()
+  def valid_id?(id),
+    do:
+      is_binary(id) and String.valid?(id) and
+        Regex.match?(~r/\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/, id)
+
   defp tag([{n, line} | rest], prefix) do
     with true <- is_binary(line) and String.starts_with?(line, prefix),
          id = String.replace_prefix(line, prefix, ""),
-         true <- Regex.match?(~r/\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/, id) do
+         true <- valid_id?(id) do
       {:ok, id, rest}
     else
       _ -> {:error, n, "Expected #{prefix}ID"}

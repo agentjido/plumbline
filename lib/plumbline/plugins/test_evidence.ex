@@ -1,6 +1,7 @@
 defmodule Plumbline.Plugins.TestEvidence do
   @moduledoc "Measure declarations and executed ExUnit cases independently."
 
+  alias Plumbline.Behavior.Boundaries
   alias Plumbline.Contract.Observation
   alias Plumbline.Plugins.Obligations
 
@@ -22,10 +23,14 @@ defmodule Plumbline.Plugins.TestEvidence do
 
   def measure(:obligations, scope, _), do: Obligations.declarations(scope)
 
-  def measure(:obligation_tests, %{paths: []} = scope, _), do: Obligations.proofs(scope, [])
+  def measure(:obligation_tests, scope, command) do
+    evidence =
+      if scope.paths == [],
+        do: Obligations.proofs(scope, []),
+        else: run(scope.paths, command, &Obligations.proofs(scope, &1))
 
-  def measure(:obligation_tests, scope, command),
-    do: run(scope.paths, command, &Obligations.proofs(scope, &1))
+    Boundaries.assess(evidence, scope)
+  end
 
   @doc "Run the local behavior suite with additional tag exclusions. Never default to all tests."
   @spec scenarios(Obligations.t(), MapSet.t(String.t()), [String.t()], function()) ::

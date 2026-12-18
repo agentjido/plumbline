@@ -192,6 +192,9 @@ specification gives `null`. Compare the value with the one you saved
 before editing. Each feature also reports its source and lock status.
 Only a maintainer can approve protection.
 
+An obligation can still have survivors when it has no repair. Check
+`proof_strength[].triage.action` for a [review stop](#decide-when-to-stop).
+
 **Challenge a new proof before you trust it.** For example, a repository
 maintainer must make no write attempt after access is revoked. A host can
 block the write. An assertion that checks only `result.applied == []`
@@ -266,6 +269,141 @@ defmodule Catalog.LookupTest do
   end
 end
 ```
+
+## Product boundaries
+
+Decide which question you need to answer.
+
+* **What must never happen?** Use a requirement with `must_not`, a reason
+  and at least one named case. Each case needs a primary ExUnit proof.
+* **What work belongs outside this package?** Use an exclusion. Give it
+  a stable ID, a capability and a reason. Review it even when CI passes.
+
+These examples are proposals from an isolated pricing trial. They do
+not change the approved scope of either package.
+
+```elixir
+# test/plumbline/standard.exs
+[
+  %Plumbline.Standard.Requirement{
+    id: "llmdb.pricing.N1",
+    boundary: "LLMDB.Pricing.resolve/2",
+    must_not: "quote a price if the discount depends on an unknown API",
+    reason: "The caller must supply the missing fact before it can use a price.",
+    cases: %{"missing_api" => "Return a missing context error for api without a price."}
+  },
+  %Plumbline.Standard.Exclusion{
+    id: "llmdb.scope.X1",
+    capability: "Retrieve live prices from a provider while resolving a quote",
+    reason: "A quote must depend only on the supplied tariff and context.",
+    check: {:direct_dependency, :req_llm}
+  },
+  %Plumbline.Standard.Exclusion{
+    id: "llmdb.scope.X2",
+    capability: "Calculate the final invoice",
+    reason: "The billing application owns quantities, rounding and tax."
+  }
+]
+```
+
+Use exactly one of `must` and `must_not`. Existing `must` requirements
+work without changes. Use unique IDs across requirements and exclusions.
+Give a negative case a stable name. You can describe it in Gherkin with
+the same IDs. A word such as “never” in a feature title has no special effect.
+
+```gherkin
+@covers:llmdb.pricing.N1
+Feature: Never infer a quote from missing API context
+  @scenario:missing_api
+  Scenario: A tariff requires an API
+    Given a discount applies only to batch requests
+    When the caller omits the API
+    Then the resolver identifies api as missing and supplies no price
+```
+
+Assert the exact result. A timeout or an unrelated error must not satisfy
+the test. The example uses the trial package's local tariff fixture.
+
+```elixir
+@tag obligation: "llmdb.pricing.N1", scenario: "missing_api"
+test "a missing API prevents a quote" do
+  model = File.read!("test/plumbline/fixtures/pricing.json") |> Jason.decode!()
+
+  assert {:error, {:missing_context, ["api"]}} =
+           LLMDB.Pricing.resolve(model, meters: ["input_tokens"])
+end
+```
+
+### Read the boundary in the climb
+
+```shell
+mix plumbline.behavior --scenario llmdb.pricing.N1/missing_api --agent
+mix plumbline.ci
+mix plumbline.climb
+mix plumbline.climb --agent --limit 1
+```
+
+The focused command checks the selected case. Use full CI to check the
+complete standard, including dependency exclusions. An excerpt from a
+passing climb follows.
+
+```text
+Product boundaries · Scope changes require maintainer review.
+  llmdb.pricing.N1 · pass · LLMDB.Pricing.resolve/2 must not quote a price if the discount depends on an unknown API
+    Reason · The caller must supply the missing fact before it can use a price.
+  llmdb.scope.X1 · declared exclusion · Retrieve live prices from a provider while resolving a quote
+    Reason · A quote must depend only on the supplied tariff and context.
+    Forbidden direct dependency :req_llm · clear. Direct dependencies returned by mix.exs in this Mix environment, including optional and environment-limited entries. Does not inspect transitive dependencies, runtime calls or the capability itself.
+  llmdb.scope.X2 · declared exclusion · Calculate the final invoice
+    Reason · The billing application owns quantities, rounding and tax.
+    No technical check. Requires judgment.
+```
+
+The agent reads `boundaries` outside the repair limit. Each entry gives
+its ID, reason, protection and status. `scope_change` is `maintainer_review`.
+
+| Evidence | Next action |
+| --- | --- |
+| A negative case failed or a direct dependency is forbidden | Use `restore_boundary` to investigate the failure and restore conformance. |
+| A required test is missing, skipped or inconclusive | Supply the missing proof or resolve the evidence gap. CI cannot verify the rule. |
+| An exclusion is `declared` | Read the reason. A null `check` means there is no technical check. |
+| The proposal changes an approved declaration or proof | Stop that change at `review_contract`. Continue independent repairs. |
+
+The only supported exclusion check inspects the dependency tuples from
+the current Mix project. It catches an optional or test-only declaration
+in that list, even when the package is absent. That can be too broad for
+a rule about production use alone. It can miss another environment's
+conditional dependencies, an indirect dependency or a direct HTTP call.
+A clear check says only that this name is absent from the list. The
+exclusion always stays `declared` and adds no passing tests.
+
+Use `PLUMBLINE_BASE_LOCK` in CI with an independent copy from the approved
+revision. The behavior lock covers the manifest and primary proofs. Check
+the lock preview for separate feature and additional proof entries.
+Local protection alone cannot establish approval. A new local lock, a high
+score or a survivor annotation cannot grant permission to change scope.
+An agent can add an [independent proof](#strengthen-a-protected-case)
+and challenge it without editing the existing test.
+
+For example, run `mix plumbline.challenge llmdb.pricing.N1` in the trial
+project. Use [comparison tests](#sort-the-survivors) before claiming a
+new detection. A change can escape a named proof and still fail another
+ExUnit test. The Gherkin file explains the rule. The assertions decide
+if this input violates it.
+
+### Check an attempted write
+
+Run `mix test test/plumbline/lock_boundary_test.exs` in the Plumbline
+checkout. The test uses a disposable project and a proposed negative
+case, `plumbline.lock.N1/read_only`. A seeded climb writes to the lock and
+restores the original bytes. A final byte comparison passes. An observer
+detects two successful writes and the stronger assertion rejects the seed.
+An explicit lock update in the fixture confirms that the observer sees
+a successful rename. A rejected exclusive write still counts as an attempt.
+
+The observer traces `:file.write_file/3` and `:file.rename/2` in the command
+process. Other file operations, path aliases and child processes can escape
+this check. Use operating system controls if the host needs to prevent writes.
 
 ## Covenant declarations
 
@@ -387,6 +525,7 @@ the page's `modules` list. It operates on the whole module.
 
 ```sh
 mix plumbline.challenge pricing.I1
+mix plumbline.challenge pricing.I1 --control test/pricing_test.exs
 mix plumbline.challenge billing.band --only m001,m004
 mix plumbline.challenge pricing.I1 --module Pricing
 mix plumbline.challenge rules.I1 --macros --caller lib/client.ex
@@ -416,8 +555,8 @@ runs the mutation tests.
    `command_prefix`. For example, run
    `mix plumbline.challenge order.I2 --module Delivery`.
 2. Read the climb again, including when the challenge exits with code 1.
-   Save the JSON. An unresolved survivor produces an advisory repair
-   before optional quality work. Check the source location and mutation
+   Save the JSON and the file named by `report` before repeating the run.
+   [Sort the survivors](#sort-the-survivors). Check the source location and mutation
    against the business rule. With one case the repair includes its
    steps and test location. With several cases the repair identifies
    the group. Inspect its cases to decide which assertion is missing.
@@ -455,6 +594,72 @@ takes priority. Runs with `--only`, stale reports and damaged files give
 no strength credit. A shared detection counts once for the group and
 once for each case that caught it. A change is unique to a case if no
 other case caught it.
+
+### Sort the survivors
+
+The first change in a module can be unrelated to the feature. Start with
+`proof_strength[].triage.groups`. Each group lists mutation IDs by function.
+Read the corresponding `mutants` in the report for the exact edits. Check
+the scenario, public input contract and current proof before writing a test.
+
+- `reach` counts open survivors in functions called or uncalled during
+  the original proof run. The counter includes all processes in the
+  worker, including setup. A call does not show which branch ran. An
+  uncalled function can still matter to a different input. A missing
+  counter, shared implementation or macro run leaves reach unknown.
+- `coverage` counts open survivors by the result of separate comparison
+  tests. Without controls this is `unmeasured`. A change in a called
+  function that the selected tests missed comes first. Check unknown
+  evidence before ruling out a gap. Changes detected elsewhere and
+  functions outside the observed calls stay visible.
+
+To see which changes other ExUnit tests already detect, select one
+group and repeat `--control` for each relevant file. For example,
+
+```sh
+mix plumbline.challenge pricing.I1 --control test/pricing_test.exs \
+  --control test/tariff_test.exs
+mix plumbline.climb --agent --limit 1
+```
+
+Use local `test/**/*_test.exs` files separate from the group's proof
+files. Controls cannot run with `--macros`. After restoring the original,
+the worker checks the comparison tests, replays only surviving changes,
+then checks the original again. Missing, skipped, excluded or failing
+baseline tests invalidate the run. This extra work runs only on request.
+
+The report maps each survivor ID to `controls.results[ID].failed` and
+`inconclusive`. Look up test locations in `controls.tests`. Only a failure
+detects a change. A timeout or invalid test alone is inconclusive.
+An empty failure list with no inconclusive tests means that this selection
+missed the change. It says nothing about other tests. Controls never
+earn proof credit, change the score or resolve a survivor.
+Repeat the same control files before and after a proof edit. Their names
+and contents affect `challenge_set`.
+
+### Decide when to stop
+
+Read `triage.action` after each challenge.
+
+| Value | Next step |
+| --- | --- |
+| `review` | Find a supported input that produces the wrong promised result on the changed code. Apply `stop_when` even if some changes remain. |
+| `inspect_challenge` | Check the report for incomplete comparisons, timeouts, compilation failures or stale reviews. |
+| `stop_for_review` | Each remaining candidate was detected elsewhere or was outside observed calls. Pause unless you have a concrete example for this rule. The climb leaves the repair slot available. |
+| `complete` | This challenge has no unresolved findings. Check the counts for invalid changes and reviewed survivors. |
+
+Try other supported ways to express the same input. Keep the requirement,
+implementation and fixtures fixed. Compare the sets of detected IDs.
+Check for lost detections even when the total rises. Stop if the remaining
+changes need a new business decision or you cannot demonstrate a broken
+promise. Report the open questions and evidence limits. Only a maintainer
+can classify survivors. A pause leaves the challenge exit status unchanged.
+
+For example, a retry must make no write attempt after permission is
+revoked. Checking only completed writes detected 2 of 10 mutations.
+Checking attempts as well detected 6. A separate test for authorized
+writes detected the remaining 4. The climb returned `stop_for_review`.
+The agent left the authorized case in its own test.
 
 ### Strengthen a protected case
 

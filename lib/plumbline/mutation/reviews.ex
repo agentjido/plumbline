@@ -80,7 +80,7 @@ defmodule Plumbline.Mutation.Reviews do
           stale?(groups[k], limited?),
           do: "#{path} review #{k["at"]} #{k["operator"]} #{k["mutation"]} is stale or ambiguous."
 
-    unsorted = for %{"sort" => nil} = row <- survivors, do: pending(row, path)
+    unsorted = for %{"sort" => nil} = row <- survivors, do: pending(row)
     {survivors, unsorted ++ stale}
   end
 
@@ -95,10 +95,10 @@ defmodule Plumbline.Mutation.Reviews do
   defp stale?([m], _), do: m.verdict not in [:survived, :timeout]
   defp stale?(_, _), do: true
 
-  defp pending(row, path) do
+  defp pending(row) do
     outcome = if row["verdict"] == "timeout", do: "timed out (a survivor)", else: "survived"
 
     "#{row["at"]}: mutant #{row["id"]} (#{row["operator"]} #{row["mutation"]}) #{outcome}. " <>
-      "Add a test that catches it or explain it in #{path}."
+      "Check the written rule before adding a test. Leave survivor decisions to maintainers."
   end
 end

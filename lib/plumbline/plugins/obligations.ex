@@ -2,11 +2,14 @@ defmodule Plumbline.Plugins.Obligations do
   @moduledoc "Resolve the complete set of written requirements before observing any test."
 
   alias Plumbline.Behavior
+  alias Plumbline.Behavior.Boundaries
   alias Plumbline.Contract.Observation
   alias Plumbline.Plugins.Inventory
-  alias Plumbline.Standard.Requirement
+  alias Plumbline.Standard.{Exclusion, Requirement}
 
   defstruct requirements: [],
+            exclusions: [],
+            conflicts: [],
             features: %{},
             covers: %{},
             covenants: %{},
@@ -18,6 +21,8 @@ defmodule Plumbline.Plugins.Obligations do
 
   @type t :: %__MODULE__{
           requirements: [Requirement.t()],
+          exclusions: [Exclusion.t()],
+          conflicts: [String.t()],
           features: %{String.t() => Path.t()},
           covers: %{String.t() => Requirement.t()},
           covenants: %{String.t() => Inventory.covenant()},
@@ -31,21 +36,25 @@ defmodule Plumbline.Plugins.Obligations do
   @doc "Combine local requirements with Covenant declarations and any additional required IDs."
   @spec resolve([String.t()]) :: t()
   def resolve(required) do
-    {requirements, tests, errors, features, covers} = Behavior.resolve()
+    {{requirements, tests, errors, features, covers}, exclusions} = Behavior.declarations()
     additional = Behavior.additional()
     local = Enum.map(requirements, & &1.id)
+    named = for r <- requirements, {name, _} <- r.cases || %{}, do: key(r.id, name)
+    reserved = local ++ named ++ Enum.map(exclusions, & &1.id)
     {paths, covenants, issues} = Inventory.obligations(Enum.uniq(required) -- local)
-    declared = Map.keys(covenants)
-    duplicates = for id <- local, id in declared, do: "duplicate obligation #{id}"
+    duplicates = for id <- reserved, Map.has_key?(covenants, id), do: "duplicate obligation #{id}"
+    covenants = Map.drop(covenants, reserved)
     issues = errors ++ issues ++ duplicates
-    missing = Enum.uniq(required) -- (local ++ declared)
-    empty = issues == [] and local == [] and declared == []
+    missing = Enum.uniq(required) -- (local ++ Map.keys(covenants))
+    empty = issues == [] and reserved == [] and map_size(covenants) == 0
 
     %__MODULE__{
       requirements: requirements,
+      exclusions: exclusions,
+      conflicts: Boundaries.conflicts(exclusions),
       features: features,
       covers: covers,
-      covenants: Map.drop(covenants, local),
+      covenants: covenants,
       missing: Enum.sort(missing),
       issues: if(empty, do: ["No declared obligations"], else: Enum.sort(issues)),
       tests: tests,
@@ -89,7 +98,9 @@ defmodule Plumbline.Plugins.Obligations do
         %{
           id: r.id,
           boundary: r.boundary,
-          must: r.must,
+          must: Requirement.statement(r),
+          must_not: r.must_not,
+          reason: r.reason,
           cases: r.cases,
           path: Map.get(scope.features, r.id, "test/plumbline/standard.exs"),
           modules: if(Map.has_key?(scope.features, r.id), do: [], else: aliases(r.boundary))
@@ -116,7 +127,7 @@ defmodule Plumbline.Plugins.Obligations do
 
   defp key(id, nil), do: id
   defp key(id, name), do: id <> "/" <> name
-  defp cases(r), do: Enum.sort(r.cases || %{nil => r.must})
+  defp cases(r), do: Enum.sort(r.cases || %{nil => Requirement.statement(r)})
 
   @doc "Report structural specification gaps separately from execution."
   @spec declarations(t()) :: Observation.t()
@@ -135,17 +146,43 @@ defmodule Plumbline.Plugins.Obligations do
     row = %{
       "id" => requirement.id,
       "boundary" => requirement.boundary,
-      "must" => requirement.must,
       "status" => "declared"
     }
 
+    row = Map.merge(row, details(requirement))
+    row = if row["must_not"], do: row, else: Map.put(row, "must", requirement.must)
     if requirement.cases, do: Map.put(row, "cases", requirement.cases), else: row
   end
 
+  defp details(%{must_not: text, reason: reason}) when is_binary(text),
+    do: %{"must_not" => text, "reason" => reason}
+
+  defp details(%{reason: reason}) when is_binary(reason), do: %{"reason" => reason}
+  defp details(_), do: %{}
+
   @doc "Require one primary test per scenario plus every separate proof of that scenario."
   @spec proofs(t(), [map()], :all | MapSet.t(String.t())) :: Observation.t()
-  def proofs(scope, rows, selection \\ :all) do
-    executed = Enum.count(rows, &(&1["status"] in ~w(pass fail)))
+  def proofs(scope, rows, selection \\ :all)
+
+  # Exclusions supply no proof IDs. Do not accept tests that claim to prove them.
+  def proofs(
+        %{exclusions: [_ | _], requirements: [], missing: [], issues: []} = scope,
+        rows,
+        :all
+      )
+      when map_size(scope.covenants) == 0 do
+    missing = (scope.tests ++ scope.additional) -- Enum.map(rows, & &1["file"])
+    issues = unbound(rows, []) ++ Enum.map(missing, &"No test evidence for #{&1}")
+
+    %Observation{
+      metrics: %{executed: executed(rows), missing: 0},
+      status: if(issues == [], do: :complete, else: :partial),
+      findings: issues
+    }
+  end
+
+  def proofs(scope, rows, selection) do
+    executed = executed(rows)
     {extra, rows} = Enum.split_with(rows, &(&1["file"] in scope.additional))
     tests = MapSet.new(scope.tests)
     rows = Enum.flat_map(rows, &bindings/1)
@@ -183,6 +220,8 @@ defmodule Plumbline.Plugins.Obligations do
       findings: Enum.map(gaps, &proof_finding(&1, scope)) ++ unknown
     }
   end
+
+  defp executed(rows), do: Enum.count(rows, &(&1["status"] in ~w(pass fail)))
 
   # A proof can cover more than one obligation. Give each binding its own
   # comparison ID while keeping the ExUnit identity for the mutation worker.
@@ -230,7 +269,7 @@ defmodule Plumbline.Plugins.Obligations do
         "expected" => expected
       }
 
-      primary = bind(item, Map.get(groups, {r.id, name}, []))
+      primary = bind(Map.merge(item, details(r)), Map.get(groups, {r.id, name}, []))
       if name, do: strengthen(primary, Map.get(additional, {r.id, name}, [])), else: primary
     end
   end

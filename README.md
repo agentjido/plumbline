@@ -9,8 +9,7 @@ You decide which gains CI must protect.
 Paste this into Claude Code, Codex, or another coding agent in your project.
 
 > Install Plumbline for dev and test. Run `mix plumbline.init` and interview me.
-> If that task is unavailable, run `mix plumbline` and ask what I want to
-> improve first. Ask one question at a time. Offer a plan or one repair
+> Ask one question at a time. Offer a plan or one repair
 > with tests. Wait for my choice. Leave the quality lock to me.
 
 The agent asks about your priorities, your coverage target when applicable,
@@ -18,8 +17,6 @@ and whether you want a plan or one verified repair. No agent skill is required.
 
 The [interview task](guides/getting-started.md#interview) gives the agent
 questions based on local results. It does not run tests or edit files.
-This checkout includes the task. With version 0.7.0, the agent uses the
-second command in the prompt.
 
 ## The quality ladder
 
@@ -134,6 +131,14 @@ Plumbline uses this format for its own proofs. Try
 See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
 and approval rules.
 
+### Keep a change within scope
+
+Use a [product boundary](guides/contracts.md#product-boundaries) when a
+passing feature could still do harm. Give a `must_not` requirement a reason
+and a named test. Use an `Exclusion` for work the product leaves to its host.
+Both stay visible in `mix plumbline.climb --agent --limit 1` after CI passes.
+An exclusion needs human judgment even if its dependency check is clear.
+
 ## Protect an improvement
 
 Preview the minimum you want. Write the lock only when you approve it.
@@ -164,7 +169,7 @@ change the batch size.
 
 | Goal | Command |
 | --- | --- |
-| Start an agent interview in this checkout | `mix plumbline.init` |
+| Start an agent interview | `mix plumbline.init` |
 | Measure the package | `mix plumbline` |
 | Read the last assessment | `mix plumbline --report` |
 | List up to five repairs | `mix plumbline.climb` |
@@ -231,6 +236,12 @@ even then. It shows the missed change and the proof to review. After a
 test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
 The challenge is advisory. CI and the climb never start it.
 
+For a long list of survivors, read `proof_strength[].triage`. Start with
+functions the proofs called. Repeat the challenge with
+`--control test/subscription_test.exs` to check which changes other tests
+detect. Those tests earn no credit for the feature. [Stop for review](guides/contracts.md#decide-when-to-stop)
+when you cannot show a broken promise without adding a new rule.
+
 For example, a delivery test passed at $60. It missed a change that
 charged a fee at the $50 cutoff. Here is part of the output from
 `mix plumbline.climb --limit 1` in the [delivery trial](guides/contracts.md#improve-a-passing-proof).
@@ -239,13 +250,14 @@ charged a fee at the $50 cutoff. Here is part of the output from
 CI         PASS
 
 Next repairs (1 of 5)
-  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check the rule and strengthen its assertions.
+  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check supported input forms for the same promised result. …
 
 Proof strength (advisory)
   order.I1 · module · Returns · 5 killed, 0 survived, 0 timed out, 0 invalid
     order.I1/deadline · 5 detected · 5 unique
   order.I2 · module · Delivery · 5 killed, 5 survived, 0 timed out, 0 invalid
     order.I2/fee · 5 detected · 5 unique
+    Open survivors by function · 5 called, 0 uncalled, 0 unknown · other tests unmeasured
 ```
 
 The agent added checks at $49 and $50. The same challenge then showed

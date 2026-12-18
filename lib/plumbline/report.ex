@@ -3,7 +3,7 @@ defmodule Plumbline.Report do
 
   alias Plumbline.API
   alias Plumbline.Behavior
-  alias Plumbline.Behavior.Scenarios
+  alias Plumbline.Behavior.{Boundaries, Scenarios}
   alias Plumbline.Catalog
   alias Plumbline.Contract.Observation
   alias Plumbline.Lock
@@ -116,7 +116,14 @@ defmodule Plumbline.Report do
     keys = [:state, :measured, :coverage, :advisories, :failures, :next, :observations]
     keys = if report.behavior.status == :none, do: keys, else: [:behavior | keys]
     keys = if report.policy_changes == [], do: keys, else: [:policy_changes | keys]
-    report |> Map.take(keys) |> Map.put(:steps, report.practices)
+    report |> Map.take(keys) |> Map.put(:steps, report.practices) |> boundaries(report)
+  end
+
+  defp boundaries(result, report) do
+    case Boundaries.rows(report) do
+      [] -> result
+      rows -> Map.merge(result, %{boundaries: rows, scope_change: :maintainer_review})
+    end
   end
 
   @doc "Return a bounded repair list for an agent without running tests or changing protection."
@@ -141,13 +148,15 @@ defmodule Plumbline.Report do
       refresh: ["mix", "plumbline.ci"]
     }
     |> Map.merge(declarations)
+    |> boundaries(report)
   end
 
   defp agent_repairs(report, row, cases, issues, strength) do
     cond do
       report.policy_changes != [] or report.behavior.status == :changed or
           report.api.status == :changed ->
-        [%{action: :review_contract, message: report.next}]
+        review = %{action: :review_contract, message: report.next}
+        [review | independent_repairs(report)]
 
       report.state != :measured ->
         [%{action: :measure, message: report.next}]
@@ -157,7 +166,7 @@ defmodule Plumbline.Report do
 
       true ->
         scenarios = scenario_index(report.plan, cases)
-        details = scenario_repairs(row, scenarios)
+        details = Map.merge(scenario_repairs(row, scenarios), exclusion_repairs(row, report))
 
         general =
           for message <- report.suggestions,
@@ -165,6 +174,21 @@ defmodule Plumbline.Report do
 
         Strength.repairs(strength, scenarios) ++ general
     end
+  end
+
+  defp independent_repairs(%{state: :measured, standards: standards}) do
+    for message <- Repairs.standard_actions(standards), do: %{action: :inspect, message: message}
+  end
+
+  defp independent_repairs(_), do: []
+
+  defp exclusion_repairs(row, report) do
+    violations = for %{check: %{status: :violated}, id: id} <- Boundaries.rows(report), do: id
+
+    for %{"id" => id, "repair" => text} <- Map.get(row, :findings, []),
+        id in violations,
+        into: %{},
+        do: {text, %{action: :restore_boundary, id: id, message: text, run: ~w(mix plumbline.ci)}}
   end
 
   defp scenario_index(_, []), do: %{}
@@ -181,7 +205,7 @@ defmodule Plumbline.Report do
         into: %{} do
       {message,
        %{
-         action: scenario_action(scenario["status"]),
+         action: scenario_action(scenario),
          message: message,
          scenario: scenario,
          run: ["mix", "plumbline.behavior", "--scenario", id, "--agent"]
@@ -189,8 +213,9 @@ defmodule Plumbline.Report do
     end
   end
 
-  defp scenario_action("missing"), do: :add_proof
-  defp scenario_action("fail"), do: :inspect_failure
+  defp scenario_action(%{"status" => "missing"}), do: :add_proof
+  defp scenario_action(%{"status" => "fail", "must_not" => _}), do: :restore_boundary
+  defp scenario_action(%{"status" => "fail"}), do: :inspect_failure
   defp scenario_action(_), do: :verify_evidence
 
   @doc "Show passing named scenarios separately from unnamed proofs."
@@ -244,6 +269,7 @@ defmodule Plumbline.Report do
       ],
       "\n"
     ) <>
+      Boundaries.preview(report) <>
       Strength.preview(strength) <>
       Catalog.climb_notes(
         report.plan,

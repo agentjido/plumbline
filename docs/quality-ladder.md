@@ -166,6 +166,13 @@ the same declarations and ExUnit events. A passing case must have one
 matching primary test. The checks respect the test helper's exclusions.
 A runtime error leaves conformance unverified and blocks CI.
 
+[Product boundaries](../guides/contracts.md#product-boundaries) apply at
+every level. A negative requirement needs a named proof. An exclusion
+records a scope decision. Its optional direct dependency check can block
+CI, but the exclusion itself earns no proof credit. The climb shows the
+reason for each boundary even when no repairs remain. A change to an
+approved boundary needs maintainer review.
+
 Use [Gherkin features](../guides/contracts.md#gherkin-features) to add
 business scenarios at any level. Each `.feature` file under
 `test/plumbline/behavior/` declares one obligation. Plumbline matches
@@ -191,10 +198,10 @@ In a separate offline maintainer simulation, the host blocked a write
 after access was revoked. A check for successful writes alone passed
 despite an attempt. The proof then checked attempts and successful
 writes. After the code fix, that proof detected 6 of 10 changes from
-`mix plumbline.challenge hozen.retry.I1 --module Maintainer`. Adding
-an authorized write as a positive control in the proof detected all 10.
-The focused challenge used only the tagged proof. A separate passing
-test for authorized writes did not count in that run.
+`mix plumbline.challenge hozen.retry.I1 --module Maintainer`.
+With `--control test/allowed_test.exs`, a separate test for an authorized
+write detected the remaining four changes. The climb paused for review.
+The revoked case kept its six detections.
 
 Run `mix plumbline.behavior` for the named scenarios. Add `--feature proofs`
 or `--scenario inconclusive` to check a smaller set. Plumbline uses
@@ -480,6 +487,12 @@ can supply advice for a standalone feature. Its scope stays visible.
 Selecting individual changes with `--only` cannot earn strength credit.
 Historical Covenant matrices carry no verified revision. None of these
 reports changes the measured level or lock.
+
+The [survivor list](../guides/contracts.md#sort-the-survivors) uses calls
+observed during the original proof run and optional results from other
+tests. Both signals help an agent decide where to look. Neither can
+establish what the maintainer promised. The agent must show a specific
+wrong result for an existing requirement or stop and report the gap.
 
 In a second trial, an agent received two passing features and no hint
 about which proof to edit. The climb identified the change from `>= 50`

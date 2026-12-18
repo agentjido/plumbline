@@ -6,7 +6,7 @@ defmodule Plumbline.Mutation.Strength do
 
   alias Plumbline.Contract.Observation
   alias Plumbline.Evidence
-  alias Plumbline.Mutation.{Reports, Subject}
+  alias Plumbline.Mutation.{Reports, Subject, Triage}
   alias Plumbline.Plugins.Obligations
 
   @doc "Read current challenges without running any tests or changing the CI verdict."
@@ -62,8 +62,7 @@ defmodule Plumbline.Mutation.Strength do
          %{"challenge_set" => key} when is_binary(key) <- matrix do
       counts = matrix["summary"]
 
-      survivor =
-        Enum.find(matrix["survivors"], &(&1["sort"] == nil and &1["verdict"] == "survived"))
+      {survivor, triage} = Triage.review(matrix)
 
       Map.merge(base, %{
         status: :measured,
@@ -75,6 +74,8 @@ defmodule Plumbline.Mutation.Strength do
         survived: counts["survived"],
         timeouts: counts["timeouts"],
         invalid: counts["invalid"],
+        report: Reports.path(matrix),
+        triage: triage,
         survivor: survivor,
         problems: length(matrix["problems"]),
         run: command(base.obligation, opts)
@@ -90,7 +91,8 @@ defmodule Plumbline.Mutation.Strength do
     macros = if matrix["macros"], do: [macros: true], else: []
     seed = if matrix["seed"] == 0, do: [], else: [seed: matrix["seed"]]
     timeout = if matrix["timeout_ms"] == 3000, do: [], else: [timeout: matrix["timeout_ms"]]
-    modules ++ macros ++ callers ++ seed ++ timeout
+    controls = for path <- get_in(matrix, ["controls", "files"]) || [], do: {:control, path}
+    modules ++ macros ++ callers ++ seed ++ timeout ++ controls
   end
 
   defp command(id, opts) do
@@ -137,13 +139,14 @@ defmodule Plumbline.Mutation.Strength do
   @doc "Suggest an advisory repair for each unresolved challenge, with no per-case blame."
   @spec repairs([map()], map()) :: [map()]
   def repairs(strength, scenarios) do
-    for %{status: :measured, problems: n} = item <- strength, n > 0 do
+    for %{status: :measured, triage: %{action: state}} = item <- strength,
+        state in [:review, :inspect_challenge] do
       {action, message} = advice(item)
 
       repair = %{
         action: action,
         advisory: true,
-        message: message,
+        message: message <> guidance(item),
         obligation: item.obligation,
         run: item.run,
         survivor: item.survivor
@@ -156,10 +159,21 @@ defmodule Plumbline.Mutation.Strength do
     end
   end
 
-  defp advice(%{survivor: nil} = item),
+  defp guidance(%{triage: %{action: :inspect_challenge}}), do: ""
+
+  defp guidance(item) do
+    hint =
+      if item.triage.controls == [] and "--macros" not in item.run,
+        do: " Repeat the challenge with --control test/path_test.exs for each related test file.",
+        else: ""
+
+    hint <> " " <> item.triage.stop_when
+  end
+
+  defp advice(%{triage: %{action: :inspect_challenge}} = item),
     do:
       {:inspect_challenge,
-       "Inspect the challenge for #{item.obligation}. Check timeouts, invalid changes and reviews."}
+       "Inspect the challenge for #{item.obligation}. Check timeouts, invalid changes, controls and reviews."}
 
   defp advice(item) do
     change = item.survivor
@@ -170,7 +184,9 @@ defmodule Plumbline.Mutation.Strength do
         _ -> item.obligation
       end
 
-    message = "#{subject} missed #{change["id"]} at #{change["at"]} (#{change["mutation"]})."
+    message =
+      "#{subject} missed #{change["id"]} at #{change["at"]} (#{change["mutation"]}). " <>
+        "Check supported input forms for the same promised result."
 
     if item.protected,
       do:
@@ -199,7 +215,8 @@ defmodule Plumbline.Mutation.Strength do
         &"    #{&1.id} · #{&1.killed} detected · #{&1.unique} unique"
       )
 
-    "  #{item.obligation} · #{item.scope} · #{Enum.join(item.modules, ", ")} · #{counts}\n#{cases}"
+    "  #{item.obligation} · #{item.scope} · #{Enum.join(item.modules, ", ")} · #{counts}\n#{cases}" <>
+      review_line(item.triage)
   end
 
   defp line(item) do
@@ -207,4 +224,24 @@ defmodule Plumbline.Mutation.Strength do
 
     "  #{item.obligation} · #{item.status} · #{run}"
   end
+
+  defp review_line(%{groups: []}), do: ""
+
+  defp review_line(%{reach: reach, coverage: coverage, controls: files} = triage) do
+    tests =
+      if files == [],
+        do: "other tests unmeasured",
+        else:
+          "#{coverage["detected"] || 0} detected by other tests, #{coverage["inconclusive"] || 0} inconclusive"
+
+    "\n    Open survivors by function · #{reach["called"] || 0} called, " <>
+      "#{reach["uncalled"] || 0} uncalled, #{reach["unknown"] || 0} unknown · #{tests}" <>
+      pause(triage)
+  end
+
+  defp pause(%{action: :stop_for_review}),
+    do:
+      "\n    Stop for review. Remaining changes were detected elsewhere or outside observed calls."
+
+  defp pause(_), do: ""
 end

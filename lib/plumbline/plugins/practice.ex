@@ -4,7 +4,7 @@ defmodule Plumbline.Plugins.Practice do
 
   alias Plumbline.API
   alias Plumbline.Behavior
-  alias Plumbline.Behavior.Scenarios
+  alias Plumbline.Behavior.{Boundaries, Scenarios}
   alias Plumbline.Contract.{Context, Execution, Observation, Spec}
   alias Plumbline.Digest
   alias Plumbline.Plugins.Inventory
@@ -132,7 +132,8 @@ defmodule Plumbline.Plugins.Practice do
          true <- Scenarios.valid?(spec.settings.scope, cases, code, metrics),
          true <- code != 0 or issues == [] do
       gaps = for row <- cases, row["status"] != "pass", into: %{}, do: {row["id"], row}
-      findings = for issue <- issues, do: finding(issue["message"], gaps[issue["id"]])
+
+      findings = for issue <- issues, do: finding(issue, gaps, spec.settings.scope.conflicts)
 
       {:ok, %Observation{metrics: metrics, findings: findings, cases: cases}}
     else
@@ -140,10 +141,30 @@ defmodule Plumbline.Plugins.Practice do
     end
   end
 
-  defp finding(message, nil), do: %{message: message, repair: repair(message)}
+  defp finding(%{"message" => message} = issue, gaps, conflicts) do
+    id = issue["id"]
 
-  defp finding(message, row) do
-    %{id: row["id"], message: message, repair: repair(message)}
+    cond do
+      id in conflicts ->
+        %{
+          id: id,
+          message: message,
+          repair: "Restore #{id}. #{message}. Request maintainer review to change scope."
+        }
+
+      match?(%{"must_not" => _, "status" => "fail"}, gaps[id]) ->
+        %{
+          id: id,
+          message: message,
+          repair: "Restore the negative guarantee for #{message}. Keep the approved proof."
+        }
+
+      gaps[id] ->
+        %{id: id, message: message, repair: repair(message)}
+
+      true ->
+        %{message: message, repair: repair(message)}
+    end
   end
 
   defp repair("missing passing test " <> id),
@@ -219,14 +240,15 @@ defmodule Plumbline.Plugins.Practice do
 
   defp save_behavior(result, issues) do
     if path = System.get_env(@result_key) do
-      metrics = Map.take(result, [:tests, :obligations, :proofs])
+      metrics =
+        Map.take(result, [:tests, :obligations, :proofs, :boundary_checks, :boundary_violations])
 
       cases =
         for row <- Map.get(result, :scenarios, []),
             do:
               Map.take(
                 row,
-                ~w(id obligation scenario status feature feature_file file line boundary test_id primary_status additional)
+                ~w(id obligation scenario status feature feature_file file line boundary test_id primary_status additional must_not reason)
               )
 
       count = Enum.sum_by(cases, &length(Map.get(&1, "additional", [])))
@@ -289,6 +311,7 @@ defmodule Plumbline.Plugins.Practice do
       )
       |> Map.put(:obligations, length(Obligations.ids(scope)))
       |> Map.put(:proofs, Enum.count(evidence.cases, &(&1["status"] == "pass")))
+      |> Map.merge(Boundaries.metrics(scope))
       |> attach_scenarios(scope, evidence)
 
     {result, issues}
@@ -302,7 +325,9 @@ defmodule Plumbline.Plugins.Practice do
     end
   end
 
-  defp scenarios?(scope), do: Enum.any?(scope.requirements, & &1.cases) or Behavior.features?()
+  defp scenarios?(scope),
+    do:
+      scope.exclusions != [] or Enum.any?(scope.requirements, & &1.cases) or Behavior.features?()
 
   @doc "Require a passing contract in each planned file and for each required module."
   @spec run_api([String.t()] | nil, [String.t()], function()) :: map()

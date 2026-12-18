@@ -1,7 +1,7 @@
 defmodule Plumbline.Mutation.Suite do
-  @moduledoc "Run the exact tests that proved the selected obligations in the clean project."
+  @moduledoc "Run the selected proofs or a separate set of control files with exact test identities."
 
-  alias Plumbline.Mutation.Collector
+  alias Plumbline.Mutation.{Collector, Controls}
 
   @doc "Respect the project's test helper, including its include and exclude settings."
   @spec open!(map(), module()) :: map()
@@ -27,6 +27,21 @@ defmodule Plumbline.Mutation.Suite do
     if MapSet.size(selected) != map_size(tests) or map_size(tests) == 0,
       do: Mix.raise("The worker did not find all selected tests.")
 
+    configure(subject, unit, selected)
+    %{unit: unit, modules: modules, files: files, tests: tests, ids: subject["ids"]}
+  end
+
+  @doc "Load every control after the proofs finish. Keep the helper's exclusions in effect."
+  @spec controls!(map(), module()) :: map()
+  def controls!(subject, unit) do
+    files = Enum.sort(subject["controls"])
+    modules = load!(files)
+    tests = Controls.inventory!(modules, files, subject["tests"])
+    configure(subject, unit, nil)
+    %{unit: unit, modules: modules, files: files, tests: tests, ids: :controls}
+  end
+
+  defp configure(subject, unit, selected) do
     unit.configure(
       autorun: false,
       formatters: [Collector],
@@ -36,8 +51,6 @@ defmodule Plumbline.Mutation.Suite do
       max_failures: :infinity,
       only_test_ids: selected
     )
-
-    %{unit: unit, modules: modules, files: files, tests: tests, ids: subject["ids"]}
   end
 
   defp load!(files) do
@@ -72,7 +85,7 @@ defmodule Plumbline.Mutation.Suite do
     {tests, outcomes} = run!(suite)
 
     if Enum.any?(outcomes, fn {_, state} -> state != :passed end),
-      do: Mix.raise("The original failed a selected proof. Discard the run.")
+      do: Mix.raise("The original failed a selected test. Discard the run.")
 
     tests
   end
@@ -91,10 +104,10 @@ defmodule Plumbline.Mutation.Suite do
     end
   end
 
-  @doc "Validate each event against the proof inventory from the independent clean run."
+  @doc "Validate each event against the test inventory for this suite."
   @spec validate!(map(), [tuple()], map()) :: {map(), map()}
   def validate!(suite, entries, result) do
-    tests = Map.new(entries, fn {key, data, _} -> {key, bind!(data, suite)} end)
+    tests = Map.new(entries, fn {key, data, _} -> {key, bind!(key, data, suite)} end)
     outcomes = Map.new(entries, fn {key, _, status} -> {key, status} end)
 
     unless length(entries) == map_size(tests) and map_size(tests) == map_size(suite.tests) and
@@ -105,7 +118,14 @@ defmodule Plumbline.Mutation.Suite do
     {tests, outcomes}
   end
 
-  defp bind!(data, suite) do
+  defp bind!(key, data, %{ids: :controls, tests: tests}) do
+    if tests[key] != data,
+      do: Mix.raise("The identity of control #{key} changed. Discard the run.")
+
+    data
+  end
+
+  defp bind!(_key, data, suite) do
     id = data["module"] <> "." <> data["name"]
     ids = Enum.filter(data["obligations"], &(&1 in suite.ids))
     row = Map.put(data, "obligations", Enum.sort(ids))

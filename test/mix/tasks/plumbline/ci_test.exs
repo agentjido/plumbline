@@ -439,6 +439,16 @@ defmodule Mix.Tasks.Plumbline.CiTest do
 
     fixed = Enum.map([code, rule], &File.read!/1)
     File.write!(proof, weak)
+
+    File.write!(Path.join(dir, "test/allowed_test.exs"), """
+    defmodule AllowedTest do
+      use ExUnit.Case
+      test "an authorized edit succeeds" do
+        assert Maintainer.retry(:allowed, :allowed).applied == [:write]
+      end
+    end
+    """)
+
     assert {_, 0} = mix(dir, "plumbline.ci")
 
     assert %{
@@ -447,7 +457,15 @@ defmodule Mix.Tasks.Plumbline.CiTest do
              "proof_strength" => [%{"status" => "unmeasured", "obligation" => id}]
            } = agent_climb(dir)
 
-    challenge = ["plumbline.challenge", id, "--module", "Maintainer"]
+    challenge = [
+      "plumbline.challenge",
+      id,
+      "--module",
+      "Maintainer",
+      "--control",
+      "test/allowed_test.exs"
+    ]
+
     assert {_, 1} = mix(dir, challenge)
 
     assert %{
@@ -459,6 +477,10 @@ defmodule Mix.Tasks.Plumbline.CiTest do
                  "challenge_set" => set,
                  "killed" => 2,
                  "survived" => 8,
+                 "triage" => %{
+                   "reach" => %{"called" => 8},
+                   "coverage" => %{"detected" => other, "missed" => missed}
+                 },
                  "cases" => [%{"id" => "hozen.retry.I1/revoked", "killed" => 2}]
                }
              ],
@@ -473,6 +495,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
              ]
            } = agent_climb(dir)
 
+    assert {other, missed} == {6, 2}
     assert scenario["steps"] =~ "no write attempt"
     assert scenario["file"] == "test/plumbline/behavior/retry_test.exs"
     assert {text, 0} = mix(dir, ~w(plumbline.climb --limit 1))
@@ -482,14 +505,13 @@ defmodule Mix.Tasks.Plumbline.CiTest do
     strong = """
         assert result.attempts == []
         assert result.applied == []
-        assert Maintainer.retry(:allowed, :allowed) == %{attempts: [:write], applied: [:write]}
     """
 
     File.write!(proof, String.replace(weak, "    assert result.applied == []\n", strong))
     assert %{"state" => "stale", "proof_strength" => []} = agent_climb(dir)
     assert {_, 0} = mix(dir, "plumbline.ci")
     assert %{"proof_strength" => [%{"status" => "unverified"}]} = agent_climb(dir)
-    assert {_, 0} = mix(dir, challenge)
+    assert {_, 1} = mix(dir, challenge)
 
     assert %{
              "ci" => "pass",
@@ -497,9 +519,10 @@ defmodule Mix.Tasks.Plumbline.CiTest do
              "proof_strength" => [
                %{
                  "challenge_set" => ^set,
-                 "killed" => 10,
-                 "survived" => 0,
-                 "cases" => [%{"killed" => 10}]
+                 "killed" => 6,
+                 "survived" => 4,
+                 "triage" => %{"action" => "stop_for_review", "coverage" => %{"detected" => 4}},
+                 "cases" => [%{"killed" => 6}]
                }
              ],
              "repairs" => repairs

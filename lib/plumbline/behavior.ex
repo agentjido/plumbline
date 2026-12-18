@@ -3,7 +3,7 @@ defmodule Plumbline.Behavior do
 
   alias Plumbline.API
   alias Plumbline.Behavior.Feature
-  alias Plumbline.Standard.Requirement
+  alias Plumbline.Standard.{Exclusion, Requirement}
 
   @manifest "test/plumbline/standard.exs"
   @directory "test/plumbline/behavior"
@@ -66,11 +66,17 @@ defmodule Plumbline.Behavior do
     {requirements, tests, issues}
   end
 
-  @doc "Resolve native declarations and retain the source of each feature."
-  @spec resolve() ::
+  @type resolution ::
           {[Requirement.t()], [Path.t()], [String.t()], %{String.t() => Path.t()},
            %{String.t() => Requirement.t()}}
-  def resolve do
+
+  @doc "Resolve native requirements and retain the source of each feature."
+  @spec resolve() :: resolution()
+  def resolve, do: elem(declarations(), 0)
+
+  @doc "Validate all IDs together. Keep exclusions separate from test obligations."
+  @spec declarations() :: {resolution(), [Exclusion.t()]}
+  def declarations do
     files = files()
     tests = Enum.filter(files, &String.ends_with?(&1, "_test.exs"))
     features = files |> Enum.filter(&feature?/1) |> Enum.map(&Feature.read/1)
@@ -86,9 +92,11 @@ defmodule Plumbline.Behavior do
       end
 
     {valid, problems} = validate(native ++ declared)
-    manifest = Map.new(valid, &{&1.id, &1}) |> Map.drop(Map.keys(sources))
+    {requirements, exclusions} = Enum.split_with(valid, &is_struct(&1, Requirement))
+    manifest = Map.new(requirements, &{&1.id, &1}) |> Map.drop(Map.keys(sources))
     {covers, diagnostics} = read_covers(manifest)
-    {valid, tests, Enum.sort(issues ++ errors ++ problems ++ diagnostics), sources, covers}
+    issues = Enum.sort(issues ++ errors ++ problems ++ diagnostics)
+    {{requirements, tests, issues, sources, covers}, exclusions}
   end
 
   defp read_covers(manifest) do
@@ -124,10 +132,10 @@ defmodule Plumbline.Behavior do
 
     cond do
       not (is_list(quoted) and quoted != [] and Macro.quoted_literal?(quoted)) ->
-        {[], ["#{@manifest} must contain a nonempty literal list of requirements"]}
+        {[], ["#{@manifest} must contain a nonempty literal list of requirements or exclusions"]}
 
-      Enum.any?(Macro.prewalker(quoted), &repeated_keys?/1) ->
-        {[], ["#{@manifest} contains a duplicate field or case name"]}
+      issue = Enum.find_value(Macro.prewalker(quoted), &field_issue/1) ->
+        {[], ["#{@manifest} #{issue}"]}
 
       true ->
         {entries, _} = Code.eval_quoted(quoted, [], file: @manifest)
@@ -137,11 +145,21 @@ defmodule Plumbline.Behavior do
     error -> {[], ["Cannot read #{@manifest} (#{inspect(error.__struct__)})"]}
   end
 
-  # Evaluation would discard the first value of a repeated literal key.
-  defp repeated_keys?({:%{}, _, fields}),
-    do: length(Enum.uniq_by(fields, &elem(&1, 0))) != length(fields)
+  # Check before evaluation. A map with __struct__ can bypass enforced keys.
+  defp field_issue({:%{}, _, fields}) do
+    cond do
+      List.keymember?(fields, :__struct__, 0) ->
+        "must use a struct literal instead of __struct__"
 
-  defp repeated_keys?(_), do: false
+      length(Enum.uniq_by(fields, &elem(&1, 0))) != length(fields) ->
+        "contains a duplicate field or case name"
+
+      true ->
+        nil
+    end
+  end
+
+  defp field_issue(_), do: nil
 
   defp validate(entries) do
     {valid, issues} = Enum.split_with(entries, &valid?/1)
@@ -152,17 +170,32 @@ defmodule Plumbline.Behavior do
     {Enum.sort_by(unique, & &1.id), invalid ++ errors}
   end
 
-  defp valid?(%Requirement{id: id, boundary: boundary, must: must, cases: cases}) do
-    name?(id) and text?(boundary) and text?(must) and cases?(cases)
+  defp valid?(%Requirement{must_not: nil} = r) do
+    name?(r.id) and text?(r.boundary) and text?(r.must) and
+      (is_nil(r.reason) or text?(r.reason)) and (is_nil(r.cases) or cases?(r.cases, &name?/1))
+  end
+
+  defp valid?(%Requirement{must: nil} = r) do
+    Feature.valid_id?(r.id) and text?(r.boundary) and text?(r.must_not) and text?(r.reason) and
+      cases?(r.cases, &Feature.valid_id?/1)
+  end
+
+  defp valid?(%Exclusion{} = e) do
+    Feature.valid_id?(e.id) and text?(e.capability) and text?(e.reason) and check?(e.check)
   end
 
   defp valid?(_), do: false
 
-  defp cases?(nil), do: true
+  defp check?(nil), do: true
 
-  defp cases?(cases) do
-    is_map(cases) and map_size(cases) > 0 and
-      Enum.all?(cases, fn {name, expected} -> name?(name) and text?(expected) end)
+  defp check?({:direct_dependency, app}) when is_atom(app) and app not in [nil, true, false],
+    do: Regex.match?(~r/\A[a-z][a-z0-9_]*\z/, Atom.to_string(app))
+
+  defp check?(_), do: false
+
+  defp cases?(cases, valid_name?) do
+    is_map(cases) and not is_struct(cases) and map_size(cases) > 0 and
+      Enum.all?(cases, fn {name, expected} -> valid_name?.(name) and text?(expected) end)
   end
 
   defp text?(value), do: is_binary(value) and String.valid?(value) and String.trim(value) != ""
@@ -171,8 +204,15 @@ defmodule Plumbline.Behavior do
     do: text?(value) and value == String.trim(value) and not String.contains?(value, "/")
 
   defp invalid_entry(%Requirement{id: id}) do
-    "#{@manifest} #{inspect(id)} needs an ID, boundary, must and a result for each named case"
+    "#{@manifest} #{inspect(id)} needs an ID, boundary, exactly one of must or must_not " <>
+      "and a result for each named case. A must_not rule needs a reason and named cases."
   end
 
-  defp invalid_entry(_), do: "#{@manifest} expected a Plumbline.Standard.Requirement"
+  defp invalid_entry(%Exclusion{id: id}) do
+    "#{@manifest} exclusion #{inspect(id)} needs an ID, capability and reason. " <>
+      "Use {:direct_dependency, :app} for an optional check."
+  end
+
+  defp invalid_entry(_),
+    do: "#{@manifest} expected a Plumbline.Standard.Requirement or Plumbline.Standard.Exclusion"
 end
