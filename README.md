@@ -26,6 +26,18 @@ mix plumbline
 Read the [first report](guides/getting-started.md), [compare a change](guides/tune.md),
 [protect a contract](guides/contracts.md), or [set up CI](guides/ci-and-locks.md).
 
+### Start with a coding agent
+
+Give the agent one prompt in your package.
+
+> Install Plumbline for dev and test. Run `mix plumbline.init` and interview me.
+
+Use a checkout that includes the task. The agent asks for one priority, a
+coverage target if applicable, and permission to make one repair. Choose
+**plan only** to review the steps first. No agent skill is required.
+The [interview guide](guides/getting-started.md#interview) explains how
+to check the result.
+
 ### Check whether tests catch defects
 
 Declare a promise once and tag an ExUnit test with its ID. Start with
@@ -317,6 +329,7 @@ mix plumbline [--agent]                Run a fresh assessment
 mix plumbline --verbose                Show tool output and settings
 mix plumbline --report [--agent]       Read local evidence
 mix plumbline --only STEP [--agent]    Run a focused check
+mix plumbline.init                     Prepare a maintainer interview
 mix plumbline.ci                       Fail on required findings
 mix plumbline.challenge [GROUP ...]    Find changes the proofs miss
 mix plumbline.climb                    List repairs from local evidence

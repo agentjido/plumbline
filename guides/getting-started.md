@@ -17,6 +17,31 @@ mix deps.get
 mix compile
 ```
 
+## Interview
+
+With a checkout that includes the interview task, tell your coding agent
+“Run `mix plumbline.init` and interview me.” No skill or interactive shell
+is required. The task reads local evidence and prints instructions. The
+agent asks the questions. The task does not start tests or edit files.
+
+1. Choose a priority. With no current evidence, start with an assessment
+   or name a behavior. If a challenge found a change that the tests missed,
+   confirm the expected behavior, correct it, or defer the decision.
+2. Choose a line coverage target if the check is active and has no locked
+   minimum. The setting and the measured percentage can differ.
+3. Ask for a plan only or authorize one repair and verification. Review
+   changes to the standard separately.
+
+For example, if you selected 94%, check both the resolved setting and
+the test result. The first command fails if coverage is off or the setting
+differs. The second runs the tests. CI checks all enabled requirements.
+
+```sh
+mix plumbline.init --check-coverage 94
+mix plumbline --only coverage --agent
+mix plumbline.ci
+```
+
 ## Run the first assessment
 
 Run this command in the project root.
