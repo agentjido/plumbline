@@ -20,19 +20,20 @@ defmodule Plumbline.Ladder do
   @doc "Classify the same observations for a fresh run or a saved assessment."
   @spec evaluate(
           Plan.t(),
-          Evidence.measurement(),
+          Evidence.measurement() | {:required, [Plumbline.Contract.Observation.result()]},
           Lock.t() | nil,
           API.contracts(),
           API.contracts()
         ) :: report()
-  def evaluate(plan, {state, rows}, lock, api, behavior) do
+  def evaluate(plan, {mode, rows}, lock, api, behavior) do
+    state = if mode == :required, do: :measured, else: mode
     {results, history} = if state == :measured, do: {rows, []}, else: {[], rows}
     observations = Map.new(results, &{&1.id, &1})
     failed = for row <- results, row.exit_code != 0, do: row.id
     protected = lock[:through]
     entries = Map.new(plan, fn {key, source, check} -> {key, {source, check}} end)
     inputs = %{entries: entries, observations: observations, floor: lock[:floor]}
-    steps = Enum.map(Standards.ordered(), &assess_standard(&1, state, inputs))
+    steps = Enum.map(levels(mode, protected), &assess_standard(&1, state, inputs))
     measured = measured(steps, nil)
 
     {advisories, required} =
@@ -71,6 +72,13 @@ defmodule Plumbline.Ladder do
     }
     |> Report.complete(history)
   end
+
+  # A partial run cannot establish a standard that it did not check.
+  defp levels(:required, protected) do
+    Enum.take_while(Standards.ordered(), &Standards.covers?(protected, &1.id))
+  end
+
+  defp levels(_, _), do: Standards.ordered()
 
   defp status({_, %Spec{}}, nil), do: :unverified
   defp status({_, %Spec{}}, %{exit_code: 0}), do: :pass

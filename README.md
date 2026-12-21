@@ -175,7 +175,8 @@ change the batch size.
 | List up to five repairs | `mix plumbline.climb` |
 | Read one repair as JSON | `mix plumbline.climb --agent --limit 1` |
 | Challenge a passing feature | `mix plumbline.challenge BR-001 --module Subscription` |
-| Check the required standard | `mix plumbline.ci` |
+| Measure all checks and enforce the required standard | `mix plumbline.ci` |
+| Skip advisory checks when CI runs tests separately | [`mix plumbline.ci --required`](guides/ci-and-locks.md#run-only-required-checks-on-pull-requests) |
 | Preview the highest level you can protect | `mix plumbline.lock` |
 
 <details>
