@@ -9,13 +9,16 @@ defmodule Mix.Tasks.Plumbline.Ci do
   @shortdoc "Run Plumbline checks for CI or a Git hook"
   @moduledoc """
   Measure all enabled checks. Enforce the accepted standard and independent checks.
+  Use `--required` to skip checks above the approved standard. Run the test suite
+  separately if coverage is advisory. Partial runs do not update saved evidence.
   Without a lock, require every enabled check. Exit with 0 on success or 1 on failure.
   """
 
   @impl true
   @spec run([String.t()]) :: :ok
   def run([]), do: finish(Plumbline.ci())
-  def run(_args), do: Mix.raise("Usage: mix plumbline.ci")
+  def run(["--required"]), do: finish(Runner.run_required(&System.cmd/3))
+  def run(_args), do: Mix.raise("Usage: mix plumbline.ci [--required]")
 
   @doc "Execute a resolved plan with a command runner and fail after all checks finish."
   @spec run_plan(Plan.t(), function()) :: :ok

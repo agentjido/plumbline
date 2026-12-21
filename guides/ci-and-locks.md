@@ -3,6 +3,23 @@
 Without a lock, CI requires every enabled check. With a lock, CI enforces
 the approved standard and independent checks. Higher checks are advisory.
 
+## Run only required checks on pull requests
+
+Use `mix plumbline.ci --required` when CI also runs the test suite separately.
+This command reads the same lock and checks `PLUMBLINE_BASE_LOCK` when set.
+It runs every enabled check through the approved standard and every independent
+check, including API and behavior contracts. Without a lock it runs all checks.
+
+For example, a Readable lock skips coverage, Doctor and Dialyzer when these
+checks belong to higher standards. A Tested lock still requires coverage and
+enforces the locked floor. Keep separate CI checks for any higher standard
+tools that your project requires. If coverage is skipped, it cannot detect
+test failures.
+
+A partial run leaves the last full report unchanged. Run `mix plumbline.ci`
+on the default branch and before using `mix plumbline.climb` or proposing
+a lock. A full run refreshes the saved evidence.
+
 ## Preview a lock
 
 Measure the checkout and preview the version 2 lock. The project must
