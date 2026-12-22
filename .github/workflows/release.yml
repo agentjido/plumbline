@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Prepare a release or publish an existing tag
+        description: Prepare a release PR or publish its merged version
         type: choice
         options: [prepare, publish]
         default: prepare
       tag_name:
-        description: Existing v-prefixed tag for publish
+        description: Merged version for publish, including the v prefix
         type: string
       version_override:
         description: Optional version for prepare, without the v prefix
@@ -19,31 +19,138 @@ on:
         type: boolean
         default: true
       hex_dry_run:
-        description: Test Hex only with the publish operation
+        description: Keep Hex, tags, and release branches unchanged
         type: boolean
         default: false
 
 permissions:
-  actions: write
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-plumbline
+  cancel-in-progress: false
 
 jobs:
   release:
+    name: Check the release
     if: github.ref == 'refs/heads/main'
-    uses: agentjido/github-actions/.github/workflows/jido-release.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c # v5
-    with:
-      operation: ${{ inputs.operation }}
-      tag_name: ${{ inputs.tag_name }}
-      # GitOps uses the override verbatim for the tag and strips v for mix.exs.
-      version_override: ${{ inputs.version_override != '' && format('v{0}', inputs.version_override) || '' }}
-      dry_run: ${{ inputs.dry_run || (inputs.operation == 'prepare' && inputs.hex_dry_run) }}
-      hex_dry_run: ${{ inputs.hex_dry_run }}
-      release_branch: main
-      otp_version: "29"
-      elixir_version: "1.20.5"
-      preflight_command: >-
-        git merge-base --is-ancestor HEAD origin/main &&
-        mix hex.audit && mix plumbline.ci && mix plumbline.package_rules &&
-        mix docs --warnings-as-errors && mix hex.publish --dry-run --yes
-    secrets:
-      HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the merged release PR
+        if: inputs.operation == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: bash .github/scripts/verify-release.sh
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20.5"
+      - run: mix deps.get --check-locked
+      - name: Preflight
+        run: |
+          mix hex.audit
+          mix plumbline.ci
+          mix plumbline.package_rules
+          mix docs --warnings-as-errors
+          mix hex.publish --dry-run --yes
+      - name: Preview the version and changelog
+        if: inputs.operation == 'prepare'
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: bash .github/scripts/prepare-release.sh --dry-run
+
+  prepare:
+    name: Create a release branch
+    needs: release
+    if: inputs.operation == 'prepare' && !inputs.dry_run && !inputs.hex_dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20.5"
+      - run: mix deps.get --check-locked
+      - name: Generate the release commit locally
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: bash .github/scripts/prepare-release.sh --yes
+      - name: Push only the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(git tag --points-at HEAD --list 'v*')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 2
+          test "$(git rev-list --parents -1 HEAD)" = "$(git rev-parse HEAD) $GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh auth setup-git
+          git push --no-follow-tags origin "HEAD:refs/heads/release/$tag"
+          echo "Open the release PR as a maintainer so CI runs:" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`gh pr create --repo $GITHUB_REPOSITORY --base main --head release/$tag --title 'chore: release $tag' --body 'Review the version, installation examples and changelog.'\`" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish the merged version
+    needs: release
+    if: inputs.operation == 'publish' && !inputs.dry_run && !inputs.hex_dry_run
+    environment: hex
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    env:
+      TAG_NAME: ${{ inputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20.5"
+      - run: mix deps.get --check-locked
+      - name: Recheck main and CI after approval, then tag the approved commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_HEX_KEY: ${{ secrets.HEX_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          test "$HAS_HEX_KEY" = true
+          bash .github/scripts/verify-release.sh
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hex.pm/api/packages/plumbline/releases/${TAG_NAME#v}")
+          test "$code" = 404
+          if ! git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST \
+              -f ref="refs/tags/$TAG_NAME" -f sha="$GITHUB_SHA"
+          fi
+      - name: Publish to Hex
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          test -n "$HEX_API_KEY"
+          mix hex.publish --yes
+      - name: Confirm the version is public on Hex
+        run: mix hex.info plumbline "${TAG_NAME#v}"
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG_NAME" --verify-tag --generate-notes
