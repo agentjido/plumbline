@@ -6,6 +6,7 @@ defmodule Plumbline.Standard do
 
   alias Plumbline.Contract.Observation
   alias Plumbline.Ladder
+  alias Plumbline.Measurement
   alias Plumbline.Plan
   alias Plumbline.Plugins.Obligations
   alias Plumbline.Standards
@@ -148,7 +149,7 @@ defmodule Plumbline.Standard do
   def assess(step, observation) do
     evidence = Observation.evidence(observation)
     value = evidence["metrics"][to_string(step.metric)]
-    gap = gap(step, value)
+    measurement = Measurement.evaluate(value, rule(step))
 
     %{
       "id" => name(step.id),
@@ -160,19 +161,18 @@ defmodule Plumbline.Standard do
       "required" => step.required,
       "preserve" => if(step.preserve, do: to_string(step.preserve)),
       "current" => value,
-      "gap" => gap,
-      "status" => verdict(step, observation, gap),
+      "gap" => measurement.gap,
+      "status" => verdict(step, observation, measurement.status),
       "baseline" => nil,
       "delta" => nil,
       "evidence" => evidence
     }
   end
 
-  defp gap(_, nil), do: nil
-  defp gap(%{direction: :minimize, target: target}, value), do: max(value - target, 0)
-  defp gap(%{direction: :maximize, target: target}, value), do: max(target - value, 0)
+  defp rule(%{direction: :minimize, target: target}), do: %{max: target}
+  defp rule(%{direction: :maximize, target: target}), do: %{min: target}
 
-  defp verdict(step, %{status: :complete, cases: cases}, gap) when gap == 0 do
+  defp verdict(step, %{status: :complete, cases: cases}, :met) do
     identities =
       for item <- cases, item["status"] in ~w(pass declared detected) do
         # A shared ExUnit test has a test_id for each binding. Only named
@@ -185,7 +185,7 @@ defmodule Plumbline.Standard do
     if step.required -- identities == [], do: "pass", else: "unverified"
   end
 
-  defp verdict(_, %{status: :complete}, gap) when is_number(gap), do: "fail"
+  defp verdict(_, %{status: :complete}, :drift), do: "fail"
 
   defp verdict(_, %{status: :partial, cases: cases}, _) do
     if Enum.any?(cases, &(&1["status"] == "fail")), do: "fail", else: "unverified"

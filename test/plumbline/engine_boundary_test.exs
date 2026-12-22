@@ -10,6 +10,7 @@ defmodule Plumbline.EngineBoundaryTest do
     Plumbline.Executor,
     Plumbline.Evidence,
     Plumbline.Ladder,
+    Plumbline.Measurement,
     Plumbline.Repairs,
     Mix.Tasks.Plumbline,
     Mix.Tasks.Plumbline.Ci,
@@ -53,6 +54,21 @@ defmodule Plumbline.EngineBoundaryTest do
   test "the ladder decides the measured level independently of repair text" do
     refute Enum.any?(imports(Plumbline.Ladder), &match?({Plumbline.Repairs, _, _}, &1))
   end
+
+  test "measurement cannot read project state or the clock" do
+    assert Enum.reject(imports(Plumbline.Measurement), &pure?/1) == []
+
+    for call <- [{:erlang, :system_time, 0}, {:erlang, :self, 0}, {DateTime, :utc_now, 0}] do
+      refute pure?(call)
+    end
+  end
+
+  defp pure?({:erlang, name, arity}) do
+    name in [:error, :get_module_info, :is_map_key, :map_size] or
+      :erl_internal.arith_op(name, arity) or :erl_internal.comp_op(name, arity)
+  end
+
+  defp pure?({module, _, _}), do: module in [Access, ArgumentError, Float, Kernel]
 
   test "library modules have no circular imports" do
     modules = Application.spec(:plumbline, :modules)

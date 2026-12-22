@@ -10,6 +10,7 @@ defmodule Plumbline.Tune do
   alias Plumbline.Executor
   alias Plumbline.Ladder
   alias Plumbline.Lock
+  alias Plumbline.Measurement
   alias Plumbline.Plan
   alias Plumbline.Plugins.{Coverage, Credo, DefectChallenge, TestEvidence}
   alias Plumbline.Standard
@@ -20,6 +21,7 @@ defmodule Plumbline.Tune do
     __MODULE__,
     Comparison,
     Standard,
+    Measurement,
     Catalog,
     Standards,
     TestEvidence,
