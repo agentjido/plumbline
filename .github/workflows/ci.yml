@@ -44,3 +44,16 @@ jobs:
         run: |
           git show "$BASE:test/plumbline/standard.lock" > "$RUNNER_TEMP/base.lock"
           PLUMBLINE_BASE_LOCK="$RUNNER_TEMP/base.lock" mix plumbline.ci
+
+  gate:
+    name: CI gate
+    needs: [ci, standard]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Reject a failed, skipped, or cancelled job
+        if: needs.ci.result != 'success' || needs.standard.result != 'success'
+        run: exit 1
+      - run: echo "Shared CI and the Plumbline standard passed."

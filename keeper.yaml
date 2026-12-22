@@ -1,0 +1,25 @@
+# Run keeper climb --github --limit 46 to check this repository.
+version: 1
+github:
+  repository: agentjido/plumbline
+  branch: main
+  license: Apache-2.0
+  homepage: https://hexdocs.pm/plumbline
+  topic: elixir
+  app_id: 15368
+  required_checks:
+    - Plumbline standard
+    - CI gate
+
+groups:
+  plumbline:
+    repo: {}
+    actions: {}
+    ci: {}
+    branch: {}
+    release: {}
+    security: {}
+    access: {}
+    plumbline:
+      measured: {equals: type_checked}
+      coverage: {min: 96}

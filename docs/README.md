@@ -19,8 +19,8 @@ Read the [contributor instructions](../AGENTS.md) before you change a check.
 
 - [How Plumbline assesses a change](reference/assessment.md) traces a result
   from the project settings to the CI verdict and the Tune comparison.
-- [Release Plumbline](reference/releasing.md) covers the first Hex publication,
-  the GitHub secret and subsequent releases.
+- [Release Plumbline](reference/releasing.md) covers the release pull
+  request, the checks on the merged commit and approval for publication.
 - [Climbing the quality ladder](quality-ladder.md) lists the standards,
   independent checks and proposed checks. Start here to add a check.
 - [Credo checks](credo.md) lists the rules, their sources and licenses.
