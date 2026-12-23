@@ -3,6 +3,7 @@ defmodule Plumbline.Plugins.MutationTest do
   import ExUnit.CaptureIO
   alias Mix.Tasks.Plumbline.{Climb, Mutate}
   alias Plumbline.{Assessment, Config, Project, Recommendation}
+  alias Plumbline.Plugins.Mutation
   alias Plumbline.Plugins.Mutation.{Mutant, Target, Worker}
 
   @moduletag :tmp_dir
@@ -367,7 +368,8 @@ defmodule Plumbline.Plugins.MutationTest do
   } do
     fixture(dir, fn plan ->
       capture_io(fn -> Mutate.run_target("sample", fake("survived", "survived")) end)
-      standard = Config.standard!("project", [:jido]) |> Config.focus!("mutation")
+      check = Plumbline.Check.new!(:goal, "mutation.unreviewed", max: 0)
+      standard = Config.standard!("project", [put_in(check.metadata[:provider], {Mutation, []})])
 
       review = fn ->
         Project.assess(standard: standard, command: fn _, _, _ -> flunk("unexpected command") end)

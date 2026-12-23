@@ -20,7 +20,7 @@ defmodule Plumbline.Config do
     Xref
   }
 
-  alias Plumbline.Standards.Jido
+  alias Plumbline.Standards.{Jido, JidoLLM}
 
   @plugins %{
     http: Plumbline.Plugins.HTTP,
@@ -40,6 +40,7 @@ defmodule Plumbline.Config do
     inventory: Plumbline.Plugins.Inventory,
     public_api: PublicAPI,
     mutation: Plumbline.Plugins.Mutation,
+    llm: Plumbline.Plugins.LLM,
     format: Format,
     test: Test,
     unused_deps: UnusedDeps,
@@ -190,7 +191,7 @@ defmodule Plumbline.Config do
   defp expand(bad, _),
     do: raise(ArgumentError, "expected a nonempty declaration list, got #{inspect(bad)}")
 
-  # A package can already select a discovered lesson, scenario or mutation target.
+  # A package can already select a discovered lesson or scenario.
   # Keep its explicit provider and scope. Ordinary duplicates still fail validation.
   defp prefer_explicit(members) do
     chosen =
@@ -214,6 +215,7 @@ defmodule Plumbline.Config do
     do: raise(ArgumentError, ":plumbline_default is reserved and takes no options")
 
   defp resolve(:jido, opts, stack), do: resolve(Jido, opts, stack)
+  defp resolve(:jido_llm, opts, stack), do: resolve(JidoLLM, opts, stack)
 
   defp resolve(name, entries, stack) do
     module = Map.get(@plugins, name, name)

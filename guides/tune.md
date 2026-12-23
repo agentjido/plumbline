@@ -1,8 +1,9 @@
 # Migrate 0.9 Mix commands
 
-The 1.0 candidate has three tasks. Run `mix plumbline` to enforce the
-standard, `mix plumbline.climb` to find the next action and
-`mix plumbline.mutate` to generate mutation evidence.
+Run `mix plumbline` to enforce the
+standard and `mix plumbline.climb` to find the next action. Use
+`mix plumbline.mutate` for mutation evidence and `mix plumbline.llm`
+for [opt-in reviews](getting-started.md#review-a-question).
 
 | Previous command | Current workflow |
 | --- | --- |

@@ -219,21 +219,10 @@ defmodule Plumbline.Standards.JidoTest do
   end
 
   @tag :tmp_dir
-  test "mutation setup comes before survivor review and neither starts a worker", %{tmp_dir: dir} do
+  test "Jido omits mutation and LLM checks even when the project has targets", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
-      standard = Config.focus!(jido(), "mutation")
-
-      assess = fn ->
-        Project.assess(standard: standard, command: fn _, _, _ -> flunk("unexpected command") end)
-      end
-
-      empty = assess.()
-      assert Assessment.passed?(empty)
-      assert empty.errors == %{}
-      assert [gap] = Recommendation.gaps(empty, standard, nil)
-      assert gap["fact"] == "mutation.targets"
-      assert gap["prompt"] =~ "test/plumbline/mutations/"
-
+      File.mkdir_p!("test/plumbline/evals/demo")
+      File.write!("test/plumbline/evals/demo/task.txt", "Example task")
       File.mkdir_p!("test/plumbline/mutations")
 
       File.write!(
@@ -243,11 +232,7 @@ defmodule Plumbline.Standards.JidoTest do
 
       File.write!("price.ex", "defmodule Price do\n def free?(n), do: n == 0\nend")
       for path <- ~w(test/test_helper.exs test/price_test.exs), do: File.write!(path, "")
-      result = assess.()
-      assert Assessment.passed?(result)
-      assert [%{status: :met, actual: 1}, %{status: :unknown}] = result.results
-      assert [gap] = Recommendation.gaps(result, standard, nil)
-      assert gap["next_step"] =~ "mix plumbline.mutate price"
+      refute Enum.any?(jido().checks, &String.starts_with?(&1.fact, ["mutation.", "llm."]))
 
       explicit = Config.standard!("project", [:jido, {:mutation, targets: ["price"]}])
       selection = Config.focus!(explicit, "mutation")
@@ -259,6 +244,8 @@ defmodule Plumbline.Standards.JidoTest do
         )
 
       refute Assessment.passed?(required)
+      assert [gap] = Recommendation.gaps(required, selection, nil)
+      assert gap["next_step"] =~ "mix plumbline.mutate price"
       assert [%{required: true, fact: "mutation.survivors"}] = Assessment.climb(required)
     end)
   end

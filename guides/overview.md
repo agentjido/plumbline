@@ -51,7 +51,7 @@ Run `mix plumbline --only github`. All GitHub operations are read-only.
 
 ## Migrate from the 0.9 project API
 
-1. [Install the candidate](getting-started.md#install) and save your 0.9
+1. [Install Plumbline 1.0](getting-started.md#install) and save your 0.9
    configuration for comparison. Review each requirement before you
    replace the old settings.
 2. Replace the old keyword settings in `.plumbline.exs` with an ordered list

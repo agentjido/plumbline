@@ -1,6 +1,7 @@
 defmodule Plumbline.Recommendation do
   @moduledoc false
   alias Plumbline.Assessment
+  alias Plumbline.Plugins.LLM.Findings
 
   @doc "Build ordered repair suggestions and verification commands for unmet checks."
   @spec gaps(Assessment.t(), Plumbline.Standard.t(), String.t() | nil) :: [map()]
@@ -9,6 +10,8 @@ defmodule Plumbline.Recommendation do
 
     assessment
     |> Assessment.climb()
+    |> Enum.flat_map(&expand/1)
+    |> order_reviews()
     |> Enum.uniq_by(&action/1)
     |> Enum.map(fn row ->
       row = Map.put(row, :error, assessment.errors[row.fact])
@@ -28,13 +31,79 @@ defmodule Plumbline.Recommendation do
 
       row
       |> Map.take(if row.error, do: [:error | fields], else: fields)
+      |> Map.merge(finding_fields(row))
+      |> Map.merge(verification(row, command))
       |> Map.merge(%{next_step: step, verify: command, prompt: prompt})
       |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
     end)
   end
 
+  defp expand(%{fact: "llm." <> _, evidence: %{findings: items}} = row) do
+    findings =
+      for item <- items,
+          Findings.open?(item),
+          do:
+            Map.merge(row, %{
+              finding: item,
+              finding_id: item["id"],
+              finding_status: item["status"]
+            })
+
+    if row.status == :unknown, do: [row | findings], else: findings
+  end
+
+  defp expand(row), do: [row]
+
+  # Replace only LLM goal positions. Other checks keep their declared order.
+  defp order_reviews(rows) do
+    reviews = rows |> Enum.filter(&review?/1) |> Enum.sort_by(&priority/1)
+
+    Enum.map_reduce(rows, reviews, fn row, remaining ->
+      if review?(row), do: {hd(remaining), tl(remaining)}, else: {row, remaining}
+    end)
+    |> elem(0)
+  end
+
+  defp review?(%{required: false, fact: "llm." <> _}), do: true
+  defp review?(_), do: false
+  defp priority(%{finding_status: "confirmed"}), do: 0
+  defp priority(%{finding_id: _}), do: 1
+  defp priority(%{status: :unknown}), do: 2
+  defp priority(_), do: 1
+
+  defp verification(%{finding_id: _}, []), do: %{verification: "human"}
+  defp verification(%{finding_id: _}, ["mix", "test" | _]), do: %{verification: "test"}
+  defp verification(%{finding_id: _}, _), do: %{verification: "inspection"}
+
+  defp verification(%{evidence: %{review: name}}, []),
+    do: %{verification: "evidence", review: name}
+
+  defp verification(_, _), do: %{}
+
+  defp finding_fields(%{finding: item}) do
+    %{
+      finding_id: item["id"],
+      finding_status: item["status"],
+      file: item["file"],
+      line: item["line"],
+      quote: item["quote"],
+      confirmation: item["confirmation"],
+      claim: item["claim"],
+      rationale: item["rationale"],
+      suggested_verification: item["verify"]
+    }
+  end
+
+  defp finding_fields(_), do: %{}
+
   # Keep the first available threshold for the same repair. Opposite bounds
   # and distinct actions on a shared observation still need separate fixes.
+  defp action(%{finding: item}),
+    do: {:finding, item["file"], item["line"], String.downcase(item["claim"])}
+
+  defp action(%{required: false, status: :unknown, evidence: %{review: name}}),
+    do: {:review, name}
+
   defp action(%{action: :investigate} = row), do: {row.fact, :investigate}
   defp action(%{target: %{min: _}} = row), do: {row.fact, row.action, :min}
   defp action(%{target: %{max: _}} = row), do: {row.fact, row.action, :max}
@@ -51,7 +120,7 @@ defmodule Plumbline.Recommendation do
 
   defp prompt(plugin, row, verify) do
     # Findings and next_step can contain text from an external command.
-    input = row |> Map.drop([:evidence, :error]) |> Map.put(:verify, verify)
+    input = row |> Map.drop([:evidence, :error, :finding]) |> Map.put(:verify, verify)
     custom = if function_exported?(plugin, :prompt, 1), do: plugin.prompt(input)
     custom || default_prompt(input)
   end

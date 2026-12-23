@@ -84,14 +84,36 @@ defmodule Mix.Tasks.Plumbline do
         IO.puts(JSON.encode!(report))
 
       opts[:mode] == :climb ->
-        for %{"id" => id, "next_step" => step, "verify" => verify} <- report["gaps"] do
-          Mix.shell().info("#{id} · #{step}\n  Verify with #{Enum.join(verify, " ")}")
-        end
+        Enum.each(report["gaps"], &print_gap/1)
 
       true ->
         human(report)
     end
   end
+
+  defp print_gap(%{"id" => id, "next_step" => step, "verify" => verify} = gap) do
+    detail =
+      if gap["finding_id"],
+        do:
+          "\n  Source #{inspect(gap["quote"])}\n  Claim #{inspect(gap["claim"])}" <>
+            "\n  Rationale #{inspect(gap["rationale"])}" <> review_detail(gap),
+        else: ""
+
+    check =
+      case gap["verification"] do
+        "human" -> "\n  Human review required."
+        "evidence" -> ""
+        "inspection" -> "\n  Inspect references with #{Enum.join(verify, " ")}"
+        _ -> "\n  Verify with #{Enum.join(verify, " ")}"
+      end
+
+    Mix.shell().info("#{id} · #{step}#{detail}#{check}")
+  end
+
+  defp review_detail(%{"confirmation" => text}) when is_binary(text) and text != "",
+    do: "\n  Independent check #{inspect(text)}"
+
+  defp review_detail(gap), do: "\n  Reviewer suggestion #{inspect(gap["suggested_verification"])}"
 
   defp assess(project, standard, command, opts) do
     sources = Keyword.take(opts, [:github, :reader, :http_reader])

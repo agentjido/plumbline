@@ -23,15 +23,26 @@ defmodule Plumbline.MixProject do
           "Issues" => "#{@source_url}/issues"
         },
         files:
-          ~w(lib guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md usage-rules.md LICENSE LICENSES/Covenant-MIT.txt CHANGELOG.md)
+          ~w(lib skills/plumbline/SKILL.md guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md usage-rules.md LICENSE LICENSES/Covenant-MIT.txt CHANGELOG.md)
       ],
       docs: docs(),
       test_ignore_filters: [
         "test/plumbline/standard.exs",
+        "test/plumbline/evals/custom_plugin/reference.ex",
         "test/plumbline/mutations/measurement.exs"
       ],
       dialyzer: [
-        plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir, :req, :yamerl]
+        plt_add_apps: [
+          :mix,
+          :ex_unit,
+          :doctor,
+          :decimal,
+          :credo,
+          :dialyxir,
+          :req,
+          :yamerl,
+          :jido_harness
+        ]
       ],
       deps: deps()
     ]
@@ -68,6 +79,11 @@ defmodule Plumbline.MixProject do
 
   defp deps do
     [
+      {:jido_harness,
+       github: "agentjido/jido_harness",
+       ref: "423107de0d804223c0c47ade217321df81fec779",
+       only: [:dev, :test],
+       runtime: false},
       {:lynx, "~> 0.4.0", only: :test},
 
       # HTTP requests and static GitHub workflow inspection

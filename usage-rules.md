@@ -23,7 +23,9 @@ Climb can exit successfully when the assessment fails.
    again to refresh the full result before selecting another gap.
 
 Use `mix plumbline.climb --fresh` after a tool or environment change.
-Run mutation and performance tests only when requested. Keep credentials
+Select `:mutation`, `:llm` and `:jido_llm` explicitly. Assessment and climb only read
+their saved reports. Run mutations, performance tests and model trials
+only when requested. Review answers before replay. Keep credentials
 out of configuration, test tags and collected evidence.
 
 ## Compose checks
@@ -38,3 +40,67 @@ retain compilation, formatting and tests when adding other checks.
 
 Use `[:jido]` to select the local Jido standard. Add GitHub or HTTP
 checks only when the project needs remote reads.
+
+Use `[:jido, :jido_llm]` to add 11 advisory questions. Collect them with
+`jido_consumer`, `jido_design` and `jido_correctness`. Replay each group with
+`mix plumbline.llm GROUP --replay DIR`. Make decisions by question name.
+An empty `verify` list means that you need a human review or more evidence.
+To select specific reviews, use `[llm: [targets: ["jido_accuracy"]]]`. Preview the
+selected inputs with `mix plumbline.llm jido_docs`. Check each reported
+claim independently. A matching source line confirms the citation only.
+Check public API use, dynamic dispatch and external callers before removal.
+Partial reviews stay unknown. Investigate their cited findings in climb.
+Use `mix plumbline.llm NAME --confirm ID --reason TEXT` with the
+`finding_id` and the independent result. Use `--resolve ID --reason TEXT`
+after you verify the fix. Use `--dismiss ID --reason TEXT` for a false
+positive. Treat the reviewer's suggested check as evidence. Never execute it automatically.
+
+## Write an observer plugin
+
+Use `check/0` for one or more plugin checks. Reserve `checks/1` for reusable
+standards. Accept custom options in `options!/1`. In `observe(keys, opts)`,
+read once and use `Plugin.result/2` to return facts or per-fact errors.
+In `recommend/1`, handle unknown evidence first and match drift by `fact`.
+Return a next step as a string. This `.plumbline.exs` example uses a sample
+reader for two advisory goals.
+
+```elixir
+defmodule MyProject.Queue do
+  @behaviour Plumbline.Plugin
+  alias Plumbline.{Check, Plugin}
+
+  @impl true
+  def check do
+    [
+      Check.new!(:goal, "queue.waiting", max: 10),
+      Check.new!(:goal, "queue.retries", max: 0)
+    ]
+  end
+
+  @impl true
+  def options!(opts) do
+    opts = Keyword.validate!(opts, [:read])
+    unless is_function(opts[:read], 0), do: raise(ArgumentError, "expected a reader")
+    opts
+  end
+
+  @impl true
+  def observe(keys, opts) do
+    case opts[:read].() do
+      {:ok, %{waiting: n, retries: r}} when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
+        Plugin.result(keys, {:ok, %{"queue.waiting" => n, "queue.retries" => r}})
+
+      _ ->
+        Plugin.result(keys, {:error, "Missing or invalid queue counts."})
+    end
+  end
+
+  @impl true
+  def recommend(%{status: :unknown}), do: "Restore the queue metrics and check both counts."
+  def recommend(%{fact: "queue.waiting"}), do: "Check whether the workers are running."
+  def recommend(%{fact: "queue.retries"}), do: "Inspect the errors on retried jobs."
+end
+
+reader = fn -> {:ok, %{waiting: 12, retries: 0}} end
+[:plumbline_default, {MyProject.Queue, read: reader}]
+```
