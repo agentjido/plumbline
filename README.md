@@ -261,9 +261,64 @@ Code.require_file("checks/docs.exs", __DIR__)
 [:plumbline_default, MyProject.Docs]
 ```
 
-Use `observe/2` when one read supplies several facts. Use `recommend/1`
-to suggest a next step and `prompt/1` to give the agent specific guidance.
-Omit either callback to use its default. See [verification and prompts](guides/getting-started.md#verify-a-repair).
+### Share one observation
+
+Put this example in `.plumbline.exs`. Replace the sample reader with your
+own function. The plugin reads the queue once for both goals. With 12 jobs
+waiting and no retries, only the waiting goal drifts.
+
+```elixir
+defmodule MyProject.Queue do
+  @behaviour Plumbline.Plugin
+  alias Plumbline.{Check, Plugin}
+
+  @impl true
+  def check do
+    [
+      Check.new!(:goal, "queue.waiting", max: 10),
+      Check.new!(:goal, "queue.retries", max: 0)
+    ]
+  end
+
+  @impl true
+  def options!(opts) do
+    opts = Keyword.validate!(opts, [:read])
+    unless is_function(opts[:read], 0), do: raise(ArgumentError, "expected a reader")
+    opts
+  end
+
+  @impl true
+  def observe(keys, opts) do
+    case opts[:read].() do
+      {:ok, %{waiting: n, retries: r}} when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
+        Plugin.result(keys, {:ok, %{"queue.waiting" => n, "queue.retries" => r}})
+
+      _ ->
+        Plugin.result(keys, {:error, "Missing or invalid queue counts."})
+    end
+  end
+
+  @impl true
+  def recommend(%{status: :unknown}), do: "Restore the queue metrics and check both counts."
+  def recommend(%{fact: "queue.waiting"}), do: "Check whether the workers are running."
+  def recommend(%{fact: "queue.retries"}), do: "Inspect the errors on retried jobs."
+end
+
+reader = fn -> {:ok, %{waiting: 12, retries: 0}} end
+[:plumbline_default, {MyProject.Queue, read: reader}]
+```
+
+A plugin returns one check or a list from `check/0`. Use `checks/1` to
+compose a reusable standard. Declare plugin options in `options!/1`.
+Plumbline passes the requested fact names first and the merged options
+second to `observe/2`. `Plugin.result/2` returns `{facts, options}` and limits
+the result to those names. A failed read gives each requested fact an
+`unknown` result.
+
+For climb, match `status: :unknown` first. Match the remaining rows by
+`fact`, since `id` includes the standard name. Return a string or
+`{next_step, verification_args}` from `recommend/1`. Use `prompt/1` for
+[custom agent instructions](guides/getting-started.md#verify-a-repair).
 
 ## Components
 

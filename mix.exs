@@ -28,6 +28,7 @@ defmodule Plumbline.MixProject do
       docs: docs(),
       test_ignore_filters: [
         "test/plumbline/standard.exs",
+        "test/plumbline/evals/custom_plugin/trial_report.ex",
         "test/plumbline/mutations/measurement.exs"
       ],
       dialyzer: [

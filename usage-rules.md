@@ -38,3 +38,53 @@ retain compilation, formatting and tests when adding other checks.
 
 Use `[:jido]` to select the local Jido standard. Add GitHub or HTTP
 checks only when the project needs remote reads.
+
+## Write an observer plugin
+
+Use `check/0` for one or more plugin checks. Reserve `checks/1` for reusable
+standards. Accept custom options in `options!/1`. In `observe(keys, opts)`,
+read once and use `Plugin.result/2` to return facts or per-fact errors.
+In `recommend/1`, handle unknown evidence first and match drift by `fact`.
+Return a next step as a string. This `.plumbline.exs` example uses a sample
+reader for two advisory goals.
+
+```elixir
+defmodule MyProject.Queue do
+  @behaviour Plumbline.Plugin
+  alias Plumbline.{Check, Plugin}
+
+  @impl true
+  def check do
+    [
+      Check.new!(:goal, "queue.waiting", max: 10),
+      Check.new!(:goal, "queue.retries", max: 0)
+    ]
+  end
+
+  @impl true
+  def options!(opts) do
+    opts = Keyword.validate!(opts, [:read])
+    unless is_function(opts[:read], 0), do: raise(ArgumentError, "expected a reader")
+    opts
+  end
+
+  @impl true
+  def observe(keys, opts) do
+    case opts[:read].() do
+      {:ok, %{waiting: n, retries: r}} when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
+        Plugin.result(keys, {:ok, %{"queue.waiting" => n, "queue.retries" => r}})
+
+      _ ->
+        Plugin.result(keys, {:error, "Missing or invalid queue counts."})
+    end
+  end
+
+  @impl true
+  def recommend(%{status: :unknown}), do: "Restore the queue metrics and check both counts."
+  def recommend(%{fact: "queue.waiting"}), do: "Check whether the workers are running."
+  def recommend(%{fact: "queue.retries"}), do: "Inspect the errors on retried jobs."
+end
+
+reader = fn -> {:ok, %{waiting: 12, retries: 0}} end
+[:plumbline_default, {MyProject.Queue, read: reader}]
+```
