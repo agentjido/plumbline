@@ -1,0 +1,21 @@
+I am new to Plumbline. Write a complete Elixir module named TrialReport that implements Plumbline.Plugin in my app. I will register it as [{TrialReport, read: reader}]. Use only the supplied documentation. Do not use tools, read files, make network calls or add dependencies.
+
+The zero-argument reader returns a saved report. Call it once per assessment, and share the results across three advisory goals. Never run a trial. For example, the reader could return
+
+{:ok, %{"expected" => 2, "trials" => [
+  %{"alias" => true, "revision" => true},
+  %{"alias" => false, "revision" => true}
+]}}
+
+For each implementation, both scenarios must pass for it to count as complete. Expose exactly these facts.
+* "eval.complete" is the fraction of complete implementations. Aim for 1.
+* "eval.alias_failures" counts failed alias scenarios. Aim for 0.
+* "eval.revision_failures" counts failed revision scenarios. Aim for 0.
+
+In the example the facts are 0.5, 1 and 0. The first two goals drift. The assessment still passes.
+
+If the reader returns {:error, reason} or invalid data, mark all goals unknown. Require a positive integer "expected", exactly that many trials, and both booleans in each trial. Never score a partial report.
+
+Give an actionable climb recommendation of at least four words for each gap. Name the failed scenario and suggest what to check. For unknown results, explain how to restore the report and include the word "report".
+
+Return one fenced elixir block and a summary of at most two sentences. Omit tests.

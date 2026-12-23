@@ -4,17 +4,15 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 
 ## Install
 
-This guide covers the **1.0 candidate**. The 0.9 package on Hex has a
-different API. If you use it, follow the [0.9 documentation](https://hexdocs.pm/plumbline/0.9.0/)
-or [migrate your project](overview.md#migrate-from-the-09-project-api).
-
-Use Elixir 1.20 or a later 1.x release. Check out this revision of
-Plumbline next to your project. Add the local dependency to `deps/0`
-in your project's `mix.exs`. Adjust the path if necessary.
+Use Elixir 1.20 or a later 1.x release. For Plumbline 1.0 on Hex,
+add this entry to `deps/0` in your project's `mix.exs`.
 
 ```elixir
-{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}
+{:plumbline, "~> 1.0.0", only: [:dev, :test], runtime: false}
 ```
+
+To try a local checkout before publication, replace `"~> 1.0.0"` with
+`path: "../plumbline"`.
 
 If the project already lists Credo, Doctor or Dialyxir, check each
 dependency's `:only` option. Mix rejects a dev-only declaration when
@@ -169,10 +167,8 @@ declare it separately in `.plumbline.exs`.
 [:jido, {:behavior, requirements: ["empty cart"]}]
 ```
 
-Jido suggests adding a [mutation target](#test-a-mutation) before reviewing
-survivors. Its goal is zero unreviewed survivors. A recorded `test_gap` or
-`proof_gap` counts as a review. If you also select `:mutation`, that check
-requires current evidence and zero open survivors for the selected targets.
+Select [mutation testing](#test-a-mutation) or [consumer evaluations](#test-a-consumer-task)
+explicitly. Neither is part of `:jido`. Their commands work without a declaration.
 Performance budgets and remote checks require explicit configuration.
 
 Other goals include clean Plumbline Credo checks, zero ExDNA duplicates,
@@ -533,6 +529,201 @@ Run `mix plumbline.climb --limit 1` to see the first finding. An invalid
 contract gives an unknown result with the test file and line number.
 For an intentional change, review the test diff with the implementation.
 
+## Review a question
+
+Select `[:jido_llm]` for 11 advisory goals or `[:jido, :jido_llm]`
+to include the local Jido checks. The default and `:jido` omit reviews.
+Select individual names in declaration order with
+`[llm: [targets: ["jido_accuracy", "jido_error_handling"]]]`.
+
+### Collect three reviews
+
+| Group | Questions |
+| --- | --- |
+| `jido_consumer` | Usability, discoverability, documentation, accuracy |
+| `jido_design` | Consistency, simplicity, architecture, maintainability |
+| `jido_correctness` | Unused code, error handling, test quality |
+
+Use the group name in the same command as a single question. For example,
+preview `mix plumbline.llm jido_consumer`. With permission, collect a fresh
+answer with `mix plumbline.llm jido_consumer --live NEW_DIR`. Replay with
+`mix plumbline.llm jido_consumer --replay NEW_DIR --agent`. Each group uses
+one session per trial. Each selected file appears once in that session.
+To opt into only one group, use `[llm: [targets: ["jido_consumer"]]]`.
+
+The answer contains a `reviews` object keyed by question name. Each member
+has its own summary, completion flag, findings and citations. Missing or
+invalid members leave their own goals unknown. An interrupted session
+cannot supply evidence. A change to the shared input makes all answers from
+that session stale. You can replay one question separately to update only
+that goal. Use the question name for decisions.
+
+### Select review sources
+
+Docs include the README and usage rules. The entry module is `lib/APP.ex`.
+Tests include available `test/APP_test.exs`, `test/plumbline/APP_test.exs`
+and `test/plumbline/api_test.exs`. Each question samples only these files
+unless you select others.
+
+| Question | Default input | Independent check |
+| --- | --- | --- |
+| `jido_usability` | Docs | Reproduce a first task in an offline test |
+| `jido_discoverability` | Docs, entry | Ask a new reader to locate the right function |
+| `jido_docs` | Docs, entry | Compare documented constraints with the implementation |
+| `jido_accuracy` | Docs, entry, tests | Assert an example's exact result |
+| `jido_consistency` | Entry, tests | Compare signatures and intended uses |
+| `jido_simplicity` | Entry, tests | Review the invariant each layer protects |
+| `jido_unused` | Entry | Check direct, dynamic and external callers |
+| `jido_architecture` | Entry, tests | Trace callers and review responsibility with owners |
+| `jido_error_handling` | Docs, entry, tests | Reproduce a failure and retry with corrected input |
+| `jido_test_quality` | Docs, entry, tests | Show that an assertion detects a known defect |
+| `jido_maintainability` | Docs, entry, tests | Review the edits needed for a concrete extension |
+
+For a package question, put plain text in
+`test/plumbline/evals/first_check/question.md`. For example, ask whether
+a new plugin author can measure two checks with one observation.
+Select it with `[:jido_llm, {:llm, targets: ["first_check"]}]`.
+Keep each question separate from executable tasks.
+
+Package questions use the available docs and entry module. To select
+other files for any question, put a literal list such as
+`["README.md", "lib/plumbline/plugin.ex"]` in its `context.json`.
+Existing `context.exs` lists still work. Use JSON to avoid Mix test file warnings.
+Plumbline reads this list without executing it. Select README, usage rules
+or Elixir, Markdown and Livebook files under `lib/` or `guides/`. You can
+also select `test/**/*_test.exs` and `checks/**/*.exs`. Plumbline excludes
+`test/plumbline/evals/`. Select up to eight files and 128 KiB per session,
+including the combined context of a group.
+Preview the exact text and check that you can share it before a session.
+
+1. Run `mix plumbline.llm --list` and `mix plumbline.llm jido_docs` offline.
+2. With permission, run `mix plumbline.llm jido_docs --live NEW_DIR --model sonnet --trials 1`.
+   These are the question defaults. Each answer uses a fresh tool-free
+   session through [Jido Harness](#test-a-consumer-task).
+3. Run `mix plumbline.llm jido_docs --replay NEW_DIR --agent`.
+   The reviewer returns JSON. Replay checks completion, summary, claim,
+   rationale, proposed verification and the cited file, line and quote.
+   It never executes review answers. Changed inputs or missing evidence
+   leave the goal unknown. A valid answer with `complete: false` also
+   leaves the goal unknown. Climb retains its cited findings. Replay rejects
+   truncated responses, malformed answers and incorrect citations.
+4. Read `mix plumbline.climb --agent`. A complete review with no open findings
+   meets its goal for the selected files. A finding is an advisory lead.
+   Verify it independently before editing. For possible unused code,
+   check the public API, dynamic calls and external consumers. A source
+   sample cannot establish that removal is safe.
+
+### Review individual findings
+
+Run `mix plumbline.climb --agent --limit 1`. The gap keeps its check
+`id`. Use `finding_id` for a decision. Inspect the source, claim and
+rationale. Treat `suggested_verification` as review data. Plumbline
+selects the `verify` command independently. A dependency graph shows
+direct references to a file. Check dynamic calls and external consumers
+separately.
+
+| Decision | Example |
+| --- | --- |
+| Reproduced the issue | `mix plumbline.llm jido_docs --confirm ID --reason "The example returned an error tuple"` |
+| Verified the fix for a confirmed issue | `mix plumbline.llm jido_docs --resolve ID --reason "The corrected example passes the test"` |
+| Found a false positive | `mix plumbline.llm jido_docs --dismiss ID --reason "The example passes the doctest"` |
+
+Unverified and confirmed findings remain open. Climb combines repeats
+before applying the limit. Required checks stay first. Among review goals,
+confirmed issues precede other findings and requests for more evidence.
+Climb combines requests for missing evidence by review. For a test or
+source inspection, use the local `verify` arguments. Add an assertion if
+the tests do not exercise the claim. For `verification: "human"` or
+`"evidence"`, the argument list is empty. Follow the review criteria or
+supply current evidence. Record the independent result in `--reason`.
+The full assessment keeps the evidence and
+decisions, including resolved and dismissed findings. The file
+`plumbline/findings.json` lives under `Mix.Project.manifest_path()`.
+Use the same Mix environment throughout. Clearing the manifest removes
+local decisions.
+
+After a fix changes the input, you can still resolve a confirmed issue
+with the verification result. The old review stays unknown. Other decisions
+require current evidence.
+A changed citation or new rationale requires another check. A missing
+report gives an unknown result. If a later reviewer omits an open finding,
+it remains open with `reported: false` until you decide it.
+
+## Test a consumer task
+
+Add `:llm` to read all package evaluations. Select specific targets with
+`[:jido, {:llm, targets: ["custom_plugin"]}]`. Each executable task has an advisory
+goal of 100% complete answers and zero failures per scenario. Missing,
+incomplete or stale results are unknown. Assessment and climb only read
+reports, including when you specify `--fresh`.
+
+Create a directory under `test/plumbline/evals/NAME/` with three files.
+
+- `task.txt` asks for a single fenced Elixir block.
+- `acceptance_test.exs` contains ordinary ExUnit tests with unique literal
+  names. Require `reference.ex` if present. It is absent for candidate runs.
+- `reference.ex` supplies the trusted solution for the package test suite.
+  Add its path to `test_ignore_filters` in `mix.exs`.
+
+See `test/plumbline/evals/custom_plugin/` in the Plumbline checkout.
+The explicit runner uses Jido Harness. For a consumer project, add its
+dependency to `deps/0` in the environments where you run the task.
+
+```elixir
+{:jido_harness,
+ github: "agentjido/jido_harness",
+ ref: "423107de0d804223c0c47ade217321df81fec779",
+ only: [:dev, :test], runtime: false}
+```
+
+Use the same Mix environment for scoring and assessment. Choose
+`MIX_ENV=test` if the acceptance tests need test support modules.
+
+1. Run `mix plumbline.llm --list` and `mix plumbline.llm NAME` to check the
+   reference offline.
+2. With permission, run `mix plumbline.llm NAME --live NEW_DIR`. This uses
+   Claude Code quota for 20 sessions. Each session receives the task and
+   README. Half also receive the usage rules. Tests and references stay local.
+3. Review the answers in the numbered JSON files. Replay only trusted code.
+   `mix plumbline.llm NAME --replay DIR` runs each answer and the hidden tests
+   in a fresh BEAM. The process has your file and network permissions.
+4. Inspect `mix plumbline --only llm --agent` after you enable the plugin.
+   Scores for matching prompts go under `Mix.Project.manifest_path()` in
+   `plumbline/llm/NAME.json`. Replays of older prompts are diagnostic only.
+
+To try another assignment, add `prompts/beginner.txt` under the target
+directory. Use `--prompt beginner` for both collection and replay. For
+example, run `mix plumbline.llm custom_plugin --prompt beginner --replay DIR`
+on reviewed answers for that variant. The report goes to
+`plumbline/llm/custom_plugin/beginner.json`. The plugin reads only the
+default report from trials that used `task.txt`.
+
+### Check a documentation change
+
+Save the JSON report for each set of reviewed answers. Score each set
+with the docs used to generate it. Keep the task and acceptance tests fixed.
+
+```sh
+mix plumbline.llm NAME --replay OLD_DIR --agent > before.json
+mix plumbline.llm NAME --diagnose before.json
+mix plumbline.llm NAME --replay NEW_DIR --agent > after.json
+mix plumbline.llm NAME --compare before.json after.json
+mix plumbline.llm NAME --validate other-before.json other-after.json --prompt beginner
+```
+
+Diagnosis links failures to the numbered replies. Comparison shows complete
+answers and scenario pass counts for each model and documentation context.
+Add `--agent` for all counts. Resolve incomplete runs or model changes first.
+The outcome uses only contexts where the documentation changed. Any decrease
+in a scenario or complete answer count in those contexts flags a regression.
+With five trials per condition, inspect individual answers before you decide.
+
+For validation, reserve a different task before you edit the docs. Collect
+and score both versions with the same `--prompt` option. Use fresh sessions
+for each version. Replaying old replies can check the scorer. It cannot
+measure whether the change helps new users. All three analysis commands
+read saved reports offline and leave the assessment unchanged.
+
 ## Test a mutation
 
 Run `mix plumbline.mutate measurement` in Plumbline to change one expression
@@ -684,8 +875,7 @@ A timeout needs a `timeout` review. Only `equivalent` closes a survivor
 for the required `:mutation` check. The score is informational.
 
 Add `:mutation` to require every configured target, or use
-`[:plumbline_default, {:mutation, targets: ["measurement"]}]`. The Jido
-standard recommends reviewing survivors. Run `mix plumbline.climb --agent
---limit 1` to inspect the first gap. Assessment and climb read saved
+`[:plumbline_default, {:mutation, targets: ["measurement"]}]`. Run
+`mix plumbline.climb --agent --limit 1` to inspect the first gap. Assessment and climb read saved
 evidence, even with `--fresh`. Rerun mutations explicitly after changes
 to code, tests, configuration or the toolchain.

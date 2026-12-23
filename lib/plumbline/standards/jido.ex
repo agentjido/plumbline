@@ -4,7 +4,7 @@ defmodule Plumbline.Standards.Jido do
   .plumbline.exs or raise the minimums with `[jido: [coverage: 95, docs: 100, specs: 100]]`.
   """
   alias Plumbline.{Check, Config}
-  alias Plumbline.Plugins.{Behavior, Examples, Inventory, Mutation}
+  alias Plumbline.Plugins.{Behavior, Examples, Inventory}
   alias Plumbline.Plugins.Mix.{Doctor, ExDNA, PlumblineCredo, Reach, Test}
 
   @doc "Build the local standard, including any declared scenarios and numbered lessons."
@@ -60,33 +60,20 @@ defmodule Plumbline.Standards.Jido do
   end
 
   defp advanced do
-    opts = Mutation.options!([])
-    targets = provided(Mutation, "mutation.targets", [min: 1], opts)
-
-    review =
-      provided(
-        Mutation,
-        "mutation.unreviewed",
-        [max: 0, requires: ["goals.mutation.targets"]],
-        opts
-      )
-
     [
       Config.bind(PlumblineCredo),
       Config.bind(ExDNA),
-      Inventory.checks(only: [:components, :load, :bench]),
-      [targets, inferred(review, "mutation.survivors")]
+      Inventory.checks(only: [:components, :load, :bench])
     ]
     |> Enum.concat()
     |> Enum.map(&goal/1)
   end
 
-  defp inferred(check), do: inferred(check, check.fact)
-  defp inferred(check, fact), do: put_in(check.metadata[:fallback_for], fact)
+  defp inferred(check), do: put_in(check.metadata[:fallback_for], check.fact)
 
-  defp provided(plugin, fact, rule, opts \\ []) do
+  defp provided(plugin, fact, rule) do
     check = Check.new!(:required, fact, rule)
-    %{check | metadata: %{provider: {plugin, opts}}}
+    %{check | metadata: %{provider: {plugin, []}}}
   end
 
   defp targets(checks, threshold) do

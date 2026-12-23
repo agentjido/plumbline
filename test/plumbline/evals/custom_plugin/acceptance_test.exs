@@ -3,9 +3,9 @@ defmodule Plumbline.Evals.CustomPlugin.AcceptanceTest do
   alias Plumbline.{Assessment, Project, Recommendation}
 
   # Only the local suite has a reference. The isolated grader loads the candidate.
-  @plugin (if File.regular?(Path.join(__DIR__, "trial_report.ex")) do
-             Code.require_file("trial_report.ex", __DIR__)
-             Plumbline.Evals.CustomPlugin.TrialReport
+  @plugin (if File.regular?(Path.join(__DIR__, "reference.ex")) do
+             Code.require_file("reference.ex", __DIR__)
+             Plumbline.Evals.CustomPlugin.Reference
            else
              TrialReport
            end)

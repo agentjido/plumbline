@@ -7,9 +7,19 @@ defmodule Plumbline.Evidence do
   @spec directory() :: Path.t()
   def directory, do: Path.join(Mix.Project.manifest_path(), "plumbline")
 
+  @doc "Locate review decisions for this project and Mix environment."
+  @spec findings() :: Path.t()
+  def findings, do: Path.join(directory(), "findings.json")
+
   @doc "Return the path of the latest explicit mutation run for a named target."
   @spec mutation(String.t()) :: Path.t()
   def mutation(name), do: Path.join([directory(), "mutations", "#{name}.json"])
+
+  @doc "Locate the latest scored trials for one consumer task."
+  @spec llm(String.t(), String.t() | nil) :: Path.t()
+  def llm(name, prompt \\ nil)
+  def llm(name, nil), do: Path.join([directory(), "llm", "#{name}.json"])
+  def llm(name, prompt), do: Path.join([directory(), "llm", name, "#{prompt}.json"])
 
   @doc """
   Return the full assessment before climb limits its recommendations.
@@ -69,8 +79,10 @@ defmodule Plumbline.Evidence do
     end
   end
 
-  defp valid_gap?(%{"id" => _, "next_step" => _, "verify" => [_ | _], "prompt" => prompt}),
-    do: is_binary(prompt) and prompt != ""
+  defp valid_gap?(%{"id" => _, "next_step" => _, "verify" => args, "prompt" => prompt} = gap) do
+    valid = match?([_ | _], args) or (args == [] and gap["verification"] in ["human", "evidence"])
+    valid and is_binary(prompt) and prompt != ""
+  end
 
   defp valid_gap?(_), do: false
 
@@ -83,7 +95,7 @@ defmodule Plumbline.Evidence do
 
       files = file_hashes(standard)
 
-      {5, context, standard, files}
+      {6, context, standard, files}
       |> :erlang.term_to_binary()
       |> :erlang.md5()
       |> Base.encode16()
@@ -138,8 +150,14 @@ defmodule Plumbline.Evidence do
           name <- Mutation.targets(opts),
           do: mutation(name)
 
+    evals =
+      for %{metadata: %{provider: {Plumbline.Plugins.LLM, opts}}} <- standard.checks,
+          do: llm(opts[:target])
+
+    evals = if evals == [], do: [], else: [findings() | evals]
+
     paths =
-      ~w(*.{ex,exs,md,livemd} mix.lock lean-toolchain {lib,src,config,test,features,priv,guides,docs,examples,bench}/**/*)
+      ~w(*.{ex,exs,md,livemd} mix.lock lean-toolchain {lib,src,config,test,features,priv,guides,docs,examples,bench,checks}/**/*)
       |> Enum.flat_map(&Path.wildcard(&1, match_dot: true))
 
     tests =
@@ -149,7 +167,7 @@ defmodule Plumbline.Evidence do
 
     pages = for [_, path, _] <- Inventory.links(), Inventory.page?(path), do: path
 
-    (paths ++ reports ++ pages ++ source_files() ++ tests)
+    (paths ++ reports ++ evals ++ pages ++ source_files() ++ tests)
     |> Enum.uniq()
     |> Enum.reject(&String.starts_with?(&1, "priv/plts/"))
     |> Enum.filter(&File.regular?/1)

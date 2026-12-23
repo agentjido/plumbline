@@ -208,6 +208,9 @@ defmodule Plumbline.APITest do
   public_api Mix.Tasks.Plumbline.Climb do
   end
 
+  public_api Mix.Tasks.Plumbline.Llm do
+  end
+
   public_api Mix.Tasks.Plumbline.Mutate do
   end
 

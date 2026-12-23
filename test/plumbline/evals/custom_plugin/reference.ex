@@ -1,4 +1,4 @@
-defmodule Plumbline.Evals.CustomPlugin.TrialReport do
+defmodule Plumbline.Evals.CustomPlugin.Reference do
   @moduledoc false
   @behaviour Plumbline.Plugin
   alias Plumbline.{Check, Plugin}

@@ -10,8 +10,9 @@ coverage passes and climb can still recommend tests for uncovered lines.
 
 ## Start with a coding agent
 
-After [installation](#install), give your agent this instruction in the
-project root.
+After [installation](#install), load the [Plumbline skill](skills/plumbline/SKILL.md)
+from `deps/plumbline/skills/plumbline/SKILL.md` in your agent, or give
+your agent this instruction in the project root.
 
 > Run `mix plumbline.climb --agent --limit 1`. If `passed` is true,
 > report any remaining goal and stop. Otherwise, read the first gap
@@ -25,13 +26,15 @@ with `Plumbline.assess/3` without running Mix.
 
 ## Install
 
-This README describes the **1.0 candidate**. To try it in a neighboring
-project, use Elixir 1.20 or a later 1.x release. Add this entry to
-`deps/0` in the project's `mix.exs`. Adjust the path to your checkout.
+Use Elixir 1.20 or a later 1.x release. For Plumbline 1.0 on Hex,
+add this entry to `deps/0` in your project's `mix.exs`.
 
 ```elixir
-{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}
+{:plumbline, "~> 1.0.0", only: [:dev, :test], runtime: false}
 ```
+
+To try a local checkout before publication, replace `"~> 1.0.0"` with
+`path: "../plumbline"`.
 
 ```sh
 mix deps.get
@@ -69,8 +72,8 @@ types in both public and hidden modules.
 
 Jido suggests a first behavior contract. Once you declare a contract,
 its tests must run and pass. Jido checks each Gherkin scenario and each
-numbered lesson in the same ExUnit run. Mutation targets and survivor
-reviews are goals. Only an explicit mutation command runs the mutations.
+numbered lesson in the same ExUnit run. Select `:mutation` and `:llm` separately
+to include saved evidence for those checks.
 
 Plumbline also forbids a direct dependency on Covenant and requires
 [scenario counts](guides/getting-started.md#share-test-evidence) in its
@@ -132,6 +135,16 @@ missing evidence before changing the implementation.
 | List available actions | `mix plumbline.climb` |
 | Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |
 | Repeat the assessment before listing actions | `mix plumbline.climb --fresh` |
+| Check the reference implementation without a model | `mix plumbline.llm custom_plugin` |
+| Preview a review question and its source files offline | `mix plumbline.llm jido_docs` |
+| Check citations in saved review answers | `mix plumbline.llm jido_docs --replay DIR` |
+| Confirm a reproduced finding | `mix plumbline.llm jido_docs --confirm ID --reason TEXT` |
+| Close a verified fix | `mix plumbline.llm jido_docs --resolve ID --reason TEXT` |
+| Dismiss a false positive | `mix plumbline.llm jido_docs --dismiss ID --reason "Example passes"` |
+| Score reviewed Elixir answers in separate BEAMs | `mix plumbline.llm custom_plugin --replay DIR` |
+| Find recurring failures in a replay report | `mix plumbline.llm custom_plugin --diagnose REPORT` |
+| Compare results by model and documentation | `mix plumbline.llm custom_plugin --compare BASE CANDIDATE` |
+| Check results for a held-out task | `mix plumbline.llm custom_plugin --validate BASE CANDIDATE --prompt beginner` |
 | Inspect the mutation candidates in this checkout | `mix plumbline.mutate measurement --list` |
 | Run the Measurement mutation tests | `mix plumbline.mutate measurement` |
 | Check one change without replacing the full report | `mix plumbline.mutate measurement --only m001` |
@@ -140,7 +153,7 @@ missing evidence before changing the implementation.
 [CI](guides/ci-and-locks.md) uses the exit status of `mix plumbline`.
 A pass returns 0. An unmet requirement or missing required evidence
 returns 1. Goals are advisory. A completed climb returns 0 in either case.
-Use `--help` or `-h` with any of the three commands for all options.
+Use `--help` or `-h` with each command for all options.
 
 ### Evidence and stale results
 
@@ -220,6 +233,30 @@ changes with 13 operators. The report lists the tests and requirements
 that detect each change. Review each surviving change. A rejected proof alone does not establish a defect.
 The optional `:mutation` check reads [saved results](guides/getting-started.md#test-a-mutation).
 Assessment and climb never start a mutation run.
+
+### Ask for a review
+
+Use `[:jido_llm]` for [11 advisory questions](guides/getting-started.md#review-a-question).
+Use `[:jido, :jido_llm]` to include local checks. Select individual questions
+with `[llm: [targets: ["jido_accuracy", "jido_test_quality"]]]`.
+Group the questions into three sessions with `jido_consumer`, `jido_design` and
+`jido_correctness`. Each group shares its sources and keeps a separate
+verdict for each question. Preview a group with `mix plumbline.llm jido_consumer`.
+Add a package
+question in `test/plumbline/evals/NAME/question.md` and select it with
+`[llm: [targets: ["NAME"]]]`. Only `--live` starts a model session.
+Plumbline [checks citations](guides/getting-started.md#review-a-question)
+in saved answers. A partial review stays unknown. Climb still shows
+its cited findings and puts confirmed issues first among reviews. Verify each
+claim and [record the decision](guides/getting-started.md#review-individual-findings)
+in the local Mix manifest.
+
+### Test the documentation with a consumer task
+
+The optional `:llm` plugin reads [saved trial results](guides/getting-started.md#test-a-consumer-task).
+Each complete implementation must pass all the acceptance tests. Only
+`mix plumbline.llm NAME --live NEW_DIR` calls a model. Review saved Elixir
+answers before replay. Each runs with your OS permissions in a fresh BEAM.
 
 ### Check optional tools
 
