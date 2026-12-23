@@ -61,10 +61,10 @@ defmodule Plumbline.LockBoundaryTest do
     end)
   end
 
-  # Show the child assertion on failure, in addition to the machine-readable events.
+  # The CLI formatter can put a progress dot at the start of a test event.
   defp run("mix", args, opts) do
     opts = Keyword.update!(opts, :env, &([{"MIX_BUILD_PATH", nil}, {"MIX_EXS", nil}] ++ &1))
-    {output, code} = System.cmd("mix", args ++ ["--formatter", "ExUnit.CLIFormatter"], opts)
+    {output, code} = System.cmd("mix", args, opts)
     assert code == 0, output
     {output, code}
   end

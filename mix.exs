@@ -62,7 +62,7 @@ defmodule Plumbline.MixProject do
       {:dialyxir, "~> 1.4", runtime: false},
       {:doctor, "~> 0.23.0", runtime: false},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
-      {:git_ops, "~> 2.12.4", only: :dev, runtime: false},
+      {:git_ops, "~> 2.13.0", only: :dev, runtime: false},
       # Exercise every supported Credo package during Plumbline development.
       {:credo_contrib, "~> 0.4.0", only: [:dev, :test], runtime: false},
       {:credo_naming, "~> 2.1.0", only: [:dev, :test], runtime: false},

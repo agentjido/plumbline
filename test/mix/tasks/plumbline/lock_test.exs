@@ -19,6 +19,35 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     :ok
   end
 
+  test "a trusted lock lists all lost protections without changing either file" do
+    api = String.duplicate("A", 64)
+    behavior = String.duplicate("B", 64)
+    base = "plumbline 1\nthrough tested\ncoverage 94\napi #{api}\nbehavior #{behavior}\n"
+    File.mkdir_p!(Path.dirname(@lock))
+    File.write!("base.lock", base)
+    System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
+    on_exit(fn -> System.delete_env("PLUMBLINE_BASE_LOCK") end)
+
+    candidate = "plumbline 1\nthrough tested\ncoverage 93\nbehavior #{api}\n"
+    File.write!(@lock, candidate)
+    error = assert_raise Mix.Error, &Plumbline.Lock.read/0
+    assert error.message =~ "Coverage floor fell from 94% to 93%"
+    assert error.message =~ "Missing api contract"
+    assert error.message =~ "Changed behavior contract"
+    assert File.read!(@lock) == candidate
+    assert File.read!("base.lock") == base
+
+    File.write!(@lock, @build)
+    error = assert_raise Mix.Error, &Plumbline.Lock.read/0
+    assert error.message =~ "Standard fell from Tested to Build"
+    assert error.message =~ "Missing coverage floor"
+    File.rm!(@lock)
+    assert_raise Mix.Error, ~r/Missing test\/plumbline\/standard.lock/, &Plumbline.Lock.read/0
+
+    File.write!(@lock, String.replace(base, "coverage 94", "coverage 95"))
+    assert %{floor: 95} = Plumbline.Lock.read()
+  end
+
   test "preview reads saved evidence and only an explicit write creates the lock" do
     EvidenceHelper.record([], 96.24)
     evidence = File.read!("cover/plumbline-run.json")

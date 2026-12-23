@@ -34,9 +34,9 @@ defmodule Plumbline.Lock do
     if path = System.get_env("PLUMBLINE_BASE_LOCK") do
       baseline = read!(path)
 
-      changes = changes(baseline, local[:policy] || %{})
+      changes = losses(local, baseline) ++ changes(baseline, local[:policy] || %{})
 
-      unless changes == [] and preserves?(local, baseline) do
+      if changes != [] do
         reason = "Restore the approved #{@path} (#{Standards.title(baseline.through)})."
         Mix.raise(Enum.join([reason | changes], "\n"))
       end
@@ -54,13 +54,29 @@ defmodule Plumbline.Lock do
     end
   end
 
-  defp preserves?(nil, _), do: false
+  defp losses(nil, _), do: ["Missing #{@path}"]
 
-  defp preserves?(local, baseline) do
-    Standards.covers?(local.through, baseline.through) and
-      (local.floor || 0) >= (baseline.floor || 0) and
-      Enum.all?([:api, :behavior], &(is_nil(baseline[&1]) or local[&1] == baseline[&1]))
+  defp losses(local, approved) do
+    standard =
+      unless Standards.covers?(local.through, approved.through) do
+        "Standard fell from #{Standards.title(approved.through)} to #{Standards.title(local.through)}"
+      end
+
+    contracts =
+      for key <- [:api, :behavior], approved[key] != nil, local[key] != approved[key] do
+        if local[key], do: "Changed #{key} contract", else: "Missing #{key} contract"
+      end
+
+    Enum.reject([standard, floor_loss(local.floor, approved.floor) | contracts], &is_nil/1)
   end
+
+  defp floor_loss(_, nil), do: nil
+  defp floor_loss(nil, _), do: "Missing coverage floor"
+
+  defp floor_loss(value, limit) when value < limit,
+    do: "Coverage floor fell from #{limit}% to #{value}%"
+
+  defp floor_loss(_, _), do: nil
 
   @doc "Identify the required checks and proof files at a proposed or protected step."
   @spec policy(Plan.t(), atom() | nil) :: policy()
