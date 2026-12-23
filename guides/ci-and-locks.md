@@ -1,75 +1,53 @@
-# Enforce a standard in CI
+# Run Plumbline in CI
 
-Without a lock, CI requires every enabled check. With a lock, CI enforces
-the approved standard and independent checks. Higher checks are advisory.
-
-## Run only required checks on pull requests
-
-Use `mix plumbline.ci --required` when CI also runs the test suite separately.
-This command reads the same lock and checks `PLUMBLINE_BASE_LOCK` when set.
-It runs every enabled check through the approved standard and every independent
-check, including API and behavior contracts. Without a lock it runs all checks.
-
-For example, a Readable lock skips coverage, Doctor and Dialyzer when these
-checks belong to higher standards. A Tested lock still requires coverage and
-enforces the locked floor. Keep separate CI checks for any higher standard
-tools that your project requires. If coverage is skipped, it cannot detect
-test failures.
-
-A partial run leaves the last full report unchanged. Run `mix plumbline.ci`
-on the default branch and before using `mix plumbline.climb` or proposing
-a lock. A full run refreshes the saved evidence.
-
-## Preview a lock
-
-Measure the checkout and preview the version 2 lock. The project must
-reach at least Build. If `Measured` shows `none`, run `mix plumbline.climb`
-and resolve the first gap. See [Getting started](getting-started.md).
+Use the same command locally and in CI. Commit `.plumbline.exs` to share
+the checks and thresholds. If the file is absent, Plumbline uses the
+[application default](getting-started.md#select-checks).
 
 ```sh
-mix plumbline.ci
-mix plumbline.lock
+mix deps.get --check-locked
+mix plumbline
 ```
 
-The proposed `test/plumbline/standard.lock` starts with `plumbline 2`.
-Check the standard, coverage floor, checks, obligation IDs and file digests.
-The preview writes no files.
+The first command checks the Mix dependency versions in `mix.lock`.
+The second runs the selected checks, prints the full assessment and exits
+according to `Plumbline.Assessment.passed?/1`.
 
-## Approve a lock
+| Result | Exit status |
+| --- | ---: |
+| All requirements pass | 0 |
+| Only goals are unmet or unknown | 0 |
+| A required check has unresolved drift | 1 |
+| A required check lacks evidence | 1 |
 
-Write the proposal only with maintainer authority.
+An active exception can excuse known drift. It cannot excuse missing
+evidence. The summary counts every check, including goals. Use the verdict
+to decide whether the job passes.
+
+## Read the result
+
+`mix plumbline --agent` writes one JSON report with the same exit status.
+Compile the project before capturing stdout so Mix build messages stay
+outside the report. To preserve the report on failure, redirect stdout.
 
 ```sh
-mix plumbline.lock --write
+mix compile --warnings-as-errors
+mix plumbline --agent > plumbline.json
 ```
 
-The file takes effect locally at once. A maintainer reviews the diff in Git
-and approves the merge.
+`mix plumbline.climb --agent --limit 1` lists the first available repair
+and keeps all measurements. It reuses a matching local assessment or runs
+the checks again. Use `--fresh` to force another run. GitHub observations
+and custom providers always require a new assessment. A completed climb
+exits 0 even if the report has `"passed": false`.
 
-## Compare with a trusted base
+Use `mix plumbline --only credo` for [focused verification](getting-started.md#verify-a-repair).
+The exit status covers the selection and its prerequisites. CI uses the
+full command to enforce all requirements.
 
-Once the base has a lock, fetch the approved revision. Set `BASE_SHA` to
-its commit ID. Keep the trusted copy outside the checkout.
+## Check this repository
 
-```sh
-set -eu
-base=$(mktemp)
-git show "${BASE_SHA}:test/plumbline/standard.lock" > "$base"
-PLUMBLINE_BASE_LOCK="$base" mix plumbline.ci
-```
-
-A missing or invalid base file fails the check. The local lock must retain
-the approved digests and meet the approved standard and coverage floor.
-
-## Act on changed results
-
-`mix plumbline.ci` exits 0 on success and 1 on failure. Read the details.
-
-```sh
-mix plumbline --report
-mix plumbline.climb
-```
-
-Fix a regression in the code. For a changed `api` or `behavior` contract,
-restore the approved files or request review. Never regenerate tests to pass
-CI. When the measured standard rises, preview a stronger lock for review.
+Plumbline uses the [Jido standard](getting-started.md#use-the-jido-standard).
+Its tests need Lean and Lake before Mix compiles Lynx. Install the version
+in `lean-toolchain`. The CI and release workflows run `mix plumbline`
+and build documentation with warnings treated as errors.

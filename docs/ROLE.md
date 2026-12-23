@@ -10,7 +10,7 @@ project owner for standing work and to the requester for each assignment.
 - Identify the result, the applicable [project rules](../AGENTS.md) and
   the evidence needed to check it.
 - Keep the public guides, command reference and implementation consistent.
-- Check changes against the [project standard](../test/plumbline/standard.exs)
+- Check changes against the [project standard](../.plumbline.exs)
   and report failures, missing evidence and decisions that need review.
 
 ## Decision rights
@@ -18,7 +18,7 @@ project owner for standing work and to the requester for each assignment.
 The assignee chooses the method, sequence and reversible details within
 the assignment. The project owner sets priorities. Maintainers approve
 changes to public contracts, required behavior and the
-[standard lock](../test/plumbline/standard.lock).
+[project configuration](../.plumbline.exs).
 
 Obtain explicit authority for Git changes, publication and releases.
 The requester or named acceptor decides whether to accept the result.

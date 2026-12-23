@@ -1,52 +1,36 @@
 # Plumbline
 
-Give your coding agent a quality standard for your Elixir package.
-Plumbline shows where you are on the quality ladder and what to fix next.
-You decide which gains CI must protect.
+Plumbline checks an Elixir project against a standard you choose. Run
+`mix plumbline` locally and in CI. Run `mix plumbline.climb` to see what
+to fix next and how to verify the change.
+
+CI enforces **requirements**. **Goals** are advisory. For example, the
+Jido standard requires 90% line coverage and sets a goal of 95%. At 92%,
+coverage passes and climb can still recommend tests for uncovered lines.
 
 ## Start with a coding agent
 
-Paste this into Claude Code, Codex, or another coding agent in your project.
+After [installation](#install), give your agent this instruction in the
+project root.
 
-> Install Plumbline for dev and test. Run `mix plumbline.init` and interview me.
-> Ask one question at a time. Offer a plan or one repair
-> with tests. Wait for my choice. Leave the quality lock to me.
+> Run `mix plumbline.climb --agent --limit 1`. If `passed` is true,
+> report any remaining goal and stop. Otherwise, read the first gap
+> and its evidence. Use its `prompt` to fix the cause. Preserve the
+> standard and existing assertions. Run the command in `verify`, then
+> run `mix plumbline`. Report what changed and what still fails.
 
-The agent asks about your priorities, your coverage target when applicable,
-and whether you want a plan or one verified repair. No agent skill is required.
-
-The [interview task](guides/getting-started.md#interview) gives the agent
-questions based on local results. It does not run tests or edit files.
-
-## The quality ladder
-
-Start at Build. Each level requires all the checks below it.
-
-```text
-5  Type checked   Dialyzer passes with no unused filters
-4  Documented     Complete docs, specs and struct types
-3  Tested         Tests pass and line coverage meets your target
-2  Readable       Strict Credo and Plumbline rules pass        ← Measured
-1  Build          Clean build, formatting and dependencies     ← Protected
-```
-
-**Measured** is the highest level your code meets today.
-**Protected** is the minimum level you have locked for CI.
-
-In this example, the package reached **Readable**. If a change breaks a
-Credo rule, the package drops to **Build**. CI can still pass. Lock **Readable**
-to make that regression fail CI.
-
-You can also pass a higher check early. A package with 95% coverage and
-a failing Credo check stays at Build until it meets Readable.
+Plumbline supplies the prompt and command arguments. The agent makes the
+change. You can also [assess facts you already have](guides/overview.md#assess-supplied-facts)
+with `Plumbline.assess/3` without running Mix.
 
 ## Install
 
-For manual setup, use Elixir 1.20 or a later 1.x release. Add this dependency
-to `deps/0` in `mix.exs`.
+This README describes the **1.0 candidate**. To try it in a neighboring
+project, use Elixir 1.20 or a later 1.x release. Add this entry to
+`deps/0` in the project's `mix.exs`. Adjust the path to your checkout.
 
 ```elixir
-{:plumbline, "~> 0.9.0", only: [:dev, :test], runtime: false}
+{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}
 ```
 
 ```sh
@@ -55,480 +39,245 @@ mix compile
 mix plumbline
 ```
 
-## Inspect the gaps
+For the published 0.9 package, use the [0.9 documentation](https://hexdocs.pm/plumbline/0.9.0/).
+To adopt this checkout, follow the [migration guide](guides/overview.md#migrate-from-the-09-project-api).
 
-Run `mix plumbline.climb --limit 1` to see the first repair.
-For example, a package with 43 of 50 lines covered might show this result.
+To work on Plumbline itself, follow the [contributor setup](AGENTS.md#set-up-the-test-environment).
+The project's own law tests use Lean and Lake. A consumer can use the
+standard checks without installing either tool.
 
-```text
-Protected  Build
-Measured   Readable · 86.0% coverage
-Available  Readable · mix plumbline.lock
+## Override defaults
 
-Next repairs (1 of 1)
-  1. Tested · Raise coverage from 86.0% to at least 90%.
-```
-
-**Available** shows a stronger level you can lock now. You can protect
-Readable while you work toward Tested. The default coverage target is 90%.
-
-Ask your agent to run `mix plumbline --only coverage`, find an untested
-branch and add a test for the behavior you expect. In this example,
-covering two more lines brings the package to 45 of 50, or 90%.
-Run `mix plumbline.ci` again to verify the result.
-
-## Add a business rule to the climb
-
-Write the rule in `test/plumbline/behavior/subscription.feature`.
-Use a stable ID for the requirement and another ID for each scenario.
-
-```gherkin
-@obligation:BR-001
-Feature: An expired account cannot claim new work
-
-  @scenario:prevent-new-claims
-  Scenario: Prevent a new claim
-    Given the subscription has expired
-    And a signal is available
-    When an agent requests a claim
-    Then the service rejects the request
-    And the signal stays available
-```
-
-Run `mix plumbline.ci`, then `mix plumbline.climb`. If the test is missing,
-the repair identifies `BR-001/prevent-new-claims`. Bind the complete
-scenario to an ExUnit test in `test/plumbline/behavior/subscription_test.exs`.
-This example assumes the application provides `Subscription.claim/2`.
+With no configuration, Plumbline compiles with warnings as errors, checks
+formatting and runs ExUnit. To use the Jido standard,
+put this list in `.plumbline.exs` at the project root.
 
 ```elixir
-defmodule SubscriptionTest do
-  use ExUnit.Case
-
-  @tag obligation: "BR-001", scenario: "prevent-new-claims"
-  test "an expired account cannot claim available work" do
-    assert {:denied, :available} = Subscription.claim(:expired, :available)
-  end
-end
+[:jido]
 ```
 
-Run the scenarios from Mix. Plumbline reads the feature in Elixir. ExUnit
-runs each tagged test. You need no extra dependency or step definitions.
+[Jido](guides/getting-started.md#use-the-jido-standard) adds coverage,
+Credo, Dialyzer, dependency checks, documentation and public API contracts.
+It requires a `usage-rules.md` file with a title and a populated section.
+Include that file in the package file list in `mix.exs`. To raise the
+minimum coverage, use `[jido: [coverage: 95]]`.
 
-```sh
-mix plumbline.behavior
-mix plumbline.behavior --feature subscription
-mix plumbline.behavior --scenario prevent-new-claims --agent
+Coverage excludes modules compiled from `test/support/` and honors the
+project's `test_coverage[:ignore_modules]`. Doctor checks documentation on
+public modules and their public functions. It checks typespecs and struct
+types in both public and hidden modules.
+
+Jido suggests a first behavior contract. Once you declare a contract,
+its tests must run and pass. Jido checks each Gherkin scenario and each
+numbered lesson in the same ExUnit run. Mutation targets and survivor
+reviews are goals. Only an explicit mutation command runs the mutations.
+
+Plumbline also forbids a direct dependency on Covenant and requires
+[scenario counts](guides/getting-started.md#share-test-evidence) in its
+measurement tests. These two rules are local to this repository.
+
+A trusted `.plumbline.exs` file returns a nonempty list. It replaces the
+application default. If the file is absent, you can set
+`config :plumbline, default: :jido` in `config/config.exs`.
+The literal `:plumbline_default` always expands to `[:compile, :format, :test]`.
+
+<a id="run-six-independent-steps"></a>
+
+### Combine checks
+
+To keep the three default checks and add three documentation checks, use
+this list instead of `[:jido]`.
+
+```elixir
+[
+  :plumbline_default,
+  {:doctor, only: [:specs]},
+  {:package_rules, only: [:guides]},
+  {:inventory, only: [:usage_rules]}
+]
 ```
 
-Run `mix plumbline.ci` again to update the climb. Use
-`mix plumbline --report` to see the results at any quality level.
-An agent can read the next case and its focused command with
-`mix plumbline.climb --agent --limit 1`. This also works with named
-cases in `standard.exs`. Add `@covers:ID` only if reviewers need a
-Given/When/Then description. ExUnit supplies the assertions in both cases.
-Plumbline uses this format for its own proofs. Try
-`mix plumbline.behavior --feature proofs` in this repository.
-See [Gherkin features](guides/contracts.md#gherkin-features) for the syntax
-and approval rules.
+You can also name groups, for example `[build: [:compile, :format], suite: [:test]]`.
+A reusable standard is a module whose `checks/1` returns a list.
+See [individual checks and reusable standards](guides/getting-started.md#select-individual-checks).
 
-### Keep a change within scope
+Put each prerequisite before the check that needs it. Plumbline rejects a
+missing or misplaced prerequisite before it runs a command. If a prerequisite
+fails or has no usable evidence, Plumbline skips the dependent check and
+continues with independent checks.
 
-Use a [product boundary](guides/contracts.md#product-boundaries) when a
-passing feature could still do harm. Give a `must_not` requirement a reason
-and a named test. Use an `Exclusion` for work the product leaves to its host.
-Both stay visible in `mix plumbline.climb --agent --limit 1` after CI passes.
-An exclusion needs human judgment even if its dependency check is clear.
+## Inspect the gaps
 
-## Protect an improvement
+Run `mix plumbline.climb --limit 1` for the first available action.
+Climb lists requirements before goals and keeps declaration order in
+each group. It waits for unmet prerequisites and combines repeated
+recommendations before applying the limit.
 
-Preview the minimum you want. Write the lock only when you approve it.
+With Jido, 43 covered lines out of 50 give 86% coverage. To reach 90%,
+you need to cover two more lines. Climb points to uncovered ranges.
+After adding tests, run `mix plumbline --only coverage` to check the result.
 
-```sh
-mix plumbline.lock --through readable
-mix plumbline.lock --through readable --write
-```
-
-Review `test/plumbline/standard.lock` in Git. It takes effect locally
-as soon as you write it. [Set up CI](guides/ci-and-locks.md) to run
-`mix plumbline.ci` and compare the proposed lock with the approved version.
-
-Without a lock, CI requires every enabled check. With a lock, higher
-ladder checks are advisory. Independent checks, such as public API and
-behavior contracts, remain required at every level. A failing test during
-coverage blocks CI even if the coverage target is advisory.
-
-`mix plumbline.climb` shows the saved CI verdict and puts required repairs
-before work on higher levels. For Credo, it shows up to five files by
-default, with a rule, location and count for each. Use `--limit N` to
-change the batch size.
-
-[Getting started](guides/getting-started.md) · [Compare agent changes](guides/tune.md) ·
-[Protect contracts](guides/contracts.md) · [CI and locks](guides/ci-and-locks.md)
+In JSON, `checks` contains the measurements and evidence. Each entry in
+`gaps` includes a short `next_step`, an agent `prompt` and a `verify`
+argument list. A check can be `met`, `drift` or `unknown`. Investigate
+missing evidence before changing the implementation.
 
 ## Current command reference
 
-| Goal | Command |
+| Task | Command |
 | --- | --- |
-| Start an agent interview | `mix plumbline.init` |
-| Measure the package | `mix plumbline` |
-| Read the last assessment | `mix plumbline --report` |
-| List up to five repairs | `mix plumbline.climb` |
-| Read one repair as JSON | `mix plumbline.climb --agent --limit 1` |
-| Challenge a passing feature | `mix plumbline.challenge BR-001 --module Subscription` |
-| Measure all checks and enforce the required standard | `mix plumbline.ci` |
-| Skip advisory checks when CI runs tests separately | [`mix plumbline.ci --required`](guides/ci-and-locks.md#run-only-required-checks-on-pull-requests) |
-| Preview the highest level you can protect | `mix plumbline.lock` |
+| Run the full standard locally or in CI | `mix plumbline` |
+| Get the assessment as JSON | `mix plumbline --agent` |
+| Verify a configured check and its prerequisites | `mix plumbline --only credo` |
+| List available actions | `mix plumbline.climb` |
+| Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |
+| Repeat the assessment before listing actions | `mix plumbline.climb --fresh` |
+| Inspect the mutation candidates in this checkout | `mix plumbline.mutate measurement --list` |
+| Run the Measurement mutation tests | `mix plumbline.mutate measurement` |
+| Check one change without replacing the full report | `mix plumbline.mutate measurement --only m001` |
+| Save verified groups and export test credit | `mix plumbline.mutate measurement --checkpoint --out tmp/measurement.json` |
 
-<details>
-<summary>Checks, settings and plugins</summary>
-
-### Quality steps
-
-Build requires compilation without warnings, correct formatting, no unused
-lock entries and no compile-connected cycles. See the [quality ladder](docs/quality-ladder.md)
-for the checks at each level.
-
-### Credo rules
-
-Readable uses `mix credo --strict` with your project rules and a separate
-[Plumbline rule set](docs/credo.md). Its default file limit is 1,500 lines.
-Files with a first-line `# @generated` header are exempt from that limit.
-
-### Override defaults
-
-Set your coverage target in `.plumbline.exs` in the project root.
-
-```elixir
-[coverage: [threshold: 95]]
-```
-
-A lower setting cannot reduce an approved minimum.
+[CI](guides/ci-and-locks.md) uses the exit status of `mix plumbline`.
+A pass returns 0. An unmet requirement or missing required evidence
+returns 1. Goals are advisory. A completed climb returns 0 in either case.
+Use `--help` or `-h` with any of the three commands for all options.
 
 ### Evidence and stale results
 
-If the code or settings change, run `mix plumbline.ci` again before using
-`climb` or previewing a lock. See [assessment details](docs/reference/assessment.md).
+A full assessment saves its report under `Mix.Project.manifest_path()`
+in `plumbline/assessment.json`. Climb reuses a matching local report.
+If the report is missing or stale, climb runs the checks. Use `--fresh`
+after a tool or environment change.
+
+Both commands accept `--only` with a configured check ID, unique suffix
+or built-in plugin name. A focused run collects fresh evidence and leaves
+the full report unchanged. Run `mix plumbline` after a repair to check
+the whole project. For example, a passing scenario alone cannot establish
+that the full test suite passed.
+
+## Check contracts and tests
 
 ### Capture a public API
 
-Run `mix plumbline.api.generate MyPackage` for one public module.
-[Review the generated declarations](guides/contracts.md#protect-a-public-api)
-before you protect them.
-
-### Define required behavior
-
-[Declare a requirement](guides/contracts.md#declare-a-requirement) and tag
-the ExUnit tests that prove it. Plumbline also reads [Covenant declarations](guides/contracts.md#migrate-from-covenant).
-
-### Defect detection
-
-After CI passes, use `mix plumbline.climb --agent --limit 1` to read
-`proof_strength`. A passing test can miss a change to the implementation.
-Run the challenge listed for the obligation. For a standalone feature,
-choose the module that the test calls.
-
-```sh
-mix plumbline.challenge BR-001 --module Subscription
-mix plumbline.climb --agent --limit 1
-```
-
-A surviving change can give the challenge exit code 1. Read the climb
-even then. It shows the missed change and the proof to review. After a
-test edit, repeat CI and the challenge. [Compare the same changes](guides/contracts.md#improve-a-passing-proof).
-The challenge is advisory. CI and the climb never start it.
-
-For a long list of survivors, read `proof_strength[].triage`. Start with
-functions the proofs called. Repeat the challenge with
-`--control test/subscription_test.exs` to check which changes other tests
-detect. Those tests earn no credit for the feature. [Stop for review](guides/contracts.md#decide-when-to-stop)
-when you cannot show a broken promise without adding a new rule.
-
-For example, a delivery test passed at $60. It missed a change that
-charged a fee at the $50 cutoff. Here is part of the output from
-`mix plumbline.climb --limit 1` in the [delivery trial](guides/contracts.md#improve-a-passing-proof).
-
-```text
-CI         PASS
-
-Next repairs (1 of 5)
-  1. Advisory · order.I2/fee missed m003 at lib/delivery.ex:2:34 (`>=` → `>`). Check supported input forms for the same promised result. …
-
-Proof strength (advisory)
-  order.I1 · module · Returns · 5 killed, 0 survived, 0 timed out, 0 invalid
-    order.I1/deadline · 5 detected · 5 unique
-  order.I2 · module · Delivery · 5 killed, 5 survived, 0 timed out, 0 invalid
-    order.I2/fee · 5 detected · 5 unique
-    Open survivors by function · 5 called, 0 uncalled, 0 unknown · other tests unmeasured
-```
-
-The agent added checks at $49 and $50. The same challenge then showed
-this result.
-
-```text
-  order.I2 · module · Delivery · 10 killed, 0 survived, 0 timed out, 0 invalid
-    order.I2/fee · 10 detected · 10 unique
-```
-
-If the original test is protected, [add a separate test](guides/contracts.md#strengthen-a-protected-case)
-with the same case ID. Keep the approved test and the lock intact.
-
-### Check optional tools
-
-A direct dependency activates its matching key in the current Mix environment.
-Set that key to `false` to disable it or `true` to require it even if the
-dependency is removed. See [how to override defaults](#override-defaults).
-
-- **ExUnit and StreamData** run through `:coverage`. StreamData properties
-  count as tests. Installing StreamData alone does not require any properties.
-- **Benchee** can supply measurements to a `:bench` test under `:performance`.
-  The test must assert the limit. A separate `:load` test is required.
-- **ExCoveralls** can export reports for other tools. Native Mix supplies
-  the single coverage result for the ladder.
-
-### Run six independent steps
-
-After the five cumulative standards, Plumbline reports six independent
-results. Each enabled step must pass. Add this selection to `.plumbline.exs`
-to select the same six steps as Tune. Replace the module names and obligation IDs for
-another project.
-
-```elixir
-[
-  package_rules: true,
-  api: [enabled: true, required: ["Tune", "Tune.Program"]],
-  examples: true,
-  usage_rules: true,
-  components: [enabled: true, required: ["Tune", "Tune.Program"]],
-  obligations: [enabled: true, required: ["tune.replay.I1", "tune.program.I1"]],
-  performance: true
-]
-```
-
-```console
-$ mix plumbline --only examples
-examples pass · 58 tests
-$ mix plumbline --only examples --agent
-{"findings":[],"hint":null,"status":"pass","step":"examples","tests":58}
-```
-
-Run `mix plumbline.ci` for a new assessment. Use `mix plumbline --report --agent`
-to read the matching report as JSON. Use `--only` with one of the six names
-above to run that check now, even if it is off in CI. A focused run leaves
-the full report unchanged. See the [pass criteria](docs/quality-ladder.md#independent-steps).
-
-### Add a project plugin
-
-Plumbline scans compiled direct dependencies for [`Plumbline.Plugin`](lib/plumbline/plugin.ex)
-once per plan. It reads BEAM attributes without starting applications.
-Installed plugins need no registration. To add a module from the project
-itself, compile it with `mix compile` in the same environment. Add one line
-to `.plumbline.exs` in the project root.
-
-```elixir
-[plugins: [MyRepo.Checks.DocLinks]]
-```
-
-To supply options, pair the module with a keyword list.
-
-```elixir
-[plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]]
-```
-
-For a development-only check, you can load the module directly from a
-file outside `lib/`. Include that file in the check's inputs.
-
-```elixir
-Code.require_file("checks/catalog.exs", __DIR__)
-[plugins: [MyRepo.Checks.Catalog]]
-```
-
-`plugins: []` adds nothing. The resolver keeps the catalog and discovery order,
-then adds new modules in declaration order. An explicit entry for a discovered
-module keeps its position and runs once. A top-level override wins for each
-option it supplies. For example, this selects only pages under `guides`.
-
-```elixir
-[
-  {MyRepo.Checks.DocLinks, [paths: ["guides/**/*.md"]]},
-  plugins: [{MyRepo.Checks.DocLinks, paths: ["docs/**/*.md"]}]
-]
-```
-
-The project must supply the plugin and Mix task. Plumbline does not install
-dependencies. Duplicate explicit entries, conflicting aliases, unavailable
-modules and invalid plans stop the run before the first check. See
-[`DocLinks`](#declare-inputs-and-results) for the implementation.
+Select `:public_api` to find changed declarations and public modules
+without contracts. Jido already includes this check. Write the reviewed
+declarations in an ExUnit test with `use Plumbline.APICase`.
+Use `internal` for a hidden module and `@deny` for forbidden exports,
+including functions with hidden documentation. See the
+[API example](guides/getting-started.md#review-the-public-api).
 
 ### Require a test suite
 
-Use `Plumbline.Plugins.TestSuite` when a set of tests must run on every
-change. Set a positive minimum for each file. Extra passes in one file
-cannot cover missing tests in another.
+One ExUnit run can supply the test result, line coverage, named suites,
+behavior contracts and executable examples. This example requires two
+passing tests tagged `:cart` and a test for the empty cart.
 
 ```elixir
 [
-  plugins: [
-    {Plumbline.Plugins.TestSuite,
-     minimum: %{
-       "test/replay/chat_test.exs" => 4,
-       "test/replay/tools_test.exs" => %{"auto" => 2, "strict" => 1}
-     },
-     include: ["replay"],
-     env: [{"FIXTURE_MODE", "replay"}, {"LIVE", nil}]}
-  ]
+  :plumbline_default,
+  {:test_suite, cart: [tag: :cart, min: 2]},
+  {:behavior, requirements: ["empty cart"]}
 ]
 ```
 
-The tools file must have two passes tagged `@tag scenario: "auto"` and
-one tagged `@tag scenario: "strict"`. Each test in that file needs a
-string scenario tag. More passes for one scenario cannot replace another.
-The result reports passed tests, files and required scenarios.
+Every selected test must pass. Skipped and excluded cases cannot satisfy
+the selection. Coverage, suites, behavior and executable examples all
+require `:test`. For example, `mix plumbline --only behavior` runs ExUnit
+once. A failure elsewhere in the suite blocks the behavior check. The
+test result retains the individual case outcomes.
 
-Use `include` only for tags that the project can run safely. The example
-assumes the project implements replay mode. Use nonsecret overrides in
-`env`. A `nil` value removes a variable from the child process.
+### Define required behavior
 
-Run `mix plumbline --only Plumbline.Plugins.TestSuite --agent` to inspect
-the totals. Every selected test must pass. A skipped or excluded test,
-duplicate ID, missing file, incomplete event stream or nonzero exit fails
-the step. Use [behavior contracts](guides/contracts.md) when you must also
-protect specific scenarios.
+If your project provides `Cart.total/1`, put these tests in
+`test/cart_test.exs`. Both count toward the cart selection. The first
+test also verifies the named requirement.
+
+```elixir
+defmodule CartTest do
+  use Plumbline.BehaviorCase, async: true
+  @moduletag :cart
+
+  requirement "empty cart" do
+    assert Cart.total([]) == 0
+  end
+
+  test "sum item prices" do
+    assert Cart.total([3, 4]) == 7
+  end
+end
+```
+
+For Gherkin, put a `.feature` file under `features/` or `test/`. Use the
+exact feature and scenario titles in the `scenario` test. Plumbline reads
+the steps as text. ExUnit runs the assertions. See
+[behavior contracts and examples](guides/getting-started.md#share-test-evidence).
+
+### Defect detection
+
+Run `mix plumbline.mutate measurement` in this checkout to compare ExUnit
+and Lynx results for one changed expression at a time. For a new target, set `sites: :auto` to find
+changes with 13 operators. The report lists the tests and requirements
+that detect each change. Review each surviving change. A rejected proof alone does not establish a defect.
+The optional `:mutation` check reads [saved results](guides/getting-started.md#test-a-mutation).
+Assessment and climb never start a mutation run.
+
+### Check optional tools
+
+- Select `:credo` for strict project rules or `:plumbline_credo` for the
+  [curated rules](docs/credo.md). Select both to run both sets.
+- Use `:inventory` to check for load tests and benchmarks. Use
+  `:performance` for [timings from explicit test runs](guides/getting-started.md#measure-load-tests-and-benchmarks).
+- Select `:github` or `:http` for [remote checks](guides/getting-started.md#read-remote-evidence).
+  The default and Jido standards use local checks. The GitHub plugin uses
+  `gh` for [read-only requests](guides/github.md).
+
+## Add a project plugin
+
+Select the module in `.plumbline.exs`. Plumbline runs each provider once
+for each set of options. Two providers cannot supply the same fact.
 
 ### Write a plugin
 
-Use one [`Plumbline.Plugin` behaviour](lib/plumbline/plugin.ex). Supply
-`check/0` for a simple command, or `plan/2` for a command with
-its own inputs, settings, environment or result handling. The resolver
-requires at least one of these callbacks. If both exist, it calls only
-`plan/2`. Keep planning, decoding and formatting free of side effects.
-
-The plan key sets the check ID. Two plugins can use the same Mix command.
-Run `mix plumbline --only MyRepo.Checks.DocLinks` with the configured
-module name. Plumbline uses the same command, environment and decoder as
-CI and leaves saved evidence unchanged. Add `--agent` for one JSON document
-on stdout. Child output goes to stderr. A failed check exits nonzero.
-
-Use the optional `focused(key, spec, agent?)` callback when a check needs
-its own diagnostics. It takes precedence over the planned command for a
-focused run. It must return `:ok` or raise on failure. The optional
-`progress/1` and `detail/1` callbacks provide display text. Checks in a
-cumulative standard can also implement `gap/3` and `summary/1`.
-
-### Return a simple command
-
-Existing `check/0` and `check/1` implementations continue to work. Return Mix
-arguments as strings and a short description. An optional `check/1` receives
-nonempty settings. The project supplies the command in this example.
+For a simple Mix command, implement [Plumbline.Plugin](lib/plumbline/plugin.ex).
+This example assumes the project has ExDoc. Save it in `checks/docs.exs`.
 
 ```elixir
-defmodule MyChecks.PublicAPI do
-  @moduledoc "Check the project's public exports."
+defmodule MyProject.Docs do
   @behaviour Plumbline.Plugin
+  alias Plumbline.{Check, Command}
 
   @impl true
-  def check, do: {~w(api.check --strict), "Check public exports"}
+  def check, do: Check.new!(:required, "docs", equals: 0)
+
+  @impl true
+  def command, do: Command.mix(~w(docs --warnings-as-errors))
 end
 ```
 
-An independent check keeps its module name as the ID, even if its command
-matches a built-in check. It remains required at every lock level. Use the
-module name in a top-level override such as `[{MyChecks.PublicAPI, false}]`.
-
-### Declare inputs and results
-
-The following plugin expects a project task named `mix docs.links`. The task
-accepts glob patterns, prints a line such as `Checked 4 files` and exits with
-a nonzero status for a broken link. Plumbline runs the task once. The optional
-decoder receives the captured output even when the task fails.
+Load the module and select it in `.plumbline.exs`.
 
 ```elixir
-defmodule MyRepo.Checks.DocLinks do
-  @moduledoc "Check local documentation with the project link checker."
-  @behaviour Plumbline.Plugin
-  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
-
-  @impl true
-  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()} | {:error, String.t()}
-  def plan(_context, opts) do
-    paths = Keyword.validate!(opts, paths: ["docs/**/*.md"])[:paths]
-
-    if is_list(paths) and paths != [] and Enum.all?(paths, &is_binary/1) do
-      {:ok,
-       %Spec{
-         args: ["docs.links" | paths],
-         description: "Check documentation links",
-         output: :capture,
-         inputs: Enum.map(paths, &{:glob, &1}),
-         settings: %{paths: paths}
-       }}
-    else
-      {:error, "Expected a nonempty list of path patterns."}
-    end
-  end
-
-  @impl true
-  @spec decode(Spec.t(), Execution.t()) :: {:ok, Observation.t()} | {:error, String.t()}
-  def decode(_spec, execution) do
-    case Regex.run(~r/^Checked (\d+) files$/m, execution.output) do
-      [_, count] ->
-        findings =
-          if execution.exit_code == 0,
-            do: [],
-            else: [%{message: "Broken link", repair: "Restore the missing link target."}]
-
-        {:ok, %Observation{metrics: %{files: String.to_integer(count)}, findings: findings}}
-
-      nil ->
-        {:error, "Missing file count from mix docs.links."}
-    end
-  end
-end
+Code.require_file("checks/docs.exs", __DIR__)
+[:plumbline_default, MyProject.Docs]
 ```
 
-- [`Context`](lib/plumbline/contract/context.ex) supplies the project root, Mix
-  environment, direct dependency names and project configuration.
-- Return `{:ok, spec}`, `{:disabled, reason}` or `{:error, reason}`. A disabled
-  automatic selection displays its reason. Explicitly requiring it makes a
-  disabled result a configuration error.
-- [`Spec`](lib/plumbline/contract/spec.ex) streams output by default. Use
-  `output: :capture` for parsing. Use `env: [{"MODE", "strict"}, {"DEBUG", nil}]`
-  to set or remove variables in the child. The check cannot choose its own
-  ID or standard.
-- Use `inputs: :project` for the common files, or list additional inputs such
-  as `[{:path, "pages/a[1].md"}, {:glob, "docs/**/*.md"}, {:env, "MODE"}]`.
-  A path is literal. Changes to glob membership or file contents invalidate
-  saved results. The fingerprint includes the environment values. The report
-  does not store those values. Use `inputs: :unknown` for untracked inputs.
-- Set `result_file: {"MY_RESULT", :required}` or use `:optional`. The runner
-  passes a unique path in the named variable, reads the contents and removes
-  the file after the run. [`Execution`](lib/plumbline/contract/execution.ex)
-  contains the exit code, captured output and file contents when present.
-- [`Observation`](lib/plumbline/contract/observation.ex) accepts numeric metrics
-  and findings. Each finding needs a message. It can include a rule, file,
-  line and repair. Keep sensitive values out of findings. A decoder cannot
-  clear a process failure. An invalid observation, missing required file or
-  decoder error fails the check.
+Use `observe/2` when one read supplies several facts. Use `recommend/1`
+to suggest a next step and `prompt/1` to give the agent specific guidance.
+Omit either callback to use its default. See [verification and prompts](guides/getting-started.md#verify-a-repair).
 
-To extend an existing command, add `plan/2` to the same module. Return a
-`Spec` and move option validation into `plan/2`. Add `decode/2` only when the
-exit code alone cannot describe the result.
+## Components
 
-### Add project rules
+| Component | Owner | Responsibility |
+| --- | --- | --- |
+| [Core](guides/overview.md) | Mike Hostetler | Assess facts and order gaps. |
+| [Project and CLI](guides/getting-started.md) | Mike Hostetler | Select checks, collect evidence and report results. |
+| [Contracts](guides/contracts.md) | Mike Hostetler | Compare declarations with the public API and test results. |
+| [GitHub](guides/github.md) | Mike Hostetler | Read repository settings. |
 
-Run `mix compile` first for project rules. Add compiled Credo check modules to the `plumbline_credo` step in
-`.plumbline.exs`. The plugin removes duplicates and validates each selected rule.
-
-```elixir
-[plumbline_credo: [rules: [Credo.Check.Warning.IoInspect]]]
-```
-
-A separate plugin that calls `mix credo` keeps its own ID. To add a rule
-to Plumbline itself, use the [local rule procedure](docs/credo.md#add-a-local-rule).
-
-</details>
+## Credits and license
 
 The mutation operators and parts of the runner are adapted from
 [Covenant 0.2.0](https://github.com/tools4imps/covenant/tree/82daa2369fe16b8fddfa7cb721839599cacd0543).
 See the [MIT notice](LICENSES/Covenant-MIT.txt) for attribution and terms.
 
-[Contributor docs](docs/README.md) · [License](LICENSE)
+[Contributor instructions](AGENTS.md) · [Contributor docs](docs/README.md) · [License](LICENSE)

@@ -16,13 +16,15 @@ permissions:
 
 jobs:
   ci:
-    uses: agentjido/github-actions/.github/workflows/jido-ci.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c # v5
+    # Use the same quality jobs as Jido CI. Lynx needs Lake before test compilation.
+    uses: agentjido/github-actions/.github/workflows/elixir-quality.yml@6d63e9fe5a4f62f44fa9596b8171876bc5e3745b
     with:
-      quality_otp_version: "29"
-      quality_elixir_version: "1.20.5"
-      test_matrix: '[{"otp":"29","elixir":"1.20.5"}]'
+      workflow_platform_repository: agentjido/github-actions
+      workflow_platform_ref: fa16d77ff51210b52c1c283e96875eb9d5ca668c
+      otp_version: "29"
+      elixir_version: "1.20.5"
       changelog_guard_mode: no_unreleased
-      docs_command: mix plumbline.package_rules && mix docs --warnings-as-errors
+      docs_command: mix docs --warnings-as-errors
 
   standard:
     name: Plumbline standard
@@ -31,19 +33,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: "29"
           elixir-version: "1.20.5"
+      - run: bash .github/scripts/setup-lean.sh
       - run: mix deps.get --check-locked
-      - name: Check against the approved standard
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          git show "$BASE:test/plumbline/standard.lock" > "$RUNNER_TEMP/base.lock"
-          PLUMBLINE_BASE_LOCK="$RUNNER_TEMP/base.lock" mix plumbline.ci
+      - run: MIX_ENV=test mix compile --warnings-as-errors
+      - run: mix plumbline
 
   gate:
     name: CI gate

@@ -1,0 +1,105 @@
+defmodule Plumbline.Recommendation do
+  @moduledoc false
+  alias Plumbline.Assessment
+
+  @doc "Build ordered repair suggestions and verification commands for unmet checks."
+  @spec gaps(Assessment.t(), Plumbline.Standard.t(), String.t() | nil) :: [map()]
+  def gaps(assessment, standard, github) do
+    checks = Map.new(standard.checks, &{&1.id, &1})
+
+    assessment
+    |> Assessment.climb()
+    |> Enum.uniq_by(&action/1)
+    |> Enum.map(fn row ->
+      row = Map.put(row, :error, assessment.errors[row.fact])
+      selector = String.replace_prefix(row.id, standard.id <> ".", "")
+      verify = ["mix", "plumbline", "--only", selector]
+
+      verify =
+        if github && String.starts_with?(row.fact, "github."),
+          do: verify ++ ["--github", github],
+          else: verify
+
+      {plugin, _} = checks[row.id].metadata[:provider] || {nil, []}
+      {step, command} = advice(plugin, row, verify)
+      prompt = prompt(plugin, row, command)
+
+      fields = [:id, :fact, :status, :action, :actual, :target, :gap, :unit, :reason]
+
+      row
+      |> Map.take(if row.error, do: [:error | fields], else: fields)
+      |> Map.merge(%{next_step: step, verify: command, prompt: prompt})
+      |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
+    end)
+  end
+
+  # Keep the first available threshold for the same repair. Opposite bounds
+  # and distinct actions on a shared observation still need separate fixes.
+  defp action(%{action: :investigate} = row), do: {row.fact, :investigate}
+  defp action(%{target: %{min: _}} = row), do: {row.fact, row.action, :min}
+  defp action(%{target: %{max: _}} = row), do: {row.fact, row.action, :max}
+  defp action(row), do: {row.fact, row.action, row.target}
+
+  defp advice(plugin, row, verify) do
+    recommendation = if function_exported?(plugin, :recommend, 1), do: plugin.recommend(row)
+
+    case recommendation do
+      {step, command} -> {step, command}
+      step -> {step || default(row), verify}
+    end
+  end
+
+  defp prompt(plugin, row, verify) do
+    # Findings and next_step can contain text from an external command.
+    input = row |> Map.drop([:evidence, :error]) |> Map.put(:verify, verify)
+    custom = if function_exported?(plugin, :prompt, 1), do: plugin.prompt(input)
+    custom || default_prompt(input)
+  end
+
+  defp default_prompt(row) do
+    task =
+      case row do
+        %{status: :unknown} ->
+          "Investigate why #{row.id} has no usable evidence. Restore the measurement before changing behavior."
+
+        %{required: false} ->
+          "Review the findings for the advisory goal #{row.id} and make a focused improvement."
+
+        _ ->
+          "Inspect the findings for the required check #{row.id} and fix the cause of the failure."
+      end
+
+    "#{task} Keep the standard intact. Run `#{Enum.join(row.verify, " ")}` and report the result."
+  end
+
+  defp default(%{error: :timeout} = row),
+    do: "Retry the read of #{row.evidence[:source] || row.fact} after the timeout."
+
+  defp default(%{error: :launch_failed} = row),
+    do: "Check the executable for #{row.fact}. #{row.evidence[:output]}"
+
+  defp default(%{error: error} = row) when is_binary(error),
+    do: "Investigate #{row.fact}. #{error}"
+
+  defp default(%{status: :unknown} = row), do: "Investigate missing evidence for #{row.fact}."
+  defp default(%{evidence: %{findings: [first | _]}}), do: first
+
+  defp default(%{evidence: %{command: command}}),
+    do: "Review the output of #{Enum.join(command, " ")}."
+
+  defp default(row), do: "Review #{row.fact}."
+
+  @doc "Add the first reported source location to a repair suggestion."
+  @spec at(map(), String.t()) :: String.t() | nil
+  def at(%{status: :unknown}, _), do: nil
+
+  def at(row, step) do
+    output = row.evidence[:output] || ""
+    location = Regex.run(~r/[\w.\/-]+\.exs?:\d+(?::\d+)?\b/, output)
+
+    case location || Regex.run(~r/[\w.\/-]+\.exs?\b/, output) do
+      [file] -> "#{step} Start at #{file}."
+      nil -> step
+    end
+  end
+end

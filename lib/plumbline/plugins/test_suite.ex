@@ -1,128 +1,175 @@
 defmodule Plumbline.Plugins.TestSuite do
-  @moduledoc """
-  Require a minimum number of passing ExUnit tests in each selected file.
-  Every test in the selection must run and pass. The check uses the project's
-  exclusions unless the project explicitly includes a tag.
+  @moduledoc false
+  alias Plumbline.Check
+  alias Plumbline.Plugins.Mix.Test
 
-      [plugins: [{Plumbline.Plugins.TestSuite,
-        minimum: %{"test/replay_test.exs" => 3}, include: ["replay"]}]]
+  @doc "Build one test selection per name."
+  @spec checks(keyword()) :: [Plumbline.Check.t()]
+  def checks([]), do: raise(ArgumentError, "supply named test suites")
 
-  To require specific scenarios in one file, use a map of string
-  `@tag scenario: "name"` values to positive minimums in place of the
-  file count. Every selected test in that file needs a scenario tag.
+  def checks(opts) do
+    for {name, selection} <- opts do
+      fields =
+        Keyword.validate!(selection, [
+          :file,
+          :files,
+          :tag,
+          :scenario,
+          :scenarios,
+          :tags,
+          min: 1,
+          include: []
+        ])
 
-  Use literal file paths under test/. Supply nonsecret environment overrides
-  as a list of string pairs. A nil value clears a variable in the child.
-  """
+      tags = Map.new(fields[:tags] || [], fn {k, v} -> {to_string(k), v} end)
+      tags = if fields[:tag], do: Map.put(tags, to_string(fields[:tag]), true), else: tags
+      tags = if fields[:scenario], do: Map.put(tags, "scenario", fields[:scenario]), else: tags
+      files = files!(fields)
+      include = fields[:include]
 
-  @behaviour Plumbline.Plugin
-  alias Plumbline.Contract.{Context, Execution, Observation, Spec}
-  alias Plumbline.Plugins.TestEvidence
+      unless is_list(include) and Enum.all?(include, &valid_tag?/1),
+        do: raise(ArgumentError, "expected tag names in :include for #{name}")
 
-  @command ~w(test --seed 0 --formatter Plumbline.TestEvents.All)
-  @env [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}]
-
-  @impl true
-  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()} | {:error, String.t()}
-  def plan(_context, opts) do
-    options = Keyword.validate!(opts, minimum: %{}, include: [], env: [])
-    minimum = options[:minimum]
-    tags = options[:include]
-
-    cond do
-      not (is_map(minimum) and map_size(minimum) > 0 and Enum.all?(minimum, &valid_file?/1)) ->
-        {:error, "Supply test file paths and positive minimums per file or named scenario."}
-
-      not (is_list(tags) and Enum.all?(tags, &valid_tag?/1)) ->
-        {:error, "Supply include as a list of tag names."}
-
-      true ->
-        include = Enum.flat_map(tags, &["--include", &1])
-        files = Enum.sort(Map.keys(minimum))
-
-        {:ok,
-         %Spec{
-           args: @command ++ include ++ files,
-           env: @env ++ options[:env],
-           output: :capture,
-           settings: %{minimum: minimum},
-           description: "Require passing tests in each selected ExUnit file."
-         }}
+      selection = %{tags: tags, min: fields[:min], include: Enum.map(include, &to_string/1)}
+      selection = Map.merge(selection, files)
+      select("test_suite.#{name}", scenarios!(selection, fields))
     end
   end
 
-  defp valid_file?({path, target}) do
-    valid_target?(target) and is_binary(path) and
-      Regex.match?(~r/\Atest\/(?:[\w.-]+\/)*[\w.-]+_test\.exs\z/u, path) and
-      Path.expand(path) == Path.join(File.cwd!(), path)
-  end
+  defp scenarios!(selection, fields) do
+    case Keyword.fetch(fields, :scenarios) do
+      :error ->
+        selection
 
-  defp valid_target?(scenarios) when is_map(scenarios) do
-    map_size(scenarios) > 0 and
-      Enum.all?(scenarios, fn {id, n} -> valid_id?(id) and positive?(n) end)
-  end
+      {:ok, limits} ->
+        unless selection.tags == %{} and (selection[:file] || selection[:files]) != nil and
+                 is_map(limits) and map_size(limits) > 0 and Enum.all?(limits, &valid_limit?/1),
+               do:
+                 raise(
+                   ArgumentError,
+                   "use :scenarios with whole files and a map of names to positive minimums"
+                 )
 
-  defp valid_target?(n), do: positive?(n)
-  defp positive?(n), do: is_integer(n) and n > 0
-  defp valid_id?(id), do: is_binary(id) and id != "" and String.trim(id) == id
-
-  defp valid_tag?(tag), do: is_binary(tag) and Regex.match?(~r/\A[a-zA-Z_]\w*\z/, tag)
-
-  @impl true
-  @spec decode(Spec.t(), Execution.t()) :: {:ok, Observation.t()} | {:error, String.t()}
-  def decode(%{settings: %{minimum: minimum}}, %{output: output, exit_code: code}) do
-    with {:ok, rows} <- TestEvidence.events(output, code) do
-      verify(rows, minimum)
+        Map.put(selection, :scenarios, limits)
     end
   end
 
-  defp verify(rows, minimum) do
-    errors =
-      for row <- rows, issue = problem(row, minimum[row["file"]]) do
-        "#{row["file"]}:#{row["line"]} #{issue} for #{row["name"]}"
-      end
+  defp valid_limit?({name, min}), do: scenario?(name) and is_integer(min) and min > 0
+  defp scenario?(name), do: is_binary(name) and name != "" and String.trim(name) == name
 
-    passed = Enum.filter(rows, &(&1["status"] == "pass"))
-    files = Enum.group_by(passed, & &1["file"])
+  defp valid_tag?(tag) when is_binary(tag) or is_atom(tag),
+    do: tag not in [nil, false, true] and Regex.match?(~r/\A[a-zA-Z_]\w*\z/, to_string(tag))
+
+  defp valid_tag?(_), do: false
+
+  defp files!(fields) do
+    case {fields[:file], fields[:files]} do
+      {file, nil} ->
+        %{file: file}
+
+      {nil, [_ | _] = files} ->
+        unless files == Enum.uniq(files) and
+                 Enum.all?(files, &(is_binary(&1) and String.trim(&1) != "")),
+               do: raise(ArgumentError, "expected distinct test file paths")
+
+        %{files: files}
+
+      _ ->
+        raise ArgumentError, "select :file or a nonempty list of :files"
+    end
+  end
+
+  @doc "Use the shared test provider for a requirement with a positive minimum."
+  @spec select(String.t(), map()) :: Plumbline.Check.t()
+  def select(key, %{min: min, tags: tags} = selection) do
+    file = selection[:file]
+
+    unless is_integer(min) and min > 0 and (is_nil(file) or (is_binary(file) and file != "")) and
+             (file != nil or map_size(tags) > 0 or is_list(selection[:files])),
+           do:
+             raise(ArgumentError, "select a file or tags and a positive passing count for #{key}")
+
+    check = Check.new!(:required, key, equals: true, requires: ["test"])
+    %{check | metadata: %{provider: {Test, []}, selection: selection}}
+  end
+
+  @doc "Require all selected tests to pass and every requested file to contribute."
+  @spec measure(Plumbline.Check.t(), [map()]) :: Plumbline.Plugin.reading()
+  def measure(%{fact: key, metadata: %{selection: selection}}, cases) do
+    rows = Enum.filter(cases, &matches?(&1, selection))
+    counts = Enum.frequencies_by(rows, & &1["outcome"])
+    passed = Map.get(counts, "passed", 0)
+    per_file = Enum.frequencies_by(rows, & &1["file"])
 
     missing =
-      Enum.flat_map(Enum.sort(minimum), fn {path, target} ->
-        gaps(path, target, Map.get(files, path, []))
-      end)
+      for file <- Map.get(selection, :files, []),
+          Map.get(per_file, file, 0) < selection.min,
+          do: file
 
-    case errors ++ missing do
-      [] -> {:ok, %Observation{metrics: metrics(rows, files, minimum)}}
-      problems -> {:error, Enum.join(problems, "\n")}
+    gaps = scenario_gaps(selection, rows)
+    valid = passed >= selection.min and passed == length(rows) and missing == [] and gaps == []
+
+    info = %{
+      selection: selection,
+      outcomes: counts,
+      passed: passed,
+      cases: rows,
+      missing: missing,
+      scenario_gaps: gaps
+    }
+
+    {%{key => valid}, evidence: %{key => info}}
+  end
+
+  defp scenario_gaps(%{scenarios: limits} = selection, rows) do
+    untagged =
+      for row <- rows,
+          not scenario?(row["tags"]["scenario"]),
+          do: "Add a named @tag scenario at #{row["file"]}:#{row["line"]}."
+
+    counts =
+      for row <- rows, row["outcome"] == "passed", do: {row["file"], row["tags"]["scenario"]}
+
+    counts = Enum.frequencies(counts)
+
+    missing =
+      for file <- selection[:files] || [selection.file],
+          {name, min} <- Enum.sort(limits),
+          actual = Map.get(counts, {file, name}, 0),
+          actual < min,
+          do:
+            "Run at least #{min} passing tests for scenario #{inspect(name)} in #{file}. Found #{actual}."
+
+    untagged ++ missing
+  end
+
+  defp scenario_gaps(_, _), do: []
+
+  defp matches?(row, selection) do
+    file = selection[:file]
+
+    (is_nil(file) or file == row["file"]) and
+      (is_nil(selection[:files]) or row["file"] in selection.files) and
+      Enum.all?(selection.tags, fn {k, v} -> Map.fetch(row["tags"], k) == {:ok, v} end)
+  end
+
+  @doc "Point to the missing file or the first case that did not pass."
+  @spec step(map()) :: String.t()
+  def step(%{scenario_gaps: [first | _]}), do: first
+
+  def step(%{missing: [file | _], selection: selection}),
+    do: "Run mix test #{file} and verify at least #{selection.min} matching cases in this file."
+
+  def step(%{selection: %{lesson: dir}, cases: []}),
+    do: "Add an executable test under test/#{dir}."
+
+  def step(%{selection: filter, cases: rows, passed: n}) do
+    case Enum.find(rows, &(&1["outcome"] != "passed")) do
+      nil ->
+        "Run at least #{filter.min} passing tests for #{filter[:file] || inspect(filter.tags)}. Found #{n}."
+
+      row ->
+        "Check the #{row["outcome"]} test at #{row["file"]}:#{row["line"]}. Run every selected case."
     end
   end
-
-  defp metrics(rows, files, minimum) do
-    scenarios = for {_, target} <- minimum, is_map(target), do: map_size(target)
-    %{tests: length(rows), files: map_size(files), scenarios: Enum.sum(scenarios)}
-  end
-
-  defp problem(_row, nil), do: "unexpected file"
-  defp problem(%{"status" => status}, _) when status != "pass", do: "unexpected #{status}"
-
-  defp problem(row, target) when is_map(target) do
-    unless valid_id?(row["scenario"]), do: "missing scenario"
-  end
-
-  defp problem(_, _), do: nil
-
-  defp gaps(path, target, rows) when is_map(target) do
-    counts = Enum.frequencies_by(rows, & &1["scenario"])
-
-    for {id, limit} <- Enum.sort(target),
-        actual = Map.get(counts, id, 0),
-        actual < limit,
-        do: message("#{path} scenario #{id}", limit, actual)
-  end
-
-  defp gaps(path, limit, rows) do
-    if length(rows) < limit, do: [message(path, limit, length(rows))], else: []
-  end
-
-  defp message(label, limit, actual),
-    do: "#{label} expected at least #{limit} passing tests, got #{actual}"
 end

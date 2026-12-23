@@ -2,9 +2,9 @@
 
 ## Local rules
 
-The [Plumbline Credo plugin](../lib/plumbline/plugins/plumbline_credo.ex)
-runs by default at Readable, including in projects with no optional Credo
-dependencies. Plumbline contributors maintain the local rules under the
+The [Plumbline Credo plugin](../lib/plumbline/plugins/mix/plumbline_credo.exs)
+runs with `:plumbline_credo`. Jido uses this check as a goal. The local rule
+runs even when the project has no optional Credo dependencies. Plumbline contributors maintain the local rules under the
 [project license](../LICENSE).
 
 | Rule and source | Pass criterion | What to review |
@@ -15,36 +15,23 @@ The diagnostic gives the file, first excess line, total, limit and excess.
 A file with several modules gets one finding. Comments, docs and blank lines
 count. Both LF and CRLF end a line. A final newline adds no extra line.
 
-Use `[plumbline_credo: false]` in `.plumbline.exs` to disable the step.
-The independent `credo` step uses the project's own configuration.
-Use `[credo: false]` to disable only that step.
-
-The plugin selects local rules, then rules from installed direct dependencies,
-then modules listed in `rules:`. It keeps the first occurrence of each module
-and applies `exclude:`. It rejects unknown exclusions and empty selections.
-Use `packages: [ex_slop: false]` inside `plumbline_credo:` to omit a package.
-
-The plugin sends the ordered names to the [child configuration](../priv/credo.exs)
-in `PLUMBLINE_CREDO_RULES`. Each rule gets `exit_status: 1`. All findings
-belong to the `plumbline_credo` result.
+Select `[:credo, :plumbline_credo]` in `.plumbline.exs` to run both checks.
+The first runs `mix credo --strict` with the project configuration.
+The second passes the [packaged configuration](../lib/plumbline/plugins/mix/plumbline_credo.exs)
+to Credo with `--config-file`. It selects the local rule and rules from the
+project's direct dependencies. Each selected rule uses `exit_status: 1`.
+If a selected rule cannot load, Credo reports the missing module.
 
 ## Add a local rule
 
-1. Implement a `Credo.Check` under `lib/plumbline/credo/`.
-   Give the issue a location and an action a maintainer can take.
-2. Add its module once to [`@local`](../lib/plumbline/plugins/plumbline_credo.ex).
-   This list defines local rule order. Keep third-party checks in `@packages`. The existing plugin and command run the new rule.
-3. Add passing, failing and boundary cases under `test/plumbline/credo/`.
-   Check the rule ID, location, message and suggested action. See the
-   [file length tests](https://github.com/agentjido/plumbline/blob/main/test/plumbline/credo/max_file_length_test.exs) and
-   [two-rule pack test](https://github.com/agentjido/plumbline/blob/main/test/plumbline/credo_test.exs).
-4. Run `mix test test/plumbline/credo test/plumbline/credo_test.exs` and
-   `mix plumbline.ci`. In a separate consumer, trigger only the new rule,
-   exclude it by module and verify that the project check still runs when
-   `plumbline_credo` is off.
-5. Record scope, rationale, examples, source, author and license here.
-   Review the effect on existing Readable consumers before release. New
-   default rules can introduce findings during a package upgrade.
+1. Implement a `Credo.Check` under `lib/plumbline/credo/`. Include the
+   location and an action in the issue.
+2. List the module once with the local rules in the packaged configuration.
+3. Add passing, failing and boundary cases. See the
+   [file length tests](../test/plumbline/credo/max_file_length_test.exs).
+4. Run `mix test test/plumbline/credo test/plumbline/plugins/quality_test.exs`.
+   Test the new rule in a separate consumer. Check the project rules separately.
+5. Record scope, source, author and license here. Review the effect on consumers.
 
 ## Optional packages
 
@@ -54,17 +41,17 @@ the selections and runs the checks without copying their source.
 
 For a library, start with OeditusCredo and ExSlop. Add Jump and LexCredo
 for tests, CredoContrib for API conventions and CredoNaming for file layout.
-Review findings before changing public behavior. See the [setup](../README.md#credo-rules)
-to enable a package or exclude individual rules.
+Add each selected package to the project's Mix dependencies. Review findings
+before changing public behavior.
 
 The package links identify the tested Hex releases. Each rule and license
 link points to the repository revision reviewed for this catalog.
-Each key in `packages:` matches a Hex package name.
+
 
 ## [oeditus_credo 0.12.1](https://hex.pm/packages/oeditus_credo/0.12.1)
 
 [Source](https://github.com/Oeditus/oeditus_credo/tree/c39d3575bcfe65921d7322bd3598ee04c5986403) by Oeditus Team. © 2026 Oeditus. [MIT](https://github.com/Oeditus/oeditus_credo/blob/c39d3575bcfe65921d7322bd3598ee04c5986403/LICENSE).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |
@@ -77,7 +64,7 @@ Each key in `packages:` matches a Hex package name.
 ## [ex_slop 0.4.5](https://hex.pm/packages/ex_slop/0.4.5)
 
 [Source](https://github.com/elixir-vibe/ex_slop/tree/10f508ecc3b84b3e7dfbc8daa6d7e9b64a24ce04) by [Danila Poyarkov](https://github.com/dannote) and Elixir Vibe. © 2026 Danila Poyarkov. [MIT](https://github.com/elixir-vibe/ex_slop/blob/10f508ecc3b84b3e7dfbc8daa6d7e9b64a24ce04/LICENSE).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |
@@ -95,7 +82,7 @@ Each key in `packages:` matches a Hex package name.
 ## [jump_credo_checks 0.7.1](https://hex.pm/packages/jump_credo_checks/0.7.1)
 
 [Source](https://github.com/Jump-App/credo_checks/tree/2f260662f8e015bdc81fd03b55f14545e6323b59) by Jump and Tyler Young. © 2026 Jump. [MIT](https://github.com/Jump-App/credo_checks/blob/2f260662f8e015bdc81fd03b55f14545e6323b59/LICENSE).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |
@@ -108,7 +95,7 @@ Each key in `packages:` matches a Hex package name.
 ## [lex_credo 0.5.0](https://hex.pm/packages/lex_credo/0.5.0)
 
 [Source](https://github.com/sippy-platform/lex_credo/tree/233875da1c66f5623593bdc69a27f2a0d8c34098) by Sippy BV and Timothy Vanderaerden. © 2026 Sippy BV. [MIT](https://github.com/sippy-platform/lex_credo/blob/233875da1c66f5623593bdc69a27f2a0d8c34098/LICENSE).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |
@@ -120,7 +107,7 @@ Each key in `packages:` matches a Hex package name.
 ## [credo_contrib 0.4.0](https://hex.pm/packages/credo_contrib/0.4.0)
 
 [Source](https://github.com/xtian/credo_contrib/tree/ee656002f17bff1fcabcf0e54f843cdc272dc185) by Christian Wesselhoeft. © Christian Wesselhoeft. [ISC](https://github.com/xtian/credo_contrib/blob/ee656002f17bff1fcabcf0e54f843cdc272dc185/LICENSE.md).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |
@@ -131,7 +118,7 @@ Each key in `packages:` matches a Hex package name.
 ## [credo_naming 2.1.0](https://hex.pm/packages/credo_naming/2.1.0)
 
 [Source](https://github.com/mirego/credo_naming/tree/60ddab0e359b6986d9e6b959892872ce3dd1b07f) by Mirego and Rémi Prévost. © 2019 Mirego. [BSD-3-Clause](https://github.com/mirego/credo_naming/blob/60ddab0e359b6986d9e6b959892872ce3dd1b07f/LICENSE.md).
-[Plumbline selection](../lib/plumbline/plugins/plumbline_credo.ex)
+[Plumbline selection](../lib/plumbline/plugins/mix/plumbline_credo.exs)
 
 | Rule | What to review |
 | --- | --- |

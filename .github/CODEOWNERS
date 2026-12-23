@@ -1,4 +1,3 @@
-# Review the rules, workflow code and approved quality standard.
+# Review the rules and workflow code.
 /.github/                       @mikehostetler
-/test/plumbline/standard.lock    @mikehostetler
-/keeper.yaml                     @mikehostetler
+/.plumbline.exs                 @mikehostetler

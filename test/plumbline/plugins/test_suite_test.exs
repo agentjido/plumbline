@@ -1,146 +1,361 @@
 defmodule Plumbline.Plugins.TestSuiteTest do
-  use ExUnit.Case, async: true
+  use Plumbline.BehaviorCase, async: false
+  alias Plumbline.{Assessment, Config, Project, Recommendation}
+  alias Plumbline.Plugins.Mix.Test
+  alias Plumbline.Plugins.Mix.Test.{Coverage, Events}
 
-  alias Plumbline.Contract.{Context, Execution, Spec}
-  alias Plumbline.Plugins.TestSuite
+  @moduletag :tmp_dir
 
-  @a "test/a_test.exs"
-  @b "test/some/b_test.exs"
-  @minimum %{@b => 1, @a => 2}
+  requirement "an excluded case is not a pass" do
+    assert Events.read("No tests") ==
+             {:error,
+              "Missing or incomplete ExUnit evidence. Check the test formatter and rerun the suite."}
 
-  @tag scenario: "plan"
-  test "plan the same files and minimums with a fixed seed, test environment and optional tags" do
-    {:ok, spec} = plan(include: ["replay"], env: [{"MODE", "offline"}])
-
-    assert [
-             "test",
-             "--seed",
-             "0",
-             "--formatter",
-             "Plumbline.TestEvents.All",
-             "--include",
-             "replay",
-             @a,
-             @b
-           ] = spec.args
-
-    assert spec.env == [{"MIX_ENV", "test"}, {"PLUMBLINE_BASE_LOCK", nil}, {"MODE", "offline"}]
-    assert spec.settings == %{minimum: @minimum}
-    assert spec.output == :capture
-    assert Spec.validate!(spec, TestSuite) == spec
+    assert {:error, _} = Events.read(~s(PLUMBLINE_EXUNIT {"total":1,"cases":[]}))
+    assert {:error, _} = Events.read(TestHelper.encode([%{}]))
+    row = TestHelper.row(:passed)
+    assert {:error, _} = Events.read(TestHelper.encode([row, row]))
+    assert {:error, _} = Events.read(TestHelper.encode([]) <> "\n" <> TestHelper.encode([]))
   end
 
-  @tag scenario: "invalid"
-  test "reject empty or ambiguous plans and paths outside the test tree" do
-    for value <- [
-          %{},
-          [],
-          %{@a => 0},
-          %{@a => 1.5},
-          %{@a => %{}},
-          %{@a => %{"" => 1}},
-          %{@a => %{" bad" => 2}},
-          %{@a => %{"strict" => 0}},
-          %{@a => %{strict: 1}},
-          %{"other/x_test.exs" => 1},
-          %{"test/../x_test.exs" => 1},
-          %{"test/*_test.exs" => 1},
-          %{"test/a.exs" => 1}
+  scenario "Test suite", "capture the outcome" do
+    tags = %{file: Path.expand("test/sample_test.exs"), line: 8, load: true, test_pid: self()}
+
+    for {state, outcome} <- [
+          {nil, :passed},
+          {{:failed, []}, :failed},
+          {{:skipped, ""}, :skipped},
+          {{:excluded, ""}, :excluded},
+          {{:invalid, nil}, :invalid}
         ] do
-      assert {:error, _} = TestSuite.plan(Context.current(), minimum: value)
-    end
-
-    for tags <- [["--only"], ["a b"], :replay] do
-      assert {:error, _} = plan(include: tags)
-    end
-
-    assert_raise ArgumentError, fn -> plan(unknown: true) end
-    {:ok, bad} = plan(env: [{"MIX_ENV", "prod"}])
-    assert_raise Mix.Error, fn -> Spec.validate!(bad, TestSuite) end
-  end
-
-  @tag scenario: "files"
-  test "each file has its own floor and extra passing tests are allowed" do
-    assert {:ok, %{metrics: %{tests: 4, files: 2}}} = decode([@b, @a, @b, @a])
-    assert {:error, message} = decode([@b, @b, @b, @a])
-    assert message =~ "#{@a} expected at least 2 passing tests, got 1"
-    assert {:error, message} = decode([@a, @a, @a])
-    assert message =~ @b
-    assert {:error, _} = decode([])
-    assert {:error, _} = decode([@a, @a, @b, "test/c_test.exs"])
-  end
-
-  @tag scenario: "status"
-  test "a passing total cannot mask skipped, excluded or failed cases" do
-    for status <- ~w(skip excluded fail unverified) do
-      assert {:error, message} = decode([@a, @a, @b, {@b, status}])
-      assert message =~ status
-      assert message =~ @b
+      test = %{module: Sample, name: :"test name", state: state, tags: tags, time: 812}
+      item = Events.row(test)
+      assert %{module: "Sample", line: 8, tags: %{"load" => true}, outcome: ^outcome} = item
+      assert item.file == "test/sample_test.exs"
+      assert item.name == "test name"
+      refute Map.has_key?(item.tags, "test_pid")
     end
   end
 
-  @tag scenario: "scenarios"
-  test "a scenario cannot borrow passes from other cases or files" do
-    minimum = %{@a => %{"auto" => 2, "strict" => 1}, @b => 1}
-    assert {:ok, spec} = TestSuite.plan(Context.current(), minimum: minimum)
+  defp run(checks, output, code \\ 0, only \\ nil) do
+    standard = Config.standard!("project", checks)
+    standard = if only, do: Config.focus!(standard, only), else: standard
 
-    run = fn third ->
-      output =
-        [{@a, "auto"}, {@a, "strict"}, {@a, third}, {@b, "auto"}]
-        |> Enum.with_index(fn {path, scenario}, index -> row({path, "pass", scenario}, index) end)
-        |> Enum.join("\n")
-
-      TestSuite.decode(spec, %Execution{output: output <> "\nPLUMBLINE_SUITE 4", exit_code: 0})
+    command = fn "mix", args, _ ->
+      send(self(), {:run, args})
+      {output, code}
     end
 
-    assert {:ok, %{metrics: %{tests: 4, files: 2, scenarios: 2}}} = run.("auto")
-    assert {:error, message} = run.("strict")
-    assert message =~ "#{@a} scenario auto expected at least 2 passing tests, got 1"
-    assert {:error, _} = run.(nil)
+    result = Project.assess(standard: standard, command: command)
+    assert_received {:run, _}
+    refute_received {:run, _}
+    {result, Recommendation.gaps(result, standard, nil)}
   end
 
-  @tag scenario: "events"
-  test "refuse partial streams, duplicate IDs and unexplained exits" do
-    assert {:error, "Incomplete ExUnit stream"} = run("plain output", 0)
-    assert {:error, "Invalid ExUnit record"} = run("PLUMBLINE_TEST {bad}\nPLUMBLINE_SUITE 1", 0)
-    line = row(@a, 1)
-    assert {:error, "Duplicate ExUnit case ID"} = run("#{line}\n#{line}\nPLUMBLINE_SUITE 2", 0)
-    assert {:error, "mix test exited with code 7"} = decode([@a, @a, @b], 7)
+  test "focused suites and behavior require the shared test command to succeed" do
+    checks = [
+      :format,
+      test_suite: [cart: [tag: :cart]],
+      behavior: [requirements: ["total"], features: []]
+    ]
 
-    "PLUMBLINE_TEST " <> json = line
+    output = TestHelper.encode([TestHelper.row(:passed, %{cart: true, requirement: "total"})])
 
-    for {key, value} <- [{"id", ""}, {"id", "  "}, {"name", ""}, {"file", " "}, {"line", -1}] do
-      invalid = json |> JSON.decode!() |> Map.put(key, value) |> JSON.encode!()
-      output = "#{row(@a, 0)}\nPLUMBLINE_TEST #{invalid}\n#{row(@b, 2)}\nPLUMBLINE_SUITE 3"
-      assert {:error, "Invalid ExUnit record"} = run(output, 0)
+    for selector <- ~w(test_suite behavior test_suite.cart behavior.requirement_total) do
+      {passed, []} = run(checks, output, 0, selector)
+      assert Assessment.met?(passed)
+
+      {failed, [gap]} = run(checks, output, 1, selector)
+      refute Assessment.passed?(failed)
+
+      assert [%{fact: "test", actual: 1}, %{status: :unknown, blocked_by: ["project.test"]}] =
+               failed.results
+
+      assert gap["id"] == "project.test"
     end
   end
 
-  defp plan(opts \\ []), do: TestSuite.plan(Context.current(), [minimum: @minimum] ++ opts)
+  test "an explicit test must precede the suite in a named branch" do
+    checks = [cart: [{:test_suite, totals: [tag: :cart]}, :test]]
 
-  defp decode(files, code \\ 0) do
-    lines = files |> Enum.with_index(&row/2) |> Enum.join("\n")
-    run("ordinary output\n#{lines}\nPLUMBLINE_SUITE #{length(files)}\n", code)
+    assert_raise ArgumentError, ~r/Move cart.test before cart.test_suite.totals/, fn ->
+      Config.standard!("project", checks)
+    end
+
+    {result, [gap]} =
+      run([cart: [:test, test_suite: [totals: [tag: :cart]]]], "no events", 1, "totals")
+
+    assert [test, %{blocked_by: ["project.cart.test"]}] = result.results
+    assert test.evidence.output == "no events"
+    assert gap["id"] == "project.cart.test"
   end
 
-  defp row({file, status, scenario}, index) do
-    data = %{
-      file: file,
-      scenario: scenario,
-      line: 10,
-      name: "test #{index}",
-      id: "Example.test #{index}",
-      status: status
-    }
+  test "an unrelated failure blocks verification while preserving the ExUnit evidence" do
+    checks = [:test, test_suite: [cart: [tag: :cart]]]
+    cases = [TestHelper.row(:passed, %{cart: true}), %{TestHelper.row(:failed) | line: 27}]
+    {result, [gap]} = run(checks, TestHelper.encode(cases), 2, "cart")
+    refute Assessment.passed?(result)
 
-    "PLUMBLINE_TEST " <> JSON.encode!(data)
+    assert [%{status: :drift} = test, %{fact: "test_suite.cart", blocked_by: ["project.test"]}] =
+             result.results
+
+    assert [%{"outcome" => "passed"}, %{"outcome" => "failed"}] = test.evidence.cases
+    assert gap["next_step"] =~ "test/example_test.exs:27"
   end
 
-  defp row({file, status}, index), do: row({file, status, nil}, index)
-  defp row(file, index), do: row({file, "pass"}, index)
+  test "coverage, named requirements, Gherkin, lessons and suites read one set of cases", %{
+    tmp_dir: dir
+  } do
+    File.cd!(dir, fn ->
+      File.mkdir_p!("features")
 
-  defp run(output, code) do
-    {:ok, spec} = plan()
-    TestSuite.decode(spec, %Execution{output: output, exit_code: code})
+      File.write!("features/amount.feature", """
+      Feature: Amount
+        Scenario: accept
+          Given a limit
+          When the amount is equal
+          Then accept it
+        Scenario: reject
+          Given a limit
+          And an amount
+          When it exceeds the limit
+          Then reject it
+      """)
+
+      lesson = "examples/01_start/01_01_intro"
+      File.mkdir_p!(lesson)
+      path = lesson <> "/run_test.exs"
+      File.write!(path, "")
+
+      checks = [
+        :test,
+        Test.coverage(90),
+        :examples,
+        test_suite: [
+          money: [file: "test/example_test.exs", tag: :money, min: 2],
+          allow: [scenario: "accept", tags: [feature: "Amount"]]
+        ],
+        behavior: [requirements: ["limits"]]
+      ]
+
+      cases = [
+        TestHelper.row(:passed, %{
+          money: true,
+          requirement: "limits",
+          feature: "Amount",
+          scenario: "accept"
+        }),
+        %{
+          TestHelper.row(:passed, %{money: true, feature: "Amount", scenario: "reject"})
+          | line: 20
+        },
+        %{TestHelper.row(:passed) | file: path}
+      ]
+
+      report =
+        TestHelper.encode(cases) <>
+          "\nPLUMBLINE_LINES 8 10\nPLUMBLINE_FILES " <>
+          JSON.encode!([%{file: "lib/amount.ex", ranges: ["5-6"], missed: 2}])
+
+      {result, [gap]} = run(checks, report)
+      assert length(result.results) == 8
+      assert gap["fact"] == "coverage"
+      assert gap["next_step"] =~ "Cover 1 more line."
+      assert gap["next_step"] =~ "lib/amount.ex lines 5-6"
+      assert hd(result.results).evidence.cases |> length() == 3
+      assert List.last(result.results).evidence.selection.steps |> length() == 4
+
+      {_, gaps} = run(checks, TestHelper.encode([hd(cases)]) <> "\nPLUMBLINE_LINES 9 10")
+
+      assert Enum.map(gaps, & &1["fact"]) ==
+               ~w(examples.lesson_01_01_intro test_suite.money behavior.scenario_amount_reject)
+
+      assert hd(gaps)["next_step"] =~ path
+    end)
+  end
+
+  test "every selected test must run and pass even when the floor is met" do
+    checks = [test_suite: [ready: [tag: :smoke, min: 1]]]
+
+    for outcome <- [:skipped, :excluded, :failed, :invalid] do
+      cases = [
+        TestHelper.row(:passed, %{smoke: true}),
+        %{TestHelper.row(outcome, %{smoke: true}) | line: 13}
+      ]
+
+      {result, [gap]} = run(checks, TestHelper.encode(cases))
+      refute Assessment.passed?(result)
+      assert [%{fact: "test"}, %{fact: "test_suite.ready"} = suite] = result.results
+      assert suite.status == if(outcome in [:failed, :invalid], do: :unknown, else: :drift)
+
+      assert gap["fact"] ==
+               if(outcome in [:failed, :invalid], do: "test", else: "test_suite.ready")
+
+      assert gap["next_step"] =~ Atom.to_string(outcome)
+      assert gap["next_step"] =~ "test/example_test.exs:13"
+    end
+
+    {result, _} = run([:test | checks], "", 0)
+    assert Enum.map(result.results, & &1.status) == [:unknown, :unknown]
+    {result, _} = run([:test], TestHelper.encode([TestHelper.row(:failed)]))
+    assert [%{status: :drift}] = result.results
+    {result, _} = run([:test], TestHelper.encode([TestHelper.row(:excluded)]))
+    assert [%{status: :unknown}] = result.results
+  end
+
+  test "bad declarations cannot silently remove requirements", %{tmp_dir: dir} do
+    file = Path.join(dir, "invalid.feature")
+
+    for text <- [
+          "",
+          "Feature: Go\nScenario: claim\nThen win",
+          "Feature: Go\nScenario Outline: unsupported"
+        ] do
+      File.write!(file, text)
+
+      assert_raise ArgumentError, fn ->
+        Config.standard!("project", behavior: [features: [file]])
+      end
+    end
+
+    assert_raise ArgumentError, fn -> Config.standard!("project", test_suite: [bad: [min: 0]]) end
+  end
+
+  test "unfinished test events and malformed coverage reports cannot pass" do
+    {:ok, state} = Events.init([])
+    {:noreply, state} = Events.handle_cast({:test_started, :test}, state)
+
+    output =
+      ExUnit.CaptureIO.capture_io(fn -> Events.handle_cast({:suite_finished, %{}}, state) end)
+
+    assert {:error, _} = Events.read(output)
+    assert Events.clean("diagnostic" <> output) == "diagnostic"
+
+    for json <- ["{", "[{}]", "[]\nPLUMBLINE_FILES []"] do
+      assert {nil, _} = Coverage.reading("PLUMBLINE_LINES 1 1\nPLUMBLINE_FILES " <> json)
+    end
+  end
+
+  test "different suite filters with a shared fact fail before execution" do
+    standard =
+      Config.standard!("project",
+        a: [test_suite: [sample: [tag: :one]]],
+        b: [test_suite: [sample: [tag: :two]]]
+      )
+
+    assert_raise ArgumentError, ~r/multiple plugins supply fact/, fn ->
+      Project.assess(standard: standard, command: fn _, _, _ -> flunk("should not run") end)
+    end
+  end
+
+  test "rank by uncovered lines and condense contiguous ranges" do
+    files =
+      Coverage.rank(%{
+        {Test, 1} => 0,
+        {Test, 2} => 0,
+        {Test, 3} => 1,
+        {Test, 5} => 0,
+        {Events, 7} => 0
+      })
+
+    assert [%{ranges: ["1-2", "5"], missed: 3}, %{ranges: ["7"]}] = files
+  end
+
+  test "a minimum applies in each named file after filtering tags and includes run once" do
+    files = ~w(test/cart_test.exs test/replay_test.exs)
+
+    checks = [
+      test_suite: [billing: [files: files, tag: :bill, include: [:replay, "replay"], min: 2]]
+    ]
+
+    rows =
+      for file <- files,
+          n <- 1..2,
+          do: %{TestHelper.row(:passed, %{bill: true}) | file: file, line: n}
+
+    [first | rest] = rows
+
+    for more <- [[], [Test.coverage(80)]] do
+      standard = Config.standard!("project", [:test] ++ more ++ checks)
+
+      command = fn "mix", args, _ ->
+        send(self(), {:command, args})
+        {TestHelper.encode(rows) <> "\nPLUMBLINE_LINES 10 10", 0}
+      end
+
+      assert Assessment.passed?(Project.assess(standard: standard, command: command))
+      assert_received {:command, args}
+      assert Enum.take(args, -2) == ["--include", "replay"]
+      assert Enum.count(args, &(&1 == "--include")) == 1
+      refute_received {:command, _}
+    end
+
+    {failed, [gap]} = run(checks, TestHelper.encode([%{first | tags: %{bill: false}} | rest]))
+    refute Assessment.passed?(failed)
+    assert gap["next_step"] =~ hd(files)
+    assert gap["next_step"] =~ "at least 2"
+
+    for bad <- [
+          [files: []],
+          [file: hd(files), files: files],
+          [files: [nil]],
+          [files: files, include: ["--only"]],
+          [files: files, include: :all]
+        ] do
+      assert_raise ArgumentError, fn -> Config.standard!("p", test_suite: [invalid: bad]) end
+    end
+  end
+
+  test "strict scenario counts apply to each whole file in the shared run" do
+    files = ~w(test/cart_test.exs test/bill_test.exs)
+    checks = [test_suite: [cart: [files: files, scenarios: %{"pay" => 2, "refund" => 1}]]]
+
+    rows =
+      for file <- files,
+          {name, n} <- Enum.with_index(~w(pay pay refund other), 1),
+          do: %{TestHelper.row(:passed, %{scenario: name}) | file: file, line: n}
+
+    {result, []} = run(checks, TestHelper.encode([TestHelper.row(:passed) | rows]))
+    assert Assessment.met?(result)
+
+    for outcome <- [:excluded, :skipped] do
+      changed = List.update_at(rows, 0, &%{&1 | outcome: outcome})
+      {result, [gap]} = run(checks, TestHelper.encode(changed), 0, "test_suite.cart")
+      refute Assessment.passed?(result)
+      assert gap["next_step"] =~ ~s(scenario "pay" in test/cart_test.exs. Found 1)
+    end
+
+    {_, [gap]} = run(checks, TestHelper.encode(Enum.take(rows, 4)))
+    assert gap["next_step"] =~ "test/bill_test.exs"
+  end
+
+  test "strict mode catches untagged tests even when the count is met" do
+    file = "test/example_test.exs"
+    checks = [test_suite: [cart: [file: file, scenarios: %{"pay" => 1}]]]
+    paid = TestHelper.row(:passed, %{scenario: "pay"})
+
+    for tags <- [%{}, %{scenario: " "}, %{scenario: true}] do
+      extra = %{TestHelper.row(:passed, tags) | line: 27}
+      {_, [gap]} = run(checks, TestHelper.encode([paid, extra]))
+      assert gap["next_step"] =~ "test/example_test.exs:27"
+      assert gap["verify"] == ~w(mix plumbline --only test_suite.cart)
+    end
+  end
+
+  test "strict scenarios need a file, positive counts and no case filters" do
+    limits = %{"pay" => 1}
+
+    for opts <- [
+          [scenarios: limits],
+          [file: "f", tag: :unit, scenarios: limits],
+          [file: "f", scenario: "pay", scenarios: limits],
+          [file: "f", scenarios: %{}],
+          [file: "f", scenarios: %{"pay" => 0}],
+          [file: "f", scenarios: %{" " => 1}]
+        ] do
+      assert_raise ArgumentError, ~r/:scenarios/, fn ->
+        Config.standard!("p", test_suite: [cart: opts])
+      end
+    end
   end
 end

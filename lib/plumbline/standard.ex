@@ -1,195 +1,82 @@
 defmodule Plumbline.Standard do
   @moduledoc """
-  Ordered objectives for an Elixir project. A step owns the target and unit.
-  A measurement supplies facts only. The order never sets an edit priority.
+  Compose checks and standards in declaration order. Nest a standard to give
+  its checks a new parent. Extend a standard to keep its existing check IDs.
+  Both operations preserve fact keys, so several checks can share a reading.
+  Each prerequisite must appear before the check that requires it.
+
+      alias Plumbline.{Check, Standard}
+
+      api = Standard.new!("api", [Check.new!("ready", "up", equals: true)])
+      service = Standard.new!("service", [api])
+      Standard.extend!(service, [
+        Check.new!("fast", "ms", max: 100, requires: ["api.ready"])
+      ])
+
+  The resulting IDs are `service.api.ready` and `service.fast`.
   """
 
-  alias Plumbline.Contract.Observation
-  alias Plumbline.Ladder
-  alias Plumbline.Plan
-  alias Plumbline.Plugins.Obligations
-  alias Plumbline.Standards
+  alias Plumbline.Check
 
-  defmodule Step do
-    @moduledoc "A single objective, in its own units, with optional required identities."
-    @enforce_keys [:id, :dimension, :metric, :unit]
-    defstruct @enforce_keys ++ [direction: :minimize, target: 0, required: [], preserve: nil]
-
-    @type t :: %__MODULE__{
-            id: atom(),
-            dimension: atom(),
-            metric: atom(),
-            unit: atom(),
-            direction: :minimize | :maximize,
-            target: number(),
-            required: [String.t()],
-            preserve: :no_new_findings | :passing_cases | nil
-          }
-  end
-
-  @enforce_keys [:id, :version, :steps, :obligations]
+  @enforce_keys [:id, :checks]
   defstruct @enforce_keys
+  @type t :: %__MODULE__{id: String.t(), checks: [Check.t()]}
+  @type member :: Check.t() | t()
 
-  @type t :: %__MODULE__{
-          id: atom(),
-          version: String.t(),
-          steps: [Step.t()],
-          obligations: Obligations.t()
-        }
+  @doc "Nest standards in declaration order. Prefix each check and prerequisite with its enclosing ID."
+  @spec new!(String.t(), [member()]) :: t()
+  def new!(id, [_ | _] = members) when is_binary(id) do
+    unless Regex.match?(~r/\A[a-zA-Z][\w-]*\z/, id),
+      do: raise(ArgumentError, "invalid standard ID")
 
-  @doc "Project the CI plan into ordered, measurable objectives. No extra policy file is needed."
-  @spec for_project(Plan.t(), keyword()) :: t()
-  def for_project(plan, opts \\ []) do
-    scope =
-      case List.keyfind(plan, :obligations, 0) do
-        {_, _, %{settings: %{scope: scope}}} -> scope
-        _ -> Obligations.resolve([])
+    extend!(%__MODULE__{id: id, checks: []}, members)
+  end
+
+  def new!(_, _), do: raise(ArgumentError, "expected a named standard with checks")
+
+  @doc "Append checks or nested standards. New prerequisites can refer to earlier members."
+  @spec extend!(t(), [member()]) :: t()
+  def extend!(%__MODULE__{id: id} = standard, members) when is_list(members) do
+    additions =
+      for member <- members, step <- checks(member) do
+        %{step | id: id <> "." <> step.id, requires: Enum.map(step.requires, &(id <> "." <> &1))}
       end
 
-    steps =
-      for {key, reason, spec} <- plan,
-          spec != nil or required?(key, reason),
-          step <- objectives(key, spec, scope, opts[:floor]),
-          do: step
-
-    extra =
-      if opts[:only] in ~w(obligations obligation_tests) and
-           not List.keymember?(plan, :obligations, 0),
-         do: objectives(:obligations, nil, scope, nil),
-         else: []
-
-    %__MODULE__{
-      id: :elixir,
-      version: "3.0.0",
-      steps: steps ++ extra ++ challenges(opts[:reference]),
-      obligations: scope
-    }
+    validate!(%{standard | checks: standard.checks ++ additions})
   end
 
-  defp required?(key, reason) do
-    key in Standards.keys() and Ladder.gap(key, {reason, nil}, nil, nil) != nil
+  defp checks(%Check{} = check), do: [check]
+  defp checks(%__MODULE__{id: id, checks: checks}) when is_binary(id), do: checks
+  defp checks(_), do: raise(ArgumentError, "expected a check or nested standard")
+
+  @doc false
+  @spec validate!(t()) :: t()
+  def validate!(%__MODULE__{checks: checks} = standard) do
+    ids = Map.new(checks, &{&1.id, true})
+    if map_size(ids) != length(checks), do: raise(ArgumentError, "duplicate check ID")
+
+    _seen = Enum.reduce(checks, %{}, &validate_step(&1, &2, ids))
+    standard
   end
 
-  defp objectives(:obligations, _, scope, _) do
-    [
-      %Step{
-        id: :obligations,
-        dimension: :specification,
-        metric: :issues,
-        unit: :issues,
-        required: Obligations.ids(scope)
-      },
-      %Step{
-        id: :obligation_tests,
-        dimension: :conformance,
-        metric: :missing,
-        unit: :obligations,
-        required: Obligations.proof_ids(scope),
-        preserve: :passing_cases
-      }
-    ]
+  defp validate_step(check, seen, ids) do
+    Enum.each(check.requires, fn id ->
+      unless is_map_key(seen, id), do: invalid!(check.id, id, ids)
+    end)
+
+    Map.put(seen, check.id, true)
   end
 
-  defp objectives(:coverage, spec, _, floor) do
-    threshold = if spec, do: spec.settings.threshold, else: 90
+  defp invalid!(id, id, _),
+    do: raise(ArgumentError, "Invalid standard. #{id} cannot require itself.")
 
-    [
-      %Step{id: :tests, dimension: :implementation, metric: :failures, unit: :tests},
-      %Step{
-        id: :coverage,
-        dimension: :implementation,
-        metric: :line_percent,
-        unit: :percent,
-        target: max(floor || 90, threshold),
-        direction: :maximize
-      }
-    ]
-  end
+  defp invalid!(id, dep, ids) when is_map_key(ids, dep),
+    do: raise(ArgumentError, "Invalid standard. #{id} requires #{dep}. Move #{dep} before #{id}.")
 
-  defp objectives(key, _, _, _) when key in [:credo, :plumbline_credo] do
-    [
-      %Step{
-        id: key,
-        dimension: :implementation,
-        metric: :findings,
-        unit: :findings,
-        preserve: :no_new_findings
-      }
-    ]
-  end
-
-  defp objectives(key, _, _, _) do
-    dimension = if key in [:api, :examples], do: :conformance, else: :implementation
-    [%Step{id: key, dimension: dimension, metric: :exit_code, unit: :exit_code}]
-  end
-
-  defp challenges(nil), do: []
-
-  defp challenges(reference) do
-    [
-      %Step{
-        id: :defect_detection,
-        dimension: :conformance,
-        metric: :detected,
-        direction: :maximize,
-        target: 1,
-        unit: :defects,
-        required: List.wrap(reference["defect"])
-      }
-    ]
-  end
-
-  @doc "Use the project key for built-ins and the qualified module name for external plugins."
-  @spec name(atom()) :: String.t()
-  def name(key), do: String.replace_prefix(to_string(key), "Elixir.", "")
-
-  @doc "Evaluate one observation without running a tool or changing the standard."
-  @spec assess(Step.t(), Observation.t()) :: map()
-  def assess(step, observation) do
-    evidence = Observation.evidence(observation)
-    value = evidence["metrics"][to_string(step.metric)]
-    gap = gap(step, value)
-
-    %{
-      "id" => name(step.id),
-      "dimension" => to_string(step.dimension),
-      "metric" => to_string(step.metric),
-      "unit" => to_string(step.unit),
-      "direction" => to_string(step.direction),
-      "target" => step.target,
-      "required" => step.required,
-      "preserve" => if(step.preserve, do: to_string(step.preserve)),
-      "current" => value,
-      "gap" => gap,
-      "status" => verdict(step, observation, gap),
-      "baseline" => nil,
-      "delta" => nil,
-      "evidence" => evidence
-    }
-  end
-
-  defp gap(_, nil), do: nil
-  defp gap(%{direction: :minimize, target: target}, value), do: max(value - target, 0)
-  defp gap(%{direction: :maximize, target: target}, value), do: max(target - value, 0)
-
-  defp verdict(step, %{status: :complete, cases: cases}, gap) when gap == 0 do
-    identities =
-      for item <- cases, item["status"] in ~w(pass declared detected) do
-        # A shared ExUnit test has a test_id for each binding. Only named
-        # scenarios need the case ID instead of the declared obligation ID.
-        if step.id == :obligation_tests and item["obligation"] in step.required,
-          do: item["obligation"],
-          else: item["id"]
-      end
-
-    if step.required -- identities == [], do: "pass", else: "unverified"
-  end
-
-  defp verdict(_, %{status: :complete}, gap) when is_number(gap), do: "fail"
-
-  defp verdict(_, %{status: :partial, cases: cases}, _) do
-    if Enum.any?(cases, &(&1["status"] == "fail")), do: "fail", else: "unverified"
-  end
-
-  defp verdict(_, _, _), do: "unverified"
+  defp invalid!(id, dep, _),
+    do:
+      raise(
+        ArgumentError,
+        "Invalid standard. #{id} has an unknown prerequisite. Add #{dep} before #{id}."
+      )
 end

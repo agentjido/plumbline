@@ -2,7 +2,7 @@
 defmodule Plumbline.Mutation.MutatorTest do
   use ExUnit.Case, async: false
 
-  alias Plumbline.Mutation.{Mutant, Mutator, Operators}
+  alias Plumbline.Plugins.Mutation.{Mutant, Mutator, Operators}
 
   defp parse!(source) do
     assert {:ok, ast} = Mutator.parse(source, "sample.ex")
@@ -20,11 +20,11 @@ defmodule Plumbline.Mutation.MutatorTest do
     for m <- mutants(body), m.operator == operator, do: {m.from, m.to}
   end
 
-  defp mutant(id, verdict, attrs) do
+  defp mutant(attrs) do
     struct!(
       Mutant,
       [
-        id: id,
+        id: nil,
         file: "lib/x.ex",
         line: 4,
         column: 7,
@@ -33,8 +33,7 @@ defmodule Plumbline.Mutation.MutatorTest do
         to: "2",
         index: 1,
         module: "X",
-        function: "f/0",
-        verdict: verdict
+        function: "f/0"
       ] ++ attrs
     )
   end
@@ -299,13 +298,13 @@ defmodule Plumbline.Mutation.MutatorTest do
     assert first == mutants(body)
     assert Enum.map(first, & &1.index) == Enum.sort(Enum.map(first, & &1.index))
 
-    bare = for i <- 1..1000, do: mutant(nil, nil, index: i)
+    bare = for i <- 1..1000, do: mutant(index: i)
     ids = bare |> Mutator.numbered() |> Enum.map(& &1.id)
     assert hd(ids) == "m0001"
     assert List.last(ids) == "m1000"
     assert length(Enum.uniq(ids)) == 1000
 
-    small = for i <- 1..999, do: mutant(nil, nil, index: i)
+    small = for i <- 1..999, do: mutant(index: i)
     assert small |> Mutator.numbered() |> List.last() |> Map.fetch!(:id) == "m999"
   end
 

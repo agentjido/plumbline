@@ -8,7 +8,8 @@ is the entry point for the published documentation.
 
 | I want to… | Read |
 | --- | --- |
-| Compare a change with a baseline | [Measure changes with Tune](../guides/tune.md) |
+| Check an HTTP endpoint or GitHub settings and reuse mutation evidence | [Use built-in sources](../guides/sources.md) |
+| Update scripts that use retired tasks | [Migrate 0.9 Mix commands](../guides/tune.md) |
 | Check public declarations and required behavior | [Protect APIs and behavior](../guides/contracts.md) |
 | Decide which checks block a change | [Enforce a standard in CI](../guides/ci-and-locks.md) |
 | Look up a command or change a setting | [Commands](../README.md#current-command-reference) and [configuration](../README.md#override-defaults) |
@@ -17,19 +18,19 @@ is the entry point for the published documentation.
 
 Read the [contributor instructions](../AGENTS.md) before you change a check.
 
-- [How Plumbline assesses a change](reference/assessment.md) traces a result
-  from the project settings to the CI verdict and the Tune comparison.
+- [Plumbline 1.0](plans/plumbline-1-0.md) records the earlier design trial and its verification results.
+- [How Plumbline assesses a change](reference/assessment.md) shows how to add a source
+  of facts and trace the same evaluation path through CI and climb.
 - [Release Plumbline](reference/releasing.md) covers the release pull
   request, the checks on the merged commit and approval for publication.
-- [Climbing the quality ladder](quality-ladder.md) lists the standards,
-  independent checks and proposed checks. Start here to add a check.
+- [Choose checks for a project](quality-ladder.md) records the Jido standard and the earlier design proposals.
 - [Credo checks](credo.md) lists the rules, their sources and licenses.
   See [Add a local rule](credo.md#add-a-local-rule) for the test procedure.
 - [Contract verification in 0.7.0](plans/own-contract-verification.md) gives
   the acceptance criteria for replacing the Covenant integration.
 - [LLMDB mutation parity](lessons/llmdb-mutation-parity.md) shows how to
   repeat the comparison of all 591 changes and their test results.
-- [Write a plugin](../README.md#write-a-plugin) explains how to add a project
+- [Write a plugin](../README.md#add-a-project-plugin) explains how to add a project
   check. See the [project license](../LICENSE) for reuse terms.
 
 ## Maintain these pages
