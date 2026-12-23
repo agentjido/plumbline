@@ -1,74 +1,77 @@
 defmodule Plumbline do
-  @moduledoc "Measure the quality of a Mix project and protect its progress."
+  @moduledoc "Assess supplied facts against a standard."
 
-  alias Plumbline.API
-  alias Plumbline.Behavior
-  alias Plumbline.Evidence
-  alias Plumbline.Ladder
-  alias Plumbline.Lock
-  alias Plumbline.Plan
-  alias Plumbline.Plugin
-  alias Plumbline.Report
-  alias Plumbline.Runner
-
-  @doc "Read the current plan and the last matching CI evidence without running checks."
-  @spec report() :: Ladder.report()
-  def report do
-    plan = Plan.current()
-    measurement = Evidence.read(plan)
-    lock = Lock.read()
-
-    Ladder.evaluate(
-      plan,
-      measurement,
-      lock,
-      API.contracts(lock[:api]),
-      Behavior.contracts(lock[:behavior])
-    )
-  end
-
-  @doc "Measure all enabled checks. Return blocking failures and advisory findings separately."
-  @spec ci() :: Ladder.report()
-  def ci, do: Runner.run(&System.cmd/3)
-
-  @doc "Preview available protection and up to five repairs in priority order."
-  @spec climb() :: String.t()
-  def climb, do: Report.preview(report())
+  alias Plumbline.Assessment
+  alias Plumbline.Result
+  alias Plumbline.Standard
 
   @doc """
-  Preview up to `limit` repairs, or return a candidate lock as text.
-  Use `propose: true` for the highest measured standard or supply its name.
+  Assess one set of facts without running tools or reading the clock.
+
+  Supply string keys and scalar values or samples with an `:actual`, optional
+  `:previous` and `:confidence`. Use `:errors` and `:evidence` maps keyed by
+  fact. For expiring evidence or dated exceptions, pass a DateTime as `:at`.
   """
-  @spec climb(keyword()) :: String.t() | {:ok, String.t()} | {:error, String.t()}
-  def climb([]), do: climb()
+  @spec assess(Standard.t(), map(), keyword()) :: Assessment.t()
+  def assess(standard, facts, opts \\ [])
 
-  def climb(limit: limit) when is_integer(limit) and limit > 0,
-    do: Report.preview(report(), limit)
+  def assess(%Standard{id: id, checks: checks}, facts, opts)
+      when is_binary(id) and is_non_struct_map(facts) do
+    opts = Keyword.validate!(opts, at: nil, errors: %{}, evidence: %{}, exceptions: %{})
+    errors = opts[:errors]
+    evidence = opts[:evidence]
+    exceptions = exceptions!(opts[:exceptions], checks, opts[:at])
+    validate_sources!(checks, errors, evidence)
 
-  def climb(propose: target) when is_atom(target) or is_binary(target) do
-    case Lock.propose(report(), target) do
-      {:unchanged, reason} -> {:error, reason}
-      result -> result
-    end
+    {results, _} =
+      Enum.map_reduce(checks, %{}, fn check, met ->
+        row = Result.evaluate(check, {facts, opts}, met)
+        met = if row.status == :met, do: Map.put(met, check.id, true), else: met
+        {Assessment.annotate(row, exceptions[check.id]), met}
+      end)
+
+    %Assessment{standard: id, results: results, errors: errors}
   end
 
-  def climb(_), do: {:error, "Use a positive limit or propose a named standard."}
+  def assess(_, _, _), do: raise(ArgumentError, "expected a check standard and a facts map")
 
-  @doc "Collect nonzero statuses from an arguments-only callback. Use ci/0 for plugin results."
-  @spec review(([String.t()] -> non_neg_integer()), Plan.t()) :: [String.t()]
-  def review(run, plan \\ Plan.current()) do
-    for %{id: id, spec: spec} <- Plan.executions(plan), run.(spec.args) != 0, do: id
+  defp validate_sources!(checks, errors, evidence)
+       when is_non_struct_map(errors) and is_non_struct_map(evidence) do
+    names = MapSet.new(checks, & &1.fact)
+
+    unless Enum.all?(Map.keys(errors) ++ Map.keys(evidence), &MapSet.member?(names, &1)),
+      do: raise(ArgumentError, "unknown fact key in errors or evidence")
   end
 
-  @doc "Return the commands and standards that apply to this project."
-  @spec checks() :: [Plugin.command()]
-  def checks, do: commands(Plan.current())
+  defp validate_sources!(_, _, _), do: raise(ArgumentError, "expected fact-keyed maps")
 
-  @doc "Return the baseline plus a specific selection of plugins for a standalone preview."
-  @spec checks([atom()]) :: [Plugin.command()]
-  def checks(plugins), do: commands(Plan.preview(plugins))
+  defp exceptions!(exceptions, _, _) when exceptions == %{}, do: %{}
 
-  defp commands(plan) do
-    for item <- Plan.executions(plan), do: {item.spec.args, item.spec.description}
+  defp exceptions!(exceptions, checks, %DateTime{} = at) when is_non_struct_map(exceptions) do
+    date =
+      at
+      |> DateTime.shift_zone!("Etc/UTC", Calendar.UTCOnlyTimeZoneDatabase)
+      |> DateTime.to_date()
+
+    required = for check <- checks, check.required, into: MapSet.new(), do: check.id
+
+    Map.new(exceptions, fn
+      {id, %{reason: reason, expires: %Date{} = expiry}} when is_binary(reason) ->
+        unless MapSet.member?(required, id) and String.trim(reason) != "",
+          do: raise(ArgumentError, "expected a requirement and an exception reason")
+
+        {id,
+         %{
+           reason: reason,
+           expires: Date.to_iso8601(expiry),
+           expired: Date.compare(date, expiry) == :gt
+         }}
+
+      _ ->
+        raise ArgumentError, "expected dated exceptions"
+    end)
   end
+
+  defp exceptions!(_, _, _),
+    do: raise(ArgumentError, "expected exceptions and an explicit at datetime")
 end

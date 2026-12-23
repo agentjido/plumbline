@@ -23,11 +23,16 @@ defmodule Plumbline.MixProject do
           "Issues" => "#{@source_url}/issues"
         },
         files:
-          ~w(lib priv/credo.exs priv/doctor.exs guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md LICENSE LICENSES/Covenant-MIT.txt CHANGELOG.md)
+          ~w(lib guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md usage-rules.md LICENSE LICENSES/Covenant-MIT.txt CHANGELOG.md)
       ],
       docs: docs(),
-      test_ignore_filters: ["test/plumbline/standard.exs"],
-      dialyzer: [plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir]],
+      test_ignore_filters: [
+        "test/plumbline/standard.exs",
+        "test/plumbline/mutations/measurement.exs"
+      ],
+      dialyzer: [
+        plt_add_apps: [:mix, :ex_unit, :doctor, :decimal, :credo, :dialyxir, :req, :yamerl]
+      ],
       deps: deps()
     ]
   end
@@ -39,16 +44,21 @@ defmodule Plumbline.MixProject do
       main: "overview",
       source_ref: "v#{@version}",
       extras:
-        ~w(guides/overview.md guides/getting-started.md guides/tune.md guides/contracts.md guides/ci-and-locks.md CHANGELOG.md),
+        ~w(guides/overview.md guides/getting-started.md guides/sources.md guides/github.md guides/tune.md guides/contracts.md guides/ci-and-locks.md CHANGELOG.md),
       groups_for_extras: [Guides: ~r/^guides\//, Project: ["CHANGELOG.md"]],
       groups_for_modules: [
         "Public API": [
           Plumbline,
+          Plumbline.Standard,
+          Plumbline.Check,
+          Plumbline.Assessment,
           Plumbline.APICase,
-          Plumbline.Standard.Requirement,
-          Plumbline.Standard.Exclusion
+          Plumbline.BehaviorCase,
+          Plumbline.Measurement,
+          Plumbline.Project,
+          Plumbline.Config
         ],
-        "Plugin API": [Plumbline.Plugin, ~r/^Plumbline\.Contract\./],
+        "Plugin API": [Plumbline.Plugin, Plumbline.Command, Plumbline.Execution, Plumbline.Runner],
         "Built-in checks": ~r/^Plumbline\.(Plugins|Credo)\./,
         "Mix tasks": ~r/^Mix\.Tasks\.Plumbline/,
         Internals: ~r/^Plumbline\./
@@ -58,12 +68,24 @@ defmodule Plumbline.MixProject do
 
   defp deps do
     [
+      {:lynx, "~> 0.4.0", only: :test},
+
+      # HTTP requests and static GitHub workflow inspection
+      {:req, "~> 0.7.5", runtime: false},
+      {:yamerl, "~> 0.10.0", optional: true, runtime: false},
+
+      # Built-in quality checks
       {:credo, "~> 1.7", runtime: false},
       {:dialyxir, "~> 1.4", runtime: false},
       {:doctor, "~> 0.23.0", runtime: false},
+      {:reach, "~> 2.8.4", only: :dev, runtime: false},
+      {:ex_dna, "~> 1.6.0", only: :dev, runtime: false},
+
+      # Documentation and releases
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:git_ops, "~> 2.13.0", only: :dev, runtime: false},
-      # Exercise every supported Credo package during Plumbline development.
+
+      # Credo extensions for development and tests
       {:credo_contrib, "~> 0.4.0", only: [:dev, :test], runtime: false},
       {:credo_naming, "~> 2.1.0", only: [:dev, :test], runtime: false},
       {:ex_slop, "~> 0.4.5", only: [:dev, :test], runtime: false},

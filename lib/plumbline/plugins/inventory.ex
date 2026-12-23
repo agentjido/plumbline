@@ -1,294 +1,162 @@
 defmodule Plumbline.Plugins.Inventory do
-  @moduledoc "Select required components, package usage rules and performance test inventories."
+  @moduledoc "Check the component map, published usage rules and performance suites."
   @behaviour Plumbline.Plugin
-
-  alias Plumbline.Contract.{Context, Spec}
-
-  @impl true
-  @spec plan(Context.t(), keyword()) :: {:ok, Spec.t()}
-  def plan(_, opts) do
-    settings = settings(opts)
-    {:ok, %{Spec.command(command(settings)) | inputs: pages(), settings: settings}}
-  end
-
-  @doc "Track linked pages literally, including paths that contain glob characters."
-  @spec pages() :: [Spec.input()]
-  def pages, do: for([_, path, _] <- component_rows(), local_page?(path), do: {:path, path})
+  alias Plumbline.Plugins.Findings
 
   @impl true
-  @spec check(keyword()) :: Plumbline.Plugin.command()
-  def check(opts \\ []), do: command(settings(opts))
+  def check, do: Findings.checks("inventory", ~w(components usage_rules load bench)a)
 
-  defp settings(opts) do
-    settings =
-      Keyword.validate!(opts,
-        components: [],
-        covenants: [],
-        usage_rules: false,
-        load: false,
-        bench: false
-      )
+  @doc false
+  def checks(opts) do
+    names = Keyword.get(opts, :components, [])
 
-    for key <- [:components, :covenants],
-        not names?(settings[key]),
-        do: Mix.raise("Expected a list of names for #{key}.")
+    unless is_list(names) and Enum.all?(names, &(is_binary(&1) and String.trim(&1) != "")),
+      do: raise(ArgumentError, "expected component names")
 
-    for key <- [:usage_rules, :load, :bench],
-        not is_boolean(settings[key]),
-        do: Mix.raise("Expected a boolean for #{key}.")
+    checks = Findings.select!(__MODULE__, opts, components: [])
 
-    Map.new(settings, fn {key, value} -> {Atom.to_string(key), value} end)
+    if names != [] and not Enum.any?(checks, &(&1.fact == "inventory.components")),
+      do: raise(ArgumentError, "select :components to require named components")
+
+    checks
   end
 
-  @doc "Check that each required name is a nonempty string."
-  @spec names?(term()) :: boolean()
-  def names?(ids), do: is_list(ids) and Enum.all?(ids, &(is_binary(&1) and String.trim(&1) != ""))
-
-  defp command(settings) do
-    {["plumbline.inventory", JSON.encode!(settings)],
-     "component map, usage rules and performance suites"}
+  @impl true
+  def observe(keys, opts) do
+    Findings.collect(keys, "project inventory", fn
+      "inventory.components" -> components(Keyword.get(opts, :components, []))
+      "inventory.usage_rules" -> usage()
+      "inventory.load" -> suite(:load)
+      "inventory.bench" -> suite(:bench)
+    end)
   end
 
-  @doc "Check selected inventories against the current folder and explicit package file list."
-  @spec assess(map(), [String.t()] | nil) :: [String.t()]
-  def assess(settings, files) do
-    ids = Map.get(settings, "components", [])
-    required = Map.get(settings, "covenants", [])
+  @doc false
+  def links, do: component_table() |> elem(1) |> parse_links()
 
-    checks = [
-      {required != [], fn -> covenants(required) end},
-      {ids != [] or File.regular?("components.md"), fn -> components(ids) end},
-      {settings["usage_rules"] || File.regular?("usage-rules.md"), fn -> usage(files) end},
-      {settings["load"], fn -> suite("load") end},
-      {settings["bench"], fn -> suite("bench") end}
-    ]
+  defp component_table do
+    readme =
+      Regex.replace(~r/^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1\h*\r?$/ms, read("README.md"), "")
 
-    case for({enabled, run} <- checks, enabled, do: run.()) do
-      [] -> ["inventory no component map, usage rules or selected performance suite"]
-      results -> results |> List.flatten() |> Enum.sort()
+    case Regex.run(~r/^##\h+Components\h*\r?$(.*?)(?=^##?\h|\z)/ims, readme) do
+      [_, section] -> {"README.md under ## Components", section}
+      nil -> {"components.md", read("components.md")}
     end
   end
 
-  @doc "Check only the component map and its required names."
-  @spec components([String.t()]) :: [String.t()]
-  def components(ids) do
-    rows = component_rows()
-    names = Enum.map(rows, &hd/1)
-    missing = for id <- Enum.uniq(ids) -- names, do: "component_missing #{id}"
-    duplicates = for {id, n} <- Enum.frequencies(names), n > 1, do: "component_duplicate #{id}"
-
-    invalid =
-      for [id, path, owner] <- rows,
-          String.trim(owner) == "" or not populated_page?(path),
-          do: "component_entry #{id} check ownership and #{path}"
-
-    if rows == [],
-      do: ["component_map missing or empty components.md"],
-      else: missing ++ duplicates ++ invalid
-  end
-
-  defp component_rows do
+  defp parse_links(text) do
     Regex.scan(
-      ~r/^\|\s*\[`?([^`\]]+)`?\]\(([^)]+)\)\s*\|\s*([^|]*)\|/m,
-      read("components.md"),
+      ~r/^\|\h*\[`?([^`\]]+)`?\]\(([^)]+)\)\h*\|\h*([^|\r\n]*)\|/m,
+      text,
       capture: :all_but_first
     )
   end
 
-  defp populated_page?(path) do
-    local_page?(path) and File.regular?(path) and String.trim(read(path)) != ""
-  end
+  defp components(required) do
+    {source, text} = component_table()
+    rows = parse_links(text)
+    names = Enum.map(rows, &hd/1)
+    missing = for name <- Enum.uniq(required) -- names, do: "Add #{name} to #{source}."
 
-  defp local_page?(path) do
-    String.ends_with?(path, ".md") and Path.type(path) == :relative and
-      ".." not in Path.split(path)
-  end
-
-  # Two spaces continue a field, unless the next line starts another field.
-  @value ~S"\S[^\r\n]*(?:\R[ \t]{2,}(?![-*+]\h+\*\*[a-z_]+:\*\*)\S[^\r\n]*)*"
-  @must ~r/^\h*[-*+]\h+\*\*must:\*\*\h+(#{@value})/m
-  @scope ~r/^\h*[-*+]\h+\*\*scope:\*\*\h*(#{@value})/m
-  @status ~r/^\h*[-*+]\h+\*\*status:\*\*\h*(\S+)/m
-  @kind ~r/^\h*[-*+]\h+\*\*kind:\*\*\h*(\S+)/m
-  @testable ~w(functional non-functional persisted-format ordering security)
-
-  @doc "Detect existing declarations without requiring a contract library."
-  @spec contracts?() :: boolean()
-  def contracts?, do: pages_of_obligations() != []
-
-  defp pages_of_obligations, do: Path.wildcard("test/contracts/**/*.obligations.md")
-  defp contracts, do: for(path <- pages_of_obligations(), do: {path, read(path)})
-
-  # Inventory asks for a record per module. The independent step also needs
-  # a statement and a passing test for each ID.
-  defp covenants(required) do
-    {_, declared, _} = obligations([])
-    owners = for {_, row} <- declared, row.must, name <- row.modules, do: name
-
-    for id <- Enum.uniq(required) -- owners, do: "covenant_missing #{id}"
-  end
-
-  @type covenant :: %{
-          path: Path.t(),
-          modules: [String.t()],
-          boundary: String.t() | nil,
-          must: String.t() | nil
-        }
-
-  @doc "Return the contract test directories, declarations by ID and any issues."
-  @spec obligations([String.t()]) :: {[Path.t()], %{String.t() => covenant()}, [String.t()]}
-  def obligations(ids) do
-    files = contracts()
-    {groups, issues} = Enum.unzip(Enum.map(files, &obligations_in/1))
-    entries = List.flatten(groups)
-    names = Enum.map(entries, &elem(&1, 0))
-    missing = for id <- Enum.uniq(ids) -- names, do: "test/contracts missing obligation #{id}"
-    duplicates = for {id, n} <- Enum.frequencies(names), n > 1, do: "duplicate obligation #{id}"
-    dirs = if files == [], do: [], else: ["test/contracts"]
-    {dirs, Map.new(entries), missing ++ duplicates ++ List.flatten(issues)}
-  end
-
-  defp obligations_in({path, text}) do
-    modules = modules(text)
-
-    sections =
-      Regex.scan(~r/^###\h+(\S+)(.*?)(?=^[#]{1,3}\h|\z)/ms, text, capture: :all_but_first)
-
-    entries =
-      for [id, body] <- sections, field(body, @status) != "retired" do
-        {id,
-         %{path: path, modules: modules || [], boundary: boundary(body), must: field(body, @must)}}
-      end
-
-    # An archive can retain retired IDs after its last module has moved.
-    issues = [
-      {is_list(modules) and (modules != [] or entries == []),
-       "#{path} missing opening modules list"},
-      {sections != [], "#{path} missing obligation ID"}
-    ]
-
-    missing = for {id, %{must: nil}} <- entries, do: "#{path} #{id} missing must statement"
+    duplicates =
+      for {name, count} <- Enum.frequencies(names),
+          count > 1,
+          do: "Remove the duplicate #{name} in #{source}."
 
     invalid =
-      for [id, body] <- sections, reason = invalid_fields(body), do: "#{path} #{id} #{reason}"
+      for [name, path, owner] <- rows,
+          String.trim(owner) == "" or not page?(path) or String.trim(read(path)) == "",
+          do: "Check the owner and linked page #{path} for #{name} in #{source}."
 
-    {entries, missing ++ invalid ++ for({false, message} <- issues, do: message)}
+    if rows == [],
+      do: ["Add a table of component links and owners under ## Components in README.md."],
+      else: missing ++ duplicates ++ invalid
   end
 
-  defp invalid_fields(body) do
-    cond do
-      Enum.any?([@status, @kind, @scope, @must], &(length(Regex.scan(&1, body)) > 1)) ->
-        "repeats a status, kind, scope or must field"
+  @doc false
+  def page?(path),
+    do:
+      Path.type(path) == :relative and ".." not in Path.split(path) and
+        Path.extname(path) == ".md"
 
-      field(body, @status) not in [nil, "active", "retired"] ->
-        "needs an active or retired status"
-
-      field(body, @kind) not in [nil | @testable] ->
-        "needs a testable kind. Review exceptions separately."
-
-      true ->
-        nil
-    end
-  end
-
-  defp modules(text) do
-    with [_, header] <- Regex.run(~r/\A---\R(.*?)^---(?:\R|\z)/ms, text),
-         names when is_list(names) <- module_list(String.trim(header)),
-         true <- Enum.all?(names, &Regex.match?(~r/\A[A-Z]\w*(?:\.[A-Z]\w*)*\z/, &1)) do
-      Enum.uniq(names)
-    else
-      _ -> nil
-    end
-  end
-
-  defp module_list(header) do
-    case Regex.run(~r/\Amodules:\h*\[(.*)\]\z/, header) do
-      [_, items] -> split_modules(String.trim(items))
-      nil -> block_modules(String.split(header, ~r/\R/))
-    end
-  end
-
-  defp split_modules(""), do: []
-  defp split_modules(items), do: Enum.map(String.split(items, ","), &String.trim/1)
-
-  defp block_modules(["modules:", _ | _] = lines) do
-    Enum.map(tl(lines), fn line ->
-      case Regex.run(~r/\A\h*-\h+(\S+)\h*\z/, line) do
-        [_, name] -> name
-        nil -> ""
-      end
-    end)
-  end
-
-  defp block_modules(_), do: nil
-
-  defp field(body, pattern) do
-    case Regex.run(pattern, body) do
-      [_, value] -> value |> String.trim() |> String.replace(~r/\h*\R\h+/, " ")
-      nil -> nil
-    end
-  end
-
-  defp boundary(body) do
-    if value = field(body, @scope), do: String.replace(value, ~r/^`([^`]+)`$/, "\\1")
-  end
-
-  @doc "Check only consumer instructions and package inclusion."
-  @spec usage([String.t()] | nil) :: [String.t()]
-  def usage(files) do
+  defp usage do
     path = "usage-rules.md"
     text = read(path)
-    listed = is_nil(files) or Enum.any?(files, fn pattern -> path in Path.wildcard(pattern) end)
+    package = Mix.Project.config()[:package] || []
+    # Hex's default file list does not include usage-rules.md.
+    listed = Enum.any?(package[:files] || [], &(path in Path.wildcard(&1)))
+    excluded = Enum.any?(package[:exclude_patterns] || [], &(path =~ &1))
 
-    checks = [
-      {Regex.match?(~r/^#\h+\S/m, text), "missing title"},
-      {Regex.match?(~r/^##\h+\S[^\n]*\n(?:\h*\n)*\h*[^#\s]/m, text), "missing populated section"},
-      {listed, "absent from package files"}
-    ]
-
-    for {false, reason} <- checks, do: "#{path} #{reason}"
+    for {false, message} <- [
+          {Regex.match?(~r/^#\h+\S/m, text), "Add a title to #{path}."},
+          {Regex.match?(~r/^##\h+\S[^\n]*\n(?:\h*\n)*\h*[^#\s]/m, text),
+           "Write a section in #{path}."},
+          {listed and not excluded, "Include #{path} in package files in mix.exs."}
+        ],
+        do: message
   end
 
   defp suite(tag) do
-    tests = Path.wildcard("test/perf/**/*_test.exs")
+    script =
+      tag == :bench and
+        Enum.any?(Path.wildcard("test/bench/**/*_bench.exs"), fn file ->
+          case Code.string_to_quoted(read(file)) do
+            {:ok, {:__block__, _, []}} -> false
+            {:ok, _} -> true
+            _ -> false
+          end
+        end)
 
-    scripts =
-      tag == "bench" and Enum.any?(Path.wildcard("test/bench/**/*_bench.exs"), &script?/1)
-
-    if scripts or Enum.any?(tests, &tagged?(&1, tag)),
-      do: [],
-      else: ["#{tag} missing performance suite"]
-  end
-
-  defp script?(file) do
-    case Code.string_to_quoted(read(file)) do
-      {:ok, {:__block__, _, []}} -> false
-      {:ok, _} -> true
-      _ -> false
-    end
+    tests = Enum.any?(Path.wildcard("test/perf/**/*_test.exs"), &tagged?(&1, tag))
+    if script or tests, do: [], else: ["Add a test tagged :#{tag} under test/perf/."]
   end
 
   defp tagged?(file, tag) do
     case Code.string_to_quoted(read(file)) do
-      {:ok, ast} ->
-        Enum.any?(Macro.prewalker(ast), fn
-          {:@, _, [{attr, _, [value]}]}
-          when attr in [:tag, :moduletag, :describetag] and is_atom(value) ->
-            Atom.to_string(value) == tag
-
-          _ ->
-            false
-        end)
-
-      _ ->
-        false
+      {:ok, ast} -> tag in suite_tags(ast, %{})
+      {:error, _} -> false
     end
   end
 
-  defp read(path) do
-    case File.read(path) do
-      {:ok, text} -> text
-      _ -> ""
+  # Attributes belong to a module, describe block or the next test. A single
+  # case carrying both performance tags cannot establish two distinct suites.
+  defp suite_tags(block, inherited) do
+    nodes =
+      case block do
+        {:__block__, _, entries} -> entries
+        node -> [node]
+      end
+
+    {_, _, found} = Enum.reduce(nodes, {inherited, %{}, []}, &tags/2)
+    found
+  end
+
+  defp tags({:@, _, [{kind, _, [value]}]}, {common, pending, found})
+       when kind in [:moduletag, :describetag, :tag] do
+    opts = if is_atom(value), do: [{value, true}], else: value
+
+    flags =
+      if Keyword.keyword?(opts), do: opts |> Keyword.take([:load, :bench]) |> Map.new(), else: %{}
+
+    if kind == :tag,
+      do: {common, Map.merge(pending, flags), found},
+      else: {Map.merge(common, flags), pending, found}
+  end
+
+  defp tags({kind, _, [_, [do: block]]}, {common, pending, found})
+       when kind in [:describe, :defmodule] do
+    scope = if kind == :describe, do: common, else: %{}
+    {common, pending, suite_tags(block, scope) ++ found}
+  end
+
+  defp tags({:test, _, [_, _ | _]}, {common, pending, found}) do
+    case for({tag, true} <- Map.merge(common, pending), do: tag) do
+      [one] -> {common, %{}, [one | found]}
+      _ -> {common, %{}, found}
     end
   end
+
+  defp tags(_, state), do: state
+
+  defp read(path), do: if(File.regular?(path), do: File.read!(path), else: "")
 end

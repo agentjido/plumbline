@@ -55,12 +55,12 @@ jobs:
         with:
           otp-version: "29"
           elixir-version: "1.20.5"
+      - run: bash .github/scripts/setup-lean.sh
       - run: mix deps.get --check-locked
       - name: Preflight
         run: |
           mix hex.audit
-          mix plumbline.ci
-          mix plumbline.package_rules
+          mix plumbline
           mix docs --warnings-as-errors
           mix hex.publish --dry-run --yes
       - name: Preview the version and changelog

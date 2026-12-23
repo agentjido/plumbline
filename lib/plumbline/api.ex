@@ -1,92 +1,185 @@
 defmodule Plumbline.API do
-  @moduledoc """
-  Read the public declarations of a compiled Elixir module. A spec implies the
-  export at that arity. An export without its own spec keeps its name and arity.
-  """
-
+  @moduledoc false
   alias Code.Typespec
 
-  @type contracts :: %{
-          optional(:result) => :unverified | :passed | :failed,
-          count: non_neg_integer(),
-          digest: String.t() | nil,
-          status: :none | :unprotected | :protected | :changed
-        }
+  @typep source :: module() | Path.t()
+  @typep declarations :: [String.t()]
+  @typep denial :: :hidden | {atom(), 0..255 | :all}
+  @typep contract :: {declarations(), [denial()]}
+  @typep surface :: declarations() | :internal | :missing
 
-  @doc "Compare the names and contents of API tests with the accepted digest."
-  @spec contracts(String.t() | nil, [{Path.t(), String.t()}]) :: contracts()
-  def contracts(accepted, files \\ files()) do
-    digest =
-      if files != [], do: :crypto.hash(:sha256, :erlang.term_to_binary(files)) |> Base.encode16()
+  @doc "Resolve a literal module alias without evaluating code from the contract file."
+  @spec module!(Macro.t()) :: module()
+  def module!({:__aliases__, _, parts}) do
+    unless Enum.all?(parts, &is_atom/1),
+      do: raise(ArgumentError, "use a fully qualified module name")
 
-    status =
-      cond do
-        is_nil(accepted) and is_nil(digest) -> :none
-        is_nil(accepted) -> :unprotected
-        accepted == digest -> :protected
-        true -> :changed
-      end
-
-    %{count: length(files), digest: digest, status: status}
+    Module.concat(parts)
   end
 
-  @doc "Select the same contract files for the CI check and the lock."
-  @spec files() :: [{Path.t(), String.t()}]
-  def files, do: elem(discover(), 0)
+  def module!(_), do: raise(ArgumentError, "use a fully qualified module name")
 
-  @doc "Keep invalid candidates in the plan and digest so a parse error cannot disable the check."
-  @spec discover() :: {[{Path.t(), String.t()}], [String.t()]}
-  def discover do
-    for path <- Path.wildcard("test/plumbline/**/*_test.exs") |> Enum.sort(:desc),
-        body = File.read!(path),
-        String.contains?(body, "Plumbline.APICase"),
-        reduce: {[], []} do
-      acc -> collect(path, body, acc)
+  @doc """
+  Separate public declarations from export denials in a quoted contract.
+
+  Reject a contract that both declares and denies the same name and arity.
+  """
+  @spec contract(Macro.t()) :: contract()
+  def contract(block) do
+    {rules, declarations} =
+      Enum.split_with(statements(block), &match?({:@, _, [{:deny, _, _}]}, &1))
+
+    deny = Enum.flat_map(rules, &denials!/1)
+
+    for {:@, _, [{kind, _, [entry]}]} <- declarations,
+        kind in [:function, :macro, :spec],
+        {name, arity} <- declared(entry),
+        denied?(deny, name, arity) do
+      raise ArgumentError, "#{name}/#{arity} is both declared and denied"
     end
+
+    {normalize({:__block__, [], declarations}), deny}
   end
 
-  defp collect(path, body, {files, errors} = acc) do
-    case Code.string_to_quoted(body) do
-      {:ok, ast} ->
-        if contract?(ast), do: {[{path, body} | files], errors}, else: acc
+  defp declared({:when, _, [spec | _]}), do: declared(spec)
+  defp declared({:"::", _, [{name, _, args}, _]}) when is_list(args), do: [{name, length(args)}]
+  defp declared(entries) when is_list(entries), do: entries
+  defp declared(_), do: []
 
-      {:error, {location, reason, _}} ->
-        message = if is_tuple(reason), do: elem(reason, 0), else: reason
-        issue = "#{path}:#{location[:line]} invalid API contract: #{message}"
-        {[{path, body} | files], [issue | errors]}
-    end
-  end
+  defp denied?(rules, name, arity), do: {name, arity} in rules or {name, :all} in rules
 
-  defp contract?(ast) do
-    Enum.any?(Macro.prewalker(ast), fn
-      {:use, _, [{:__aliases__, _, parts} | _]} ->
-        parts in [[:Plumbline, :APICase], [:"Elixir", :Plumbline, :APICase]]
+  defp denials!({:@, _, [{:deny, _, [:hidden]}]}), do: [:hidden]
 
-      _ ->
-        false
+  defp denials!({:@, _, [{:deny, _, [rules]}]}) when is_list(rules) and rules != [] do
+    Enum.map(rules, fn
+      {name, arity} = rule when is_atom(name) and (arity == :all or arity in 0..255) -> rule
+      _ -> invalid_deny!()
     end)
   end
 
-  @doc "Return the declarations for a public_api block, in deterministic order."
-  @spec declarations(module()) :: [String.t()]
-  def declarations(module) do
-    with {:module, ^module} <- Code.ensure_loaded(module),
-         {:docs_v1, _, _, _, doc, _, docs} when doc != :hidden <- Code.fetch_docs(module),
-         {:ok, types} <- Typespec.fetch_types(module),
-         {:ok, specs} <- Typespec.fetch_specs(module),
-         {:ok, callbacks} <- Typespec.fetch_callbacks(module) do
-      hidden = hidden_members(docs)
+  defp denials!(_), do: invalid_deny!()
 
-      fields(module) ++
-        types(types, hidden) ++
-        exports(module, specs, hidden) ++
-        callbacks(module, callbacks, hidden)
-    else
-      _ ->
-        raise ArgumentError,
-              "Cannot read public API for #{inspect(module)}. Compile a public module with docs and debug info."
+  defp invalid_deny! do
+    raise ArgumentError, "expected @deny :hidden or @deny name: arity with 0 to 255 or :all"
+  end
+
+  @doc "List denied exports first, followed by changes to the reviewed declarations."
+  @spec changes(source(), :internal | contract()) :: [String.t()]
+  def changes(source, :internal), do: diff(:internal, read(source))
+
+  def changes(source, {expected, rules}) do
+    {actual, violations} = surface(source, rules)
+    violations ++ diff(expected, actual)
+  end
+
+  @doc """
+  Read public declarations from a module or a BEAM file path.
+
+  Return `:internal` for a hidden module and `:missing` if the file is absent.
+  Raise if the file lacks the information needed to compare declarations.
+  """
+  @spec read(source()) :: surface()
+  def read(source), do: elem(surface(source, []), 0)
+
+  defp surface(module, rules) when is_atom(module) do
+    case :code.where_is_file(~c"#{module}.beam") do
+      :non_existing -> {:missing, []}
+      path -> surface(List.to_string(path), rules)
     end
   end
+
+  defp surface(path, rules) do
+    case Code.fetch_docs(path) do
+      {:docs_v1, _, _, _, :hidden, _, _} -> {:internal, []}
+      {:docs_v1, _, _, _, _, _, docs} -> declarations(path, docs, rules)
+      {:error, :module_not_found} -> {:missing, []}
+      _ -> raise ArgumentError, "cannot read docs for #{path}"
+    end
+  end
+
+  # A child Mix command can compile a newer module than the one loaded in
+  # this VM. Read exports, struct fields and callbacks from the same BEAM.
+  defp declarations(path, docs, rules) do
+    beam = File.read!(path)
+
+    with {:ok, {module, chunks}} <-
+           :beam_lib.chunks(beam, [:exports, :debug_info, :abstract_code]),
+         {:debug_info_v1, backend, data} <- chunks[:debug_info],
+         {:ok, %{struct: struct}} <- backend.debug_info(:elixir_v1, module, data, []),
+         {:raw_abstract_v1, forms} <- chunks[:abstract_code],
+         {:ok, types} <- Typespec.fetch_types(beam),
+         {:ok, specs} <- Typespec.fetch_specs(beam),
+         {:ok, callbacks} <- Typespec.fetch_callbacks(beam) do
+      hidden = hidden_members(docs)
+      optional = for {:attribute, _, :optional_callbacks, keys} <- forms, key <- keys, do: key
+
+      # An explicit denial covers even a compiler-generated export.
+      generated = generated_exports(struct, callbacks)
+
+      members =
+        for {name, arity} = key <- chunks[:exports],
+            key not in generated or denied?(rules, name, arity),
+            do: member(name, arity)
+
+      {denied, allowed} =
+        Enum.split_with(members, fn {_, name, arity} = key ->
+          denied?(rules, name, arity) or (:hidden in rules and key in hidden)
+        end)
+
+      violations = for {kind, name, arity} <- denied, do: "! denied #{kind} #{name}/#{arity}"
+
+      entries =
+        fields(struct) ++
+          types(types, hidden) ++
+          exports(allowed, specs, hidden) ++
+          callbacks(optional, callbacks, hidden)
+
+      {normalize(Enum.join(entries, "\n")), violations}
+    else
+      _ -> raise ArgumentError, "cannot read debug info for #{path}"
+    end
+  end
+
+  @doc "Report missing modules, visibility changes, removals and additions in a contract comparison."
+  @spec diff(:internal | declarations(), surface()) :: [String.t()]
+  def diff(:internal, :internal), do: []
+  def diff(_, :missing), do: ["module is missing"]
+  def diff(:internal, _), do: ["expected an internal module, found a public module"]
+  def diff(_, :internal), do: ["expected a public module, found an internal module"]
+
+  def diff(expected, actual) do
+    removed = for item <- expected -- actual, do: "- " <> item
+    added = for item <- actual -- expected, do: "+ " <> item
+    removed ++ added
+  end
+
+  @doc "Sort declarations and union members so source order and location do not affect comparison."
+  @spec normalize(Macro.t() | String.t()) :: declarations()
+  def normalize(nil), do: []
+  def normalize(""), do: []
+  def normalize(source) when is_binary(source), do: normalize(Code.string_to_quoted!(source))
+
+  def normalize(block) do
+    block
+    |> statements()
+    |> Enum.map(fn item -> item |> Macro.postwalk(&canonical/1) |> Macro.to_string() end)
+    |> Enum.sort()
+  end
+
+  defp statements(nil), do: []
+  defp statements({:__block__, _, entries}), do: entries
+  defp statements(entry), do: [entry]
+
+  defp canonical({:|, _, [left, right]}) do
+    (alternatives(left) ++ alternatives(right))
+    |> Enum.sort_by(&Macro.to_string/1, :desc)
+    |> Enum.reduce(fn item, union -> {:|, [], [item, union]} end)
+  end
+
+  defp canonical(node), do: Macro.update_meta(node, fn _ -> [] end)
+
+  defp alternatives({:|, _, [left, right]}), do: alternatives(left) ++ alternatives(right)
+  defp alternatives(item), do: [item]
 
   defp hidden_members(docs) do
     for {{kind, name, arity}, _, _, :hidden, meta} <- docs,
@@ -95,13 +188,11 @@ defmodule Plumbline.API do
         do: {kind, name, n}
   end
 
-  defp fields(module) do
-    if keys = module.__info__(:struct) do
-      fields = for key <- keys, do: {key.field, if(key.required, do: :required, else: :optional)}
-      ["@struct " <> inspect(Enum.sort(fields), limit: :infinity)]
-    else
-      []
-    end
+  defp fields(nil), do: []
+
+  defp fields(keys) do
+    fields = for key <- keys, do: {key.field, if(key.required, do: :required, else: :optional)}
+    ["@struct " <> inspect(Enum.sort(fields), limit: :infinity)]
   end
 
   defp types(types, hidden) do
@@ -116,12 +207,17 @@ defmodule Plumbline.API do
     |> Enum.sort()
   end
 
-  defp exports(module, specs, hidden) do
+  defp generated_exports(struct, callbacks) do
+    [__info__: 1, module_info: 0, module_info: 1] ++
+      if(struct, do: [__struct__: 0, __struct__: 1], else: []) ++
+      if(callbacks != [], do: [behaviour_info: 1], else: [])
+  end
+
+  defp exports(members, specs, hidden) do
     signatures = signatures(specs)
 
-    for kind <- [:function, :macro],
-        {name, arity} <- members(module, kind),
-        {kind, name, arity} not in hidden do
+    for {kind, name, arity} = key <- members,
+        key not in hidden do
       case Map.get(signatures, {kind, name, arity}) do
         nil -> ["@#{kind} #{name}: #{arity}"]
         entries -> Enum.sort(Enum.map(entries, &declaration(kind, &1)))
@@ -130,16 +226,7 @@ defmodule Plumbline.API do
     |> List.flatten()
   end
 
-  defp members(module, :function),
-    do: module.__info__(:functions) -- [__struct__: 0, __struct__: 1]
-
-  defp members(module, :macro), do: module.__info__(:macros)
-
-  defp callbacks(_module, [], _hidden), do: []
-
-  defp callbacks(module, callbacks, hidden) do
-    optional = module.behaviour_info(:optional_callbacks)
-
+  defp callbacks(optional, callbacks, hidden) do
     for {{name, arity} = key, entries} <- Enum.sort(callbacks),
         {kind, callback, n} = member(name, arity),
         tag = if(kind == :macro, do: :macrocallback, else: :callback),

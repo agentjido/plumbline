@@ -1,5 +1,5 @@
 defmodule Plumbline.Credo.MaxFileLength do
-  @moduledoc "Report one finding when a source file exceeds the physical line limit."
+  @moduledoc false
 
   use Credo.Check,
     category: :refactor,

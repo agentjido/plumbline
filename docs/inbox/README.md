@@ -3,6 +3,20 @@
 Use the [documentation workflow](../AGENTS.md) to review new material.
 Paths in the log start at the project root. Keep one row per source.
 
+## Candidate review on 2026-12-23
+
+| Source | Destination | Status | Review |
+| --- | --- | --- | --- |
+| 1.0 rewrite | [Migration](../../guides/overview.md#migrate-from-the-09-project-api) and [commands](../../guides/tune.md) | placed | Updated installation, CI, contract examples and the assessment flow. The earlier prototype notes below are historical. |
+
+## Review on 2026-12-22
+
+| Source | Destination | Status | Review |
+| --- | --- | --- | --- |
+| Built-in mutation, HTTP and GitHub plugins | [Sources](../../guides/sources.md) | placed | Checked shared facts, missing evidence and transport errors. Compared GitHub readings with Keeper on the same revision. |
+| One evaluation path for Plumbline | [Assessment](../reference/assessment.md) | placed | Traced the core, project checks, Tune, GitHub and HTTP. Checked the boundaries with the engine and ladder tests. |
+| Plumbline 1.0 API and simplification request | [Plan](../plans/plumbline-1-0.md) | placed | Traced callers, migrated project checks and replayed the saved Keeper results. The plan records local verification. |
+
 ## Native contract verification on 2026-12-17
 
 | Source | Destination | Status | Review |

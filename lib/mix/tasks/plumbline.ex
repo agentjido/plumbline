@@ -1,179 +1,159 @@
 defmodule Mix.Tasks.Plumbline do
   use Mix.Task
-  alias Mix.Tasks.Plumbline.Step
-  alias Plumbline.Catalog
-  alias Plumbline.Report
-  alias Plumbline.Standards
-  alias Plumbline.Terminal
 
-  @shortdoc "Assess the current project and report quality gaps"
+  alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation}
+
+  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--github OWNER/REPO] [--help | -h]"
+  @shortdoc "Assess the current Mix project"
   @moduledoc """
-  Run all enabled checks in the current folder. Use mix plumbline.ci to enforce the result.
-  Use --report to read the last matching assessment without running checks.
+  #{@usage}
+
+  Run a fresh assessment in declaration order and save the full report for climb.
+  The default checks compilation, formatting and tests.
+
+    --only      Verify one configured check or plugin and its prerequisites.
+    --agent     Print one JSON report with checks, evidence and gaps.
+    --github    Also read repository settings and default branch protection with gh.
+    --help, -h  Show this help without running checks.
+
+  Exit 0 when the assessment passes and 1 when it fails. Goals are advisory.
   """
 
-  @version Mix.Project.config()[:version]
-
   @impl true
-  @spec run([String.t()]) :: :ok
-  def run([]), do: Terminal.run()
-  def run(["--verbose"]), do: human(Plumbline.ci())
-  def run(["--agent"]), do: agent(quiet_assessment())
-  def run(["--report"]), do: human(Plumbline.report())
-  def run(["--report", "--agent"]), do: agent(Plumbline.report())
-  def run(["--agent", "--report"]), do: run(["--report", "--agent"])
-  def run(["--only", name]), do: Step.selected(name, false)
-  def run(["--only", name, "--agent"]), do: Step.selected(name, true)
-  def run(["--agent", "--only", name]), do: run(["--only", name, "--agent"])
+  def run(args), do: run(args, :assess, @moduledoc)
 
-  def run(["--help"]),
-    do:
-      IO.puts(
-        @moduledoc <>
-          """
+  @doc false
+  def run(args, mode, help) do
+    switches = [help: :boolean, agent: :boolean, github: :string, only: [:string, :keep]]
 
-          mix plumbline [--agent]                Run a fresh assessment
-          mix plumbline --verbose                Show tool output and settings
-          mix plumbline --report [--agent]       Read local evidence
-          mix plumbline --only STEP [--agent]    Run a focused check
-          mix plumbline.behavior                 Run named scenarios with ExUnit
-          mix plumbline.init                     Prepare a maintainer interview
-          mix plumbline.ci                       Fail on required findings
-          mix plumbline.challenge [GROUP ...]    Find changes the proofs miss
-          mix plumbline.climb [--agent]          List repairs from local evidence
-          mix plumbline.lock                     Preview the project lock
-          mix plumbline.lock --write             Write the project lock for review
+    switches =
+      if mode == :climb, do: [limit: :integer, fresh: :boolean] ++ switches, else: switches
 
-          Built-in steps: #{Enum.join(Catalog.steps(), " ")}
-          For a configured project plugin, use its module name.
-          """
-      )
+    case OptionParser.parse(args, strict: switches, aliases: [h: :help], return_separator: true) do
+      {opts, [], []} ->
+        if Keyword.get(opts, :limit, 1) < 1, do: Mix.raise("Expected a positive limit")
 
-  def run(_),
-    do: Mix.raise("Usage: mix plumbline [--verbose | [--report | --only STEP] [--agent]]")
+        if length(Keyword.get_values(opts, :only)) > 1, do: Mix.raise("Pass --only once")
 
-  defp quiet_assessment do
-    parent = Process.group_leader()
-    {:ok, sink} = StringIO.open("")
+        if opts[:help], do: IO.puts(help), else: execute(mode, opts)
 
-    try do
-      Process.group_leader(self(), sink)
-      Plumbline.ci()
-    after
-      Process.group_leader(self(), parent)
-      StringIO.close(sink)
+      _ ->
+        Mix.raise(hd(String.split(help, "\n")))
     end
   end
+
+  defp execute(mode, opts) do
+    passed? = report(&System.cmd/3, [mode: mode] ++ opts)
+    if mode == :assess and not passed?, do: exit({:shutdown, 1})
+  end
+
+  @doc false
+  def report(command, opts \\ []) do
+    Mix.Project.get!()
+    project = to_string(Mix.Project.config()[:app] || "umbrella")
+    unless opts[:agent], do: Mix.shell().info("Plumbline · #{project}")
+
+    standard =
+      Keyword.get_lazy(opts, :standard, fn -> load_standard!(opts[:github]) end)
+
+    full =
+      if selector = opts[:only] do
+        assess(project, Config.focus!(standard, selector), command, opts)
+      else
+        Evidence.report(standard, opts[:mode] == :climb and !opts[:fresh], fn ->
+          assess(project, standard, command, opts)
+        end)
+      end
+
+    report =
+      if limit = opts[:limit], do: Map.update!(full, "gaps", &Enum.take(&1, limit)), else: full
+
+    print(report, opts)
+    report["passed"]
+  end
+
+  defp load_standard!(github) do
+    Config.load!(".plumbline.exs", github)
+  rescue
+    e in ArgumentError -> Mix.raise(Exception.message(e))
+  end
+
+  defp print(report, opts) do
+    cond do
+      opts[:agent] ->
+        IO.puts(JSON.encode!(report))
+
+      opts[:mode] == :climb ->
+        for %{"id" => id, "next_step" => step, "verify" => verify} <- report["gaps"] do
+          Mix.shell().info("#{id} · #{step}\n  Verify with #{Enum.join(verify, " ")}")
+        end
+
+      true ->
+        human(report)
+    end
+  end
+
+  defp assess(project, standard, command, opts) do
+    sources = Keyword.take(opts, [:github, :reader, :http_reader])
+    assessment = Project.assess([standard: standard, command: command, env: Mix.env()] ++ sources)
+    checks = Enum.map(assessment.results, &result(&1, assessment.errors))
+
+    %{
+      "project" => project,
+      "passed" => Assessment.passed?(assessment),
+      "summary" => %{passed: Enum.count(checks, &(&1.status == :met)), total: length(checks)},
+      "checks" => checks,
+      "gaps" => Recommendation.gaps(assessment, standard, opts[:github])
+    }
+  end
+
+  defp result(%{blocked_by: _} = row, _errors), do: row
+
+  defp result(row, errors) do
+    result = Map.merge(Map.take(row.evidence, [:command, :output, :source]), row)
+
+    result =
+      if result[:command],
+        do: Map.put(result, :exit_code, Map.get(row.evidence, :exit_code, row.actual)),
+        else: result
+
+    if error = errors[row.fact], do: Map.put(result, :error, error), else: result
+  end
+
+  defp percent(value) when is_float(value), do: "#{Float.floor(value, 2)}%"
+  defp percent(value), do: "#{value}%"
+
+  defp detail(%{unit: "percent", actual: value, target: %{min: min}}) when is_number(value),
+    do: " #{percent(value)} (minimum #{min}%)"
+
+  defp detail(%{blocked_by: ids}), do: " (blocked by #{Enum.join(ids, ", ")})"
+  defp detail(%{status: :met}), do: ""
+  defp detail(%{status: :unknown}), do: " (unknown)"
+  defp detail(%{exit_code: code}), do: " (exit #{code})"
+  defp detail(check), do: " (#{inspect(check.actual)})"
 
   defp human(report) do
-    project = Mix.Project.config()
-    aliases = project[:aliases] || []
-    deps = Enum.map(project[:deps] || [], &elem(&1, 0))
-    package = project[:app] || "umbrella"
+    for check <- report["checks"] do
+      label =
+        if check[:command], do: check[:source] || Enum.join(check.command, " "), else: check.fact
 
-    lines = [
-      "#{package} #{project[:version]} · Plumbline #{@version} · #{Mix.env()}",
-      summary(report),
-      "Adoption   #{adoption(package, deps)}",
-      "CI refs    #{references(aliases)}",
-      "Detected   #{summarize(Catalog.detected(project, deps))}",
-      "Checks and settings",
-      Enum.map(report.plan, &Report.describe(&1, report))
-    ]
+      label = if check.required, do: label, else: "goal · #{label}"
 
-    lines |> List.flatten() |> Enum.join("\n") |> Mix.shell().info()
-  end
-
-  defp agent(report), do: IO.puts(JSON.encode!(Report.agent(report)))
-
-  defp summary(report) do
-    rows =
-      for {id, title, problems} <- report.standards do
-        "  #{String.pad_trailing(title, 13)} #{result(id, problems, report)}"
-      end
-
-    [
-      "CI         #{Report.verdict(report)} · #{policy(report)}",
-      Report.levels(report),
-      issues("Failed", report.failures),
-      issues("Advisory", report.advisories),
-      api_summary(report.api),
-      behavior_summary(report.behavior),
-      Report.scenarios(report.observations["obligations"]),
-      Report.available(report),
-      "Next       #{report.next}",
-      rows,
-      for(
-        row <- report.practices,
-        row.status != :off,
-        do: "  #{String.pad_trailing(row.title, 24)} #{row.status} · #{row.run}"
-      )
-    ]
-  end
-
-  defp policy(%{protected: nil}), do: "no lock · all enabled checks required"
-
-  defp policy(report), do: "#{Report.protection(report)} required"
-
-  defp api_summary(%{status: :none}),
-    do: "API tests  0 · none · mix plumbline.api.generate MyModule"
-
-  defp api_summary(api) do
-    hint =
-      cond do
-        api.status == :changed -> "restore the approved files or request review"
-        api.result == :failed -> "mix test test/plumbline"
-        true -> "test/plumbline"
-      end
-
-    "API tests  #{api.count} · #{api.status} · #{api.result} · #{hint}"
-  end
-
-  defp behavior_summary(%{status: :none}), do: []
-
-  defp behavior_summary(behavior) do
-    unit = if behavior.count == 1, do: "file", else: "files"
-    "Behavior   #{behavior.count} #{unit} · #{behavior.status} · #{behavior.result}"
-  end
-
-  defp issues(_, []), do: []
-  defp issues(label, checks), do: String.pad_trailing(label, 11) <> Enum.join(checks, ", ")
-
-  defp result(_, :unknown, _), do: "unverified"
-
-  defp result(id, [], report) do
-    if Standards.covers?(report.measured, id) do
-      "met"
-    else
-      {_, title, _} = Enum.find(report.standards, fn {_, _, issues} -> issues != [] end)
-      "checks passed · reach #{title} first"
+      mark = %{met: "✓", drift: "✗", unknown: "?"}[check.status]
+      Mix.shell().info("  #{mark} #{label}#{detail(check)}")
+      if check.status != :met and check[:output], do: Mix.shell().info(check.output)
     end
+
+    errors =
+      for %{status: :unknown, error: error} <- report["checks"],
+          is_binary(error),
+          uniq: true,
+          do: error
+
+    Enum.each(errors, &Mix.shell().info(&1))
+
+    verdict = if report["passed"], do: "PASS", else: "FAIL"
+    summary = report["summary"]
+    Mix.shell().info("#{verdict} · #{summary.passed}/#{summary.total} checks")
   end
-
-  defp result(id, _, report), do: Map.fetch!(report.summaries, id)
-
-  defp adoption(:plumbline, _), do: "self"
-
-  defp adoption(_, deps) do
-    if :plumbline in deps, do: "direct dependency", else: "no direct dependency"
-  end
-
-  defp references(aliases) do
-    names =
-      for {name, commands} <- aliases, "plumbline.ci" in List.wrap(commands), do: to_string(name)
-
-    tasks = Enum.map_join(["plumbline.ci" | names], "|", &Regex.escape/1)
-    pattern = ~r/^[^#\n]*\bmix\h+(?:#{tasks})(?=$|[\s#;&|"'])/m
-
-    workflows =
-      for file <- Path.wildcard(".github/workflows/*.{yml,yaml}"),
-          {:ok, body} <- [File.read(file)],
-          Regex.match?(pattern, body),
-          do: file
-
-    summarize(Enum.map(names, &"mix #{&1} alias") ++ workflows)
-  end
-
-  defp summarize([]), do: "none found"
-  defp summarize(items), do: Enum.join(items, ", ")
 end

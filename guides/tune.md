@@ -1,50 +1,28 @@
-# Measure changes with Tune
+# Migrate 0.9 Mix commands
 
-Tune prints one JSON report. You choose the edits. Keep the obligations
-and checks fixed.
+The 1.0 candidate has three tasks. Run `mix plumbline` to enforce the
+standard, `mix plumbline.climb` to find the next action and
+`mix plumbline.mutate` to generate mutation evidence.
 
-## Run a Credo loop
+| Previous command | Current workflow |
+| --- | --- |
+| `mix plumbline.ci` | Use `mix plumbline` locally and in CI. Check its exit status. |
+| `mix plumbline.step` | Run `mix plumbline --only CHECK`. This includes prerequisites. |
+| `mix plumbline.coverage` | Select a [coverage check](getting-started.md#share-test-evidence) and run `mix plumbline --only coverage`. |
+| `mix plumbline.package_rules` and `mix plumbline.inventory` | Select the plugin in the standard and run `mix plumbline --only package_rules` or `mix plumbline --only inventory`. |
+| `mix plumbline.api.generate` and `mix plumbline.api.check` | Review declarations in [APICase](contracts.md) and verify them with `mix plumbline --only public_api`. |
+| `mix plumbline.behavior` | Select `:behavior` and run `mix plumbline --only behavior`. |
+| `mix plumbline.challenge` | Define a [target](getting-started.md#test-a-mutation) and run `mix plumbline.mutate NAME`. |
+| `mix plumbline.github` | Configure [read-only GitHub checks](github.md). Apply settings changes separately. |
+| `mix plumbline.init` and `mix plumbline.lock` | Review and commit the list in `.plumbline.exs` and the contract tests. |
+| `mix plumbline.tune` | Use the measurements and recommendations in `mix plumbline.climb --agent`. Historical comparisons have no direct replacement. |
 
-Use the same Mix environment and settings for both runs. Store the reports
-outside the repository.
+## Verify one change
 
-```sh
-reports=$(mktemp -d)
-mix compile
-mix plumbline.tune --agent --only credo > "$reports/base.json"
-# Edit the code. Do not change .plumbline.exs or .credo.exs.
-mix plumbline.tune --agent --only credo --against "$reports/base.json" \
-  > "$reports/next.json"
-jq '.comparison.status, (.objectives[]
-    | {status, current, gap, delta, incomparable, findings, preservation})' \
-  "$reports/next.json"
-```
+Run `mix plumbline.climb --agent --limit 1`. Match the first gap to its
+check by ID. Inspect its evidence and read the suggested change. Run the
+argument list in `verify` after the fix. A focused check leaves the last
+full assessment intact. Finish with `mix plumbline`.
 
-## Decide when progress counts
-
-Count Credo progress when all three conditions hold.
-
-- `comparison.status` is `comparable` and `incomparable` is empty.
-- `delta` is a negative number. A null delta has no valid comparison.
-- `preservation.status` is `pass` and `regressions` is empty.
-
-A smaller count can hide a new finding. Compare the IDs in `findings.added`
-and `findings.removed`. A delta of -1 with one added finding fails
-`no_new_findings`. Fix or revert that edit.
-
-The status is `pass` only when `gap` is 0. The status `unverified` means
-missing or conflicting evidence. Do not count it as zero or as a pass.
-
-## Choose the scope
-
-`--only credo` leaves `complete` null. `--through readable` runs Build,
-Readable, the test suite and the independent checks and sets `target_met`.
-A run without `--only` or `--through` is the full assessment. Only a full
-run can return `complete: true`. Run `mix plumbline.ci` to enforce the
-approved requirements. See
-[CI and locks](ci-and-locks.md) and [contracts](contracts.md).
-
-## Report the result
-
-Report the scope, comparison status, delta, changed findings and preservation
-status. A Credo result does not show that the tests pass.
+A successful climb command can report a failed assessment. Use the
+[CI verdict](ci-and-locks.md) to decide whether a change passes.

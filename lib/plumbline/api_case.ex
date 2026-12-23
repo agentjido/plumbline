@@ -1,74 +1,44 @@
 defmodule Plumbline.APICase do
   @moduledoc """
-  Define an ExUnit contract for the exact public shape of a compiled module.
-  Start with `mix plumbline.api.generate MyModule` and review the generated test.
+  Check public declarations in ordinary ExUnit tests. Use literal, fully
+  qualified module names so the public API check can read the same contracts.
   """
-
   alias Plumbline.API
 
-  @doc "Set up an ExUnit case and import public_api/2."
-  @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
     quote do
       use ExUnit.Case, unquote(opts)
-      import Plumbline.APICase, only: [public_api: 2]
+      import Plumbline.APICase, only: [public_api: 2, internal: 1]
     end
   end
 
-  @doc "Check a literal declaration block without executing it or defining any functions."
-  @spec public_api(Macro.t(), keyword()) :: Macro.t()
+  @doc """
+  Compare the reviewed declarations with the compiled public surface.
+
+  Use `@deny assess: 1` to forbid an exported function or macro at one
+  arity, or `@deny debug: :all` for every arity. This includes hidden exports.
+  Use `@deny :hidden` to forbid all hidden functions and macros in this module,
+  including callback implementations. Generated struct helpers are exempt.
+  """
   defmacro public_api(module, do: block) do
-    name = Macro.to_string(module)
-    resolved = Macro.expand(module, __CALLER__)
-    expected = Macro.to_string(block)
-    path = Path.relative_to_cwd(__CALLER__.file)
+    contract(module, API.contract(block), __CALLER__)
+  end
+
+  @doc "Require an existing module with @moduledoc false."
+  defmacro internal(module), do: contract(module, :internal, __CALLER__)
+
+  defp contract(module, expected, env) do
+    name = API.module!(module)
+
+    if name != Macro.expand(module, env),
+      do: raise(ArgumentError, "use a fully qualified module name")
 
     quote do
-      @tag plumbline_api: unquote(path), plumbline_api_module: unquote(resolved)
-
-      test unquote("public API of #{name}") do
-        changes = Plumbline.APICase.diff(unquote(resolved), unquote(expected))
-
-        if changes != [] do
-          flunk(unquote("Public API changed for #{name}\n") <> Enum.join(changes, "\n"))
-        end
+      @tag plumbline_api: unquote(name)
+      test unquote("API of #{inspect(name)}") do
+        changes = API.changes(unquote(name), unquote(Macro.escape(expected)))
+        if changes != [], do: flunk(Enum.join(changes, "\n"))
       end
     end
   end
-
-  @doc "List removed and added declarations relative to the reviewed contract."
-  @spec diff(module(), String.t()) :: [String.t()]
-  def diff(module, source) do
-    expected = normalize(source)
-    actual = module |> API.declarations() |> Enum.join("\n") |> normalize()
-    removed = for item <- expected -- actual, do: "- " <> item
-    added = for item <- actual -- expected, do: "+ " <> item
-    removed ++ added
-  end
-
-  defp normalize(source) do
-    source
-    |> Code.string_to_quoted!()
-    |> statements()
-    |> Enum.map(fn item ->
-      item
-      |> Macro.postwalk(&canonical/1)
-      |> Macro.to_string()
-    end)
-    |> Enum.sort()
-  end
-
-  defp statements({:__block__, _, entries}), do: entries
-  defp statements(entry), do: [entry]
-
-  defp canonical({:|, _, [left, right]}) do
-    (alternatives(left) ++ alternatives(right))
-    |> Enum.sort_by(&Macro.to_string/1, :desc)
-    |> Enum.reduce(fn item, union -> {:|, [], [item, union]} end)
-  end
-
-  defp canonical(node), do: Macro.update_meta(node, fn _ -> [] end)
-
-  defp alternatives({:|, _, [left, right]}), do: alternatives(left) ++ alternatives(right)
-  defp alternatives(item), do: [item]
 end
