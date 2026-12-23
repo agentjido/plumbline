@@ -41,9 +41,27 @@ jobs:
       - name: Check against the approved standard
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          PLUMBLINE_1_0_APPROVED_LOCK: ${{ vars.PLUMBLINE_1_0_APPROVED_LOCK }}
         run: |
+          set -euo pipefail
           git show "$BASE:test/plumbline/standard.lock" > "$RUNNER_TEMP/base.lock"
-          PLUMBLINE_BASE_LOCK="$RUNNER_TEMP/base.lock" mix plumbline.ci
+          baseline="$RUNNER_TEMP/base.lock"
+
+          # Remove this one-time approval after the push to main passes.
+          prior=e8ac0463b1c77d7bd35a28e67f438db8543cf939512892becc0a6cc9fe22d7de
+          target=8d7e4fd2cd26106a2df3ac971f70de62a74d096870c1f724c0057490aba6f708
+          digest() { sha256sum < "$1" | cut -d ' ' -f1; }
+          if [[ "$(digest "$baseline")" == "$prior" &&
+                "$(digest test/plumbline/standard.lock)" == "$target" ]]; then
+            : "${PLUMBLINE_1_0_APPROVED_LOCK:?Missing approved Plumbline 1.0 lock}"
+            printf '%s\n' "$PLUMBLINE_1_0_APPROVED_LOCK" > "$RUNNER_TEMP/approved.lock"
+            cmp "$RUNNER_TEMP/approved.lock" test/plumbline/standard.lock
+            baseline="$RUNNER_TEMP/approved.lock"
+            echo "Verified the approved Plumbline 1.0 lock migration."
+          fi
+
+          unset PLUMBLINE_1_0_APPROVED_LOCK
+          PLUMBLINE_BASE_LOCK="$baseline" mix plumbline.ci
 
   gate:
     name: CI gate
