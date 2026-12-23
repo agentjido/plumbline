@@ -1,5 +1,5 @@
 defmodule Plumbline.Plugins.Mix.Doctor do
-  @moduledoc "Measure documentation and typespec coverage in one Doctor run."
+  @moduledoc "Measure public documentation and check typespecs in public and hidden modules."
   @behaviour Plumbline.Plugin
   alias Plumbline.{Check, Command, Plugin, Runner}
   alias Plumbline.Plugins.Findings
@@ -69,17 +69,28 @@ defmodule Plumbline.Plugins.Mix.Doctor do
   def measure([]), do: Mix.raise("Doctor found no modules")
 
   def measure(modules) do
+    {hidden, public} =
+      modules |> Enum.sort_by(&{&1.file, &1.module}) |> Enum.split_with(&hidden?/1)
+
     for field <- @fields, into: %{} do
+      scope = if field in ["specs", "struct_types"], do: public ++ hidden, else: public
+
       counts =
-        for m <- modules,
+        for m <- scope,
             {missed, total, what} = count(field, m),
             do: {missed, total, "#{m.file} (#{m.module}) · Add #{missed} #{what}."}
 
       lines = for {missed, _, line} <- counts, missed > 0, do: line
 
       {"doctor." <> field,
-       [Enum.sum_by(counts, &elem(&1, 0)), Enum.sum_by(counts, &elem(&1, 1)), Enum.sort(lines)]}
+       [Enum.sum_by(counts, &elem(&1, 0)), Enum.sum_by(counts, &elem(&1, 1)), lines]}
     end
+  end
+
+  # Doctor counts both a documented module and @moduledoc false as documented.
+  defp hidden?(report) do
+    module = Module.safe_concat([report.module])
+    match?({:docs_v1, _, _, _, :hidden, _, _}, Code.fetch_docs(module))
   end
 
   defp count("function_docs", m), do: {m.missed_docs, m.functions, "@doc"}

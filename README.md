@@ -62,6 +62,11 @@ It requires a `usage-rules.md` file with a title and a populated section.
 Include that file in the package file list in `mix.exs`. To raise the
 minimum coverage, use `[jido: [coverage: 95]]`.
 
+Coverage excludes modules compiled from `test/support/` and honors the
+project's `test_coverage[:ignore_modules]`. Doctor checks documentation on
+public modules and their public functions. It checks typespecs and struct
+types in both public and hidden modules.
+
 Jido suggests a first behavior contract. Once you declare a contract,
 its tests must run and pass. Jido checks each Gherkin scenario and each
 numbered lesson in the same ExUnit run. Mutation targets and survivor

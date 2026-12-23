@@ -145,9 +145,9 @@ and the following measurements.
 
 | Measurement | Required | Goal |
 | --- | ---: | ---: |
-| Line coverage | 90% | 95% |
-| Function documentation | 90% | 100% |
-| Function typespecs | 90% | 100% |
+| Line coverage outside `test/support/` | 90% | 95% |
+| Public function documentation in public modules | 90% | 100% |
+| Function typespecs in public and hidden modules | 90% | 100% |
 | Module documentation, struct types and exception documentation | 100% | |
 
 Jido requires ExDoc groups for public modules, listed and grouped guides,
@@ -221,8 +221,13 @@ numbered lessons, a component inventory or performance tests.
 | `:package_rules` | `:module_groups`, `:guides`, `:navigation`, `:examples`, `:lessons` |
 | `:inventory` | `:components`, `:usage_rules`, `:load`, `:bench` |
 
-The standalone Doctor checks require 100%. Use `.doctor.exs` for project
-exclusions. Run `:compile` before checking module groups. The guides check
+The standalone Doctor checks require 100%. Doctor excludes modules with
+`@moduledoc false` from module, function and exception documentation totals.
+An absent `@moduledoc` still counts as missing documentation. Doctor checks
+typespecs and struct types in both public and hidden modules. Each list of
+findings shows public modules first. Use `.doctor.exs` for project exclusions.
+
+Run `:compile` before checking module groups. The guides check
 compares local files with ExDoc extras. Navigation checks the groups for
 listed guides. The examples check looks for misplaced scripts and a missing
 `examples/README.md`. The lessons check looks for matching number prefixes,
@@ -359,6 +364,9 @@ to enable excluded tests. Omit case filters such as `:tag`, `:tags` and
 `:scenario` so that the check covers the whole file.
 
 The coverage report ranks files by missed lines and lists uncovered ranges.
+The total and the file list exclude modules compiled from `test/support/`.
+Plumbline also applies the module names and regular expressions in the
+project's `test_coverage[:ignore_modules]`. Other test paths still count.
 Climb shows how many more lines the first unmet target needs.
 
 Write the following feature in `features/cart.feature`.

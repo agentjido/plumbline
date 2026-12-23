@@ -11,6 +11,9 @@ The [Jido standard](../guides/getting-started.md#use-the-jido-standard)
 combines the local baseline with required checks and goals. Core uses the
 requirement flag on each check. A group name has no effect on the verdict.
 Coverage and Doctor each supply one observation for both thresholds.
+Coverage excludes `test/support/` from totals and file rankings. Doctor checks
+documentation on public modules and their public functions. It checks specs
+and struct types in public and hidden modules and lists public findings first.
 The [selection examples](../guides/getting-started.md#select-individual-checks)
 show how to reuse individual checks without the full standard.
 

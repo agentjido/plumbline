@@ -301,10 +301,10 @@ defmodule Plumbline.Plugins.QualityTest do
     end)
   end
 
-  defp doctor do
-    row = %{
+  defp doctor_row do
+    %{
       file: "lib/example.ex",
-      module: "Example",
+      module: "Plumbline",
       functions: 10,
       missed_docs: 1,
       missed_specs: 1,
@@ -313,8 +313,43 @@ defmodule Plumbline.Plugins.QualityTest do
       properties: [is_exception: false],
       is_protocol_implementation: false
     }
+  end
 
-    {"PLUMBLINE_DOCTOR " <> JSON.encode!(Doctor.measure([row])), 0}
+  defp doctor(rows \\ [doctor_row()]) do
+    {"PLUMBLINE_DOCTOR " <> JSON.encode!(Doctor.measure(rows)), 0}
+  end
+
+  test "Doctor measures docs only for public modules and reports their missing specs first" do
+    public = %{doctor_row() | file: "lib/z.ex", has_module_doc: false}
+
+    hidden = %{
+      doctor_row()
+      | module: "Plumbline.Plugins.Mix.Test.Coverage",
+        file: "lib/a.ex",
+        missed_docs: 10,
+        has_struct_type_spec: false,
+        properties: [is_exception: true]
+    }
+
+    [mod, docs, specs, structs, exceptions] =
+      assess([:doctor], fn _, _, _ -> doctor([hidden, public]) end).results
+
+    assert mod.actual == 0
+    assert docs.actual == 90
+    assert docs.evidence.total == 10
+    assert specs.evidence.total == 20
+    assert ["lib/z.ex" <> _, "lib/a.ex" <> _] = specs.evidence.findings
+    assert Doctor.recommend(specs) =~ "lib/z.ex"
+    assert structs.actual == 50
+    assert exceptions.evidence.total == 0
+  end
+
+  test "a hidden helper needs specs but no function docs" do
+    helper = %{doctor_row() | module: "Plumbline.Plugins.Findings", missed_specs: 0}
+    run = fn row -> assess([:doctor], fn _, _, _ -> doctor([row]) end) end
+
+    assert Assessment.passed?(run.(helper))
+    refute Assessment.passed?(run.(%{helper | missed_specs: 1}))
   end
 
   test "Doctor checks one report and rejects missing evidence" do

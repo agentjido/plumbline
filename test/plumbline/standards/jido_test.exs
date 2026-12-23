@@ -1,23 +1,36 @@
 defmodule Plumbline.Standards.JidoTest do
   use ExUnit.Case
 
+  alias __MODULE__.{App, Helper}
   alias Plumbline.{Assessment, Config, Project, Recommendation}
   alias Plumbline.Plugins.Mix.Test.Coverage
 
-  test "count an executable line once and respect the project's module exclusions" do
+  test "coverage excludes test/support and project exclusions from totals and file rankings" do
+    for {mod, file} <- [{Helper, "test/support/sub/helper.ex"}, {App, "test/supporting/app.ex"}] do
+      Code.compile_string("defmodule #{inspect(mod)} do end", Path.expand(file))
+
+      on_exit(fn ->
+        :code.purge(mod)
+        :code.delete(mod)
+      end)
+    end
+
     rows = [
       {{App, 0}, {1, 0}},
       {{App, 1}, {0, 1}},
       {{App, 1}, {1, 0}},
       {{App, 2}, {0, 1}},
+      {{Helper, 1}, {1, 0}},
+      {{Helper, 2}, {0, 1}},
       {{Generated, 1}, {1, 0}},
       {{App.Support, 2}, {1, 0}}
     ]
 
-    assert Coverage.counts(rows, [App, Generated, App.Support], [
-             Generated,
-             ~r/Support$/
-           ]) == {1, 2}
+    assert {1, 2, [%{file: "test/supporting/app.ex", ranges: ["2"]}]} =
+             Coverage.summarize(rows, [App, Helper, Generated, App.Support], [
+               Generated,
+               ~r/Support$/
+             ])
   end
 
   defp assess(reading, declarations \\ [:jido]) do

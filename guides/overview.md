@@ -69,6 +69,11 @@ Run `mix plumbline --only github`. All GitHub operations are read-only.
    thresholds and evidence with the 0.9 project. Run each
    [mutation target](getting-started.md#test-a-mutation) explicitly.
 
+Compare coverage again after the upgrade. Plumbline excludes `test/support/`
+from line coverage, so the percentage can increase or decrease. Doctor now
+excludes `@moduledoc false` modules from documentation totals. Their specs
+and struct types still count.
+
 For example, replace a project that selected the baseline and strict
 Credo with this list. Add the same required coverage floor that your
 project previously enforced. This example uses 90%.

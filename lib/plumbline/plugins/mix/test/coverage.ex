@@ -29,26 +29,29 @@ defmodule Plumbline.Plugins.Mix.Test.Coverage do
 
   defp report(ignored) do
     with {:result, rows, []} <- :cover.analyse(:coverage, :line) do
-      lines = lines(rows, :cover.modules(), ignored)
-      {covered, total} = totals(lines)
+      {covered, total, files} = summarize(rows, :cover.modules(), ignored)
       IO.puts("\nPLUMBLINE_LINES #{covered} #{total}")
-      IO.puts("PLUMBLINE_FILES " <> JSON.encode!(rank(lines)))
+      IO.puts("PLUMBLINE_FILES " <> JSON.encode!(files))
     end
   end
 
   # Several expressions can share a line. A hit on any of them covers that line.
   @doc false
-  @spec counts(list(), [module()], [module() | Regex.t()]) ::
-          {non_neg_integer(), non_neg_integer()}
-  def counts(rows, modules, ignored) do
-    rows |> lines(modules, ignored) |> totals()
+  @spec summarize(list(), [module()], [module() | Regex.t()]) ::
+          {non_neg_integer(), non_neg_integer(), [map()]}
+  def summarize(rows, modules, ignored) do
+    lines = lines(rows, modules, ignored)
+    covered = Enum.count(lines, fn {_, hits} -> hits > 0 end)
+    {covered, map_size(lines), rank(lines)}
   end
-
-  defp totals(lines), do: {Enum.count(lines, fn {_, hits} -> hits > 0 end), map_size(lines)}
 
   defp lines(rows, modules, ignored) do
     keep =
-      for mod <- modules, not Enum.any?(ignored, &ignored?(mod, &1)), into: MapSet.new(), do: mod
+      for mod <- modules,
+          not Enum.any?(ignored, &ignored?(mod, &1)),
+          not String.starts_with?(source(mod), "test/support/"),
+          into: MapSet.new(),
+          do: mod
 
     for {{mod, line} = key, {hits, _}} <- rows,
         line > 0,
@@ -58,13 +61,15 @@ defmodule Plumbline.Plugins.Mix.Test.Coverage do
     end
   end
 
+  defp source(mod) do
+    mod.module_info(:compile)[:source] |> to_string() |> Path.relative_to_cwd()
+  end
+
   @doc "Rank source files by missed lines and condense adjacent line numbers."
   @spec rank(map()) :: [map()]
   def rank(lines) do
     lines
-    |> Enum.group_by(fn {{mod, _}, _} ->
-      mod.module_info(:compile)[:source] |> to_string() |> Path.relative_to_cwd()
-    end)
+    |> Enum.group_by(fn {{mod, _}, _} -> source(mod) end)
     |> Enum.map(fn {file, entries} ->
       missing = for {{_, line}, 0} <- entries, uniq: true, do: line
 
