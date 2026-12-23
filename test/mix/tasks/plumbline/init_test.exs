@@ -37,7 +37,7 @@ defmodule Mix.Tasks.Plumbline.InitTest do
     EvidenceHelper.record(~w(format credo), 93.5)
     saved = File.read!("cover/plumbline-run.json")
     output = interview()
-    assert output =~ Plumbline.climb(limit: 1)
+    assert output =~ Plumbline.Report.preview(Plumbline.Runner.report(), 1)
     assert output =~ "93.5% coverage"
     assert output =~ "Offer the first repair"
     refute output =~ "mix credo --strict"
@@ -52,7 +52,7 @@ defmodule Mix.Tasks.Plumbline.InitTest do
   test "do not repeat a completed repair or offer to replace an approved floor" do
     EvidenceHelper.record([], 96.7)
     assert interview() =~ "Do not invent a defect"
-    assert {:ok, lock} = Plumbline.climb(propose: :tested)
+    assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), :tested)
     File.write!(Lock.path(), lock)
     output = interview()
     assert output =~ "Keep the protected 96% floor"

@@ -1,73 +1,56 @@
 defmodule PlumblineTest do
   use ExUnit.Case, async: true
 
-  defmodule ExamplePlugin do
-    @behaviour Plumbline.Plugin
-
-    @impl true
-    def check, do: {~w(example.check --strict), "example standard"}
-  end
+  alias Plumbline.Plan
+  alias Plumbline.Plugin
 
   defmodule RecursivePlugin do
     def check, do: {["plumbline.ci"], "run again"}
   end
 
-  test "all project checks run even after the extra Credo pass fails" do
-    failures =
-      Plumbline.review(fn args ->
-        send(self(), {:check, args})
-        if hd(args) == "doctor", do: 0, else: 1
-      end)
+  test "the project plan binds each check to its command in policy order" do
+    checks = Plan.executions(Plan.current())
 
-    assert failures ==
-             ~w(compile format deps.unlock xref credo plumbline_credo coverage plumbline.package_rules dialyzer Plumbline.Plugins.TestSuite api obligations)
+    assert Enum.map(checks, & &1.id) ==
+             ~w(compile format deps.unlock xref credo plumbline_credo coverage doctor plumbline.package_rules dialyzer Plumbline.Plugins.TestSuite api obligations)
 
-    assert_received {:check, ["credo", "--strict", "--format", "oneline", "--config-file", path]}
+    commands = Map.new(checks, &{&1.id, &1.spec.args})
+    assert commands["format"] == ~w(format --check-formatted)
+    assert commands["compile"] == ~w(compile --warnings-as-errors)
+    assert commands["deps.unlock"] == ~w(deps.unlock --check-unused)
+
+    assert commands["xref"] ==
+             ~w(xref graph --format cycles --label compile-connected --fail-above 0)
+
+    assert commands["credo"] == ~w(credo --strict)
+
+    assert ["credo", "--strict", "--format", "oneline", "--config-file", path] =
+             commands["plumbline_credo"]
+
     assert path == Application.app_dir(:plumbline, "priv/credo.exs")
-
-    assert_received {:check,
-                     ~w(xref graph --format cycles --label compile-connected --fail-above 0)}
-
-    assert_received {:check, ["credo", "--strict"]}
-    assert_received {:check, ["doctor", "--config-file", config, "--raise", "--failed"]}
+    assert commands["coverage"] == ~w(plumbline.coverage 90)
+    assert ["doctor", "--config-file", config, "--raise", "--failed"] = commands["doctor"]
     assert File.regular?(config)
-    assert_received {:check, ["dialyzer", "--list-unused-filters"]}
-    assert_received {:check, ["plumbline.package_rules"]}
+    assert commands["dialyzer"] == ~w(dialyzer --list-unused-filters)
+    assert commands["plumbline.package_rules"] == ["plumbline.package_rules"]
 
-    assert_received {:check,
-                     ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All" | files]}
+    assert ["test", "--seed", "0", "--formatter", "Plumbline.TestEvents.All" | files] =
+             commands["Plumbline.Plugins.TestSuite"]
 
     assert "test/plumbline/plugins/test_suite_test.exs" in files
-    assert_received {:check, ["plumbline.step", "obligations", "[]"]}
-  end
-
-  test "the review succeeds when every check passes" do
-    assert Plumbline.review(fn _ -> 0 end) == []
-  end
-
-  test "project plugins add checks once and leave the baseline intact" do
-    baseline = Plumbline.checks([])
-    assert length(baseline) == 6
-
-    plugins = [:format, :compile, :unused_deps, ExamplePlugin, :format]
-
-    assert [
-             {~w(format --check-formatted), _},
-             {~w(compile --warnings-as-errors), _},
-             {~w(deps.unlock --check-unused), _},
-             {~w(example.check --strict), "example standard"} | ^baseline
-           ] = Plumbline.checks(plugins)
+    assert ["plumbline.api.check", _ | _] = commands["api"]
+    assert commands["obligations"] == ["plumbline.step", "obligations", "[]"]
   end
 
   test "a missing plugin cannot silently remove a check" do
     assert_raise Mix.Error, ~r/Unknown Plumbline plugin/, fn ->
-      Plumbline.checks([:missing])
+      Plugin.resolve(:missing)
     end
   end
 
   test "plugins cannot invoke the CI task directly" do
     assert_raise Mix.Error, ~r/Invalid check/, fn ->
-      Plumbline.checks([RecursivePlugin])
+      Plugin.resolve(RecursivePlugin)
     end
   end
 end

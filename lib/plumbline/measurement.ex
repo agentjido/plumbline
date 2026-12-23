@@ -1,10 +1,5 @@
 defmodule Plumbline.Measurement do
-  @moduledoc """
-  Compare a scalar observation with one rule. Every input is an argument.
-  A rule has `equals`, numeric `min` and `max` bounds, or a `direction` that
-  requires strict improvement over a previous value. A missing value or a type
-  mismatch is `:unknown`. It never counts as met.
-  """
+  @moduledoc "Compare a scalar observation with an equality, interval or improvement rule."
 
   @type rule :: %{
           optional(:min) => number(),
@@ -14,73 +9,110 @@ defmodule Plumbline.Measurement do
         }
   @type result :: %{
           status: :met | :drift | :unknown,
+          reason: atom() | nil,
           gap: number() | nil,
-          reason: atom() | nil
+          actual: term(),
+          previous: term(),
+          confidence: term(),
+          trend: :improving | :stable | :worsening | :unknown
         }
 
+  @doc "Reject mixed, empty or invalid rules before collecting evidence."
+  @spec validate!(term()) :: :ok
+  def validate!(%{direction: d} = rule)
+      when map_size(rule) == 1 and d in [:minimize, :maximize],
+      do: :ok
+
+  def validate!(%{equals: v} = rule)
+      when map_size(rule) == 1 and (is_boolean(v) or is_number(v) or is_binary(v)),
+      do: :ok
+
+  def validate!(%{min: min, max: max} = rule)
+      when map_size(rule) == 2 and is_number(min) and is_number(max) and min <= max,
+      do: :ok
+
+  def validate!(%{min: min} = rule) when map_size(rule) == 1 and is_number(min), do: :ok
+  def validate!(%{max: max} = rule) when map_size(rule) == 1 and is_number(max), do: :ok
+  def validate!(_), do: raise(ArgumentError, "invalid measurement rule")
+
   @doc """
-  Compare a value or a map with `actual` and `previous` values.
-  The gap is the distance to the permitted interval. Other rules have no gap.
+  Evaluate a scalar or a sample with actual, previous and confidence fields.
+  An interval breach stays drift even if the gap exceeds the numeric range.
   """
   @spec evaluate(term(), rule()) :: result()
   def evaluate(sample, rule) do
     validate!(rule)
-    sample = if is_map(sample), do: sample, else: %{actual: sample}
-    {status, gap, reason} = compare(sample[:actual], sample[:previous], rule)
-    %{status: status, gap: round_gap(gap), reason: reason}
+    fields = if is_non_struct_map(sample), do: sample, else: %{actual: sample}
+    actual = Map.get(fields, :actual)
+    previous = Map.get(fields, :previous)
+    confidence = Map.get(fields, :confidence)
+    {status, gap, reason} = compare(actual, previous, confidence, rule)
+
+    %{
+      status: status,
+      gap: display_gap(gap),
+      reason: reason,
+      actual: actual,
+      previous: previous,
+      confidence: confidence,
+      trend: trend(previous, actual, rule)
+    }
   end
 
-  defp validate!(%{direction: d} = rule)
-       when map_size(rule) == 1 and d in [:minimize, :maximize],
-       do: :ok
+  defp compare(_, _, c, _) when not is_nil(c) and not (is_number(c) and c >= 0 and c <= 1),
+    do: {:unknown, nil, :invalid_confidence}
 
-  defp validate!(%{equals: v} = rule)
-       when map_size(rule) == 1 and (is_boolean(v) or is_number(v) or is_binary(v)),
-       do: :ok
+  defp compare(nil, _, _, _), do: {:unknown, nil, :missing_evidence}
 
-  defp validate!(%{min: min, max: max} = rule)
-       when map_size(rule) == 2 and is_number(min) and is_number(max) and min <= max,
-       do: :ok
+  defp compare(actual, previous, _, %{direction: _} = rule)
+       when is_number(actual) and is_number(previous),
+       do: verdict(trend(previous, actual, rule) == :improving)
 
-  defp validate!(%{min: min} = rule) when map_size(rule) == 1 and is_number(min), do: :ok
-  defp validate!(%{max: max} = rule) when map_size(rule) == 1 and is_number(max), do: :ok
-
-  defp validate!(rule),
-    do: raise(ArgumentError, "invalid measurement rule #{inspect(rule)}")
-
-  defp compare(nil, _, _), do: {:unknown, nil, :missing_evidence}
-
-  defp compare(actual, previous, %{direction: direction})
-       when is_number(actual) and is_number(previous) do
-    improved = if direction == :minimize, do: actual < previous, else: actual > previous
-    {verdict(improved), nil, nil}
-  end
-
-  defp compare(actual, _, %{direction: _}) when is_number(actual),
+  defp compare(actual, _, _, %{direction: _}) when is_number(actual),
     do: {:unknown, nil, :missing_baseline}
 
-  defp compare(actual, _, %{equals: target})
+  defp compare(actual, _, _, %{equals: target})
        when (is_boolean(actual) and is_boolean(target)) or
               (is_binary(actual) and is_binary(target)) or
               (is_number(actual) and is_number(target)),
-       do: {verdict(actual == target), nil, nil}
+       do: verdict(actual == target)
 
-  defp compare(actual, _, rule)
-       when is_number(actual) and (is_map_key(rule, :min) or is_map_key(rule, :max)) do
-    gap = distance(actual, rule)
-    {verdict(gap == 0), gap, nil}
+  defp compare(actual, _, _, rule)
+       when is_number(actual) and (is_map_key(rule, :min) or is_map_key(rule, :max)),
+       do: interval(actual, rule)
+
+  defp compare(_, _, _, _), do: {:unknown, nil, :invalid_type}
+
+  defp verdict(true), do: {:met, nil, nil}
+  defp verdict(false), do: {:drift, nil, nil}
+
+  defp interval(n, %{min: min}) when n < min, do: {:drift, difference(min, n), nil}
+  defp interval(n, %{max: max}) when n > max, do: {:drift, difference(n, max), nil}
+  defp interval(_, _), do: {:met, 0, nil}
+
+  # Converting large integers to floats can erase a one-unit gap.
+  @float_limit 9_007_199_254_740_992
+  defp difference(a, b)
+       when (a >= @float_limit or b <= -@float_limit) and a == trunc(a) and b == trunc(b),
+       do: trunc(a) - trunc(b)
+
+  defp difference(a, b) do
+    a - b
+  rescue
+    ArithmeticError -> nil
   end
 
-  defp compare(_, _, _), do: {:unknown, nil, :invalid_type}
+  defp display_gap(gap) when is_float(gap) and gap >= 1.0e-10, do: Float.round(gap, 12)
+  defp display_gap(gap), do: gap
 
-  defp distance(value, %{min: min}) when value < min, do: min - value
-  defp distance(value, %{max: max}) when value > max, do: value - max
-  defp distance(_, _), do: 0
+  defp trend(p, a, _) when not is_number(p) or not is_number(a), do: :unknown
+  defp trend(_, _, %{equals: _}), do: :unknown
+  defp trend(p, a, %{direction: :maximize}), do: change(p, a)
+  defp trend(p, a, %{direction: :minimize}), do: change(a, p)
+  defp trend(p, a, rule), do: change(elem(interval(a, rule), 1), elem(interval(p, rule), 1))
 
-  # Remove float noise without turning a real gap into zero.
-  defp round_gap(gap) when is_float(gap) and gap >= 1.0e-10, do: Float.round(gap, 12)
-  defp round_gap(gap), do: gap
-
-  defp verdict(true), do: :met
-  defp verdict(false), do: :drift
+  defp change(a, b) when is_nil(a) or is_nil(b), do: :unknown
+  defp change(a, b) when a < b, do: :improving
+  defp change(a, b) when a > b, do: :worsening
+  defp change(_, _), do: :stable
 end

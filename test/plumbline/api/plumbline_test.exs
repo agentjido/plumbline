@@ -2,13 +2,7 @@ defmodule Plumbline.Api.PlumblineTest do
   use Plumbline.APICase, async: true
 
   public_api Plumbline do
-    @spec checks() :: [Plumbline.Plugin.command()]
-    @spec checks([atom()]) :: [Plumbline.Plugin.command()]
-    @spec ci() :: Plumbline.Ladder.report()
-    @spec climb() :: String.t()
-    @spec climb(keyword()) :: String.t() | {:ok, String.t()} | {:error, String.t()}
-    @spec report() :: Plumbline.Ladder.report()
-    @function review: 1
-    @spec review(([String.t()] -> non_neg_integer()), Plumbline.Plan.t()) :: [String.t()]
+    @function assess: 2
+    @spec assess(Plumbline.Standard.t(), map(), keyword()) :: Plumbline.Assessment.t()
   end
 end

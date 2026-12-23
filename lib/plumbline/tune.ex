@@ -13,14 +13,17 @@ defmodule Plumbline.Tune do
   alias Plumbline.Measurement
   alias Plumbline.Plan
   alias Plumbline.Plugins.{Coverage, Credo, DefectChallenge, TestEvidence}
-  alias Plumbline.Standard
   alias Plumbline.Standards
-  alias Plumbline.Tune.Comparison
+  alias Plumbline.Tune.{Comparison, Project}
 
   @providers [
     __MODULE__,
     Comparison,
-    Standard,
+    Project,
+    Plumbline,
+    Plumbline.Assessment,
+    Plumbline.Standard,
+    Plumbline.Check,
     Measurement,
     Catalog,
     Standards,
@@ -43,7 +46,7 @@ defmodule Plumbline.Tune do
     snapshot = Evidence.snapshot(manifest)
 
     standard =
-      Standard.for_project(plan, reference: reference, floor: lock[:floor], only: opts[:only])
+      Project.for_project(plan, reference: reference, floor: lock[:floor], only: opts[:only])
 
     policy = Lock.policy(plan, nil)
     steps = select(standard.steps, opts[:only], through)
@@ -103,7 +106,7 @@ defmodule Plumbline.Tune do
   defp select(steps, only, through) do
     selected =
       for {step, order} <- Enum.with_index(steps, 1),
-          is_nil(only) or only == Standard.name(step.id),
+          is_nil(only) or only == Project.name(step.id),
           not Standards.advisory?(Standards.task(step.id), through),
           do: {step, order}
 
@@ -120,7 +123,7 @@ defmodule Plumbline.Tune do
     identity = Digest.hash({policy["check " <> URI.encode(task)], revisions})
 
     step
-    |> Standard.assess(observation)
+    |> Project.assess(observation)
     |> Map.merge(%{"order" => order, "policy" => identity})
     |> enforce(check, step.id)
     |> inventory()

@@ -93,7 +93,7 @@ defmodule Plumbline.LadderTest do
     File.mkdir_p!("test/plumbline")
     path = "test/plumbline/demo_test.exs"
     File.write!(path, "use Plumbline.APICase")
-    assert Plumbline.report().api.count == 1
+    assert Plumbline.Runner.report().api.count == 1
     assert Ladder.evaluate(plan, measurement, nil, no_files) == empty
 
     active = Plan.current()
@@ -141,7 +141,6 @@ defmodule Plumbline.LadderTest do
         assert {:error, _} = Plumbline.Lock.candidate(report)
       end)
 
-      assert Plumbline.review(status, plan) == ["TeamChecks"]
       assert {:measured, rows} = Evidence.read(plan)
       assert Enum.map(Enum.reject(rows, &(&1.exit_code == 0)), & &1.id) == ["TeamChecks"]
       assert Enum.find(rows, &(&1.id == "coverage")).metrics == %{"line_percent" => 96.0}
@@ -161,7 +160,7 @@ defmodule Plumbline.LadderTest do
           "mix", ["dialyzer" | _], _ ->
             second = Runner.run(plan, fn _, _, _ -> {"| 99.00% | Total |", 0} end)
             assert second.coverage == 99.0
-            assert Plumbline.report().coverage == 99.0
+            assert Plumbline.Runner.report().coverage == 99.0
             assert second.failures == []
             {"", 0}
 
@@ -172,9 +171,9 @@ defmodule Plumbline.LadderTest do
       refute File.exists?("cover/plumbline.txt")
       assert first.coverage == 91.0
       assert first.failures == ["standard.lock"]
-      assert first == Plumbline.report()
+      assert first == Plumbline.Runner.report()
       assert capture_io(fn -> Report.run(["--report"]) end) =~ "last CI 91.00%"
-      assert {:error, _} = Plumbline.climb(propose: true)
+      assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     end)
   end
 
@@ -197,15 +196,15 @@ defmodule Plumbline.LadderTest do
           assert result.measured == :readable
           assert result.coverage == nil
           assert File.read!("cover/plumbline.txt") == "100%"
-          assert result == Plumbline.report()
+          assert result == Plumbline.Runner.report()
         end)
       end)
     end
   end
 
   test "CI, report, climb and lock share one plan and matching results" do
-    assert %{measured: nil, state: :unmeasured} = Plumbline.report()
-    assert Plumbline.climb() =~ "mix plumbline.ci"
+    assert %{measured: nil, state: :unmeasured} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "mix plumbline.ci"
     initial = capture_io(fn -> Report.run(["--report"]) end)
     assert initial =~ ~r/Build +unverified/
     assert initial =~ ~r/Type checked +unverified/
@@ -216,7 +215,7 @@ defmodule Plumbline.LadderTest do
                Runner.run(Plan.current(), fn "mix", _, _ -> {"| 93.37% | Total |", 0} end)
     end)
 
-    assert %{state: :measured, measured: :type_checked, floor: nil} = Plumbline.report()
+    assert %{state: :measured, measured: :type_checked, floor: nil} = Plumbline.Runner.report()
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Measured   Type checked"
     assert capture_io(fn -> Climb.run([]) end) =~ "mix plumbline.lock"
     assert capture_io(fn -> Lock.run([]) end) =~ "coverage 93"
@@ -224,52 +223,52 @@ defmodule Plumbline.LadderTest do
     capture_io(fn -> Lock.run(["--write"]) end)
     proposal = File.read!(@lock)
     assert "plumbline 2\nthrough type_checked\ncoverage 93\ncheck " <> _ = proposal
-    assert %{state: :measured, floor: 93} = Plumbline.report()
-    assert Plumbline.climb() =~ "Protected  Type checked"
+    assert %{state: :measured, floor: 93} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Protected  Type checked"
     assert capture_io(fn -> Lock.run([]) end) =~ "Already protected"
 
     record([], 92.99)
-    assert %{measured: :readable, failures: ["standard.lock"]} = Plumbline.report()
-    assert Plumbline.climb() =~ "92.99% to at least 93%"
+    assert %{measured: :readable, failures: ["standard.lock"]} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "92.99% to at least 93%"
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Raise coverage"
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert File.read!(@lock) == proposal
 
     record([], 95.3)
 
     assert {:ok, "plumbline 2\nthrough type_checked\ncoverage 95\ncheck " <> _} =
-             Plumbline.climb(propose: true)
+             Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   test "unmeasured, edited and corrupt evidence cannot promote the package" do
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     record([], 92.4)
     File.mkdir_p!("lib")
     File.write!("lib/sample.ex", "defmodule Sample do\nend\n")
-    assert %{state: :stale, measured: nil} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert %{state: :stale, measured: nil} = Plumbline.Runner.report()
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     record([], 93.0)
     File.write!(".plumbline.exs", "[dialyzer: false]")
-    assert Plumbline.report().state == :stale
+    assert Plumbline.Runner.report().state == :stale
     File.write!("cover/plumbline-run.json", "bad data")
-    assert Plumbline.report().state == :unmeasured
+    assert Plumbline.Runner.report().state == :unmeasured
   end
 
   test "each measured standard can keep the same API while later checks still fail" do
     File.mkdir_p!("test/plumbline")
     File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
-    assert %{api: %{status: :unprotected, result: :unverified}} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert %{api: %{status: :unprotected, result: :unverified}} = Plumbline.Runner.report()
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     record(["format"], 94.9)
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     record(~w(credo coverage doctor dialyzer), 61.0)
-    assert Plumbline.climb() =~ "Readable"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Readable"
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Available  Build + API"
 
     assert {:ok, "plumbline 2\nthrough build\napi " <> rest = first} =
-             Plumbline.climb(propose: true)
+             Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     [digest, checks] = String.split(rest, "\n", parts: 2)
     assert digest =~ ~r/\A[A-F0-9]{64}\z/
@@ -290,12 +289,14 @@ defmodule Plumbline.LadderTest do
                failures: [],
                advisories: ^failures
              } =
-               Plumbline.report()
+               Plumbline.Runner.report()
 
-      assert Plumbline.climb() =~ "Measured   #{Standards.title(through)}"
-      assert Plumbline.climb() =~ "mix plumbline.lock"
+      assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+               "Measured   #{Standards.title(through)}"
 
-      assert {:ok, lock} = Plumbline.climb(propose: true)
+      assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "mix plumbline.lock"
+
+      assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
       floor = if Standards.includes?(through, "coverage"), do: "coverage 94\n", else: ""
 
       assert String.starts_with?(
@@ -317,7 +318,7 @@ defmodule Plumbline.LadderTest do
     first = File.read!(@lock)
     assert first =~ "through build\napi "
 
-    assert Plumbline.climb() =~
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
              "Available  Type checked + API · 94% coverage · mix plumbline.lock"
 
     assert capture_io(fn -> Lock.run(["--through", "readable"]) end) =~ "through readable"
@@ -352,9 +353,9 @@ defmodule Plumbline.LadderTest do
   test "CI requires execution of the approved API check even with a matching digest" do
     File.mkdir_p!("test/plumbline")
     File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
-    digest = Plumbline.report().api.digest
+    digest = Plumbline.Runner.report().api.digest
     File.write!(@lock, "plumbline 1\nthrough build\napi #{digest}\n")
-    assert Plumbline.report().failures == []
+    assert Plumbline.Runner.report().failures == []
     plan = List.keydelete(Plan.current(), :api, 0)
 
     capture_io(fn ->
@@ -420,20 +421,22 @@ defmodule Plumbline.LadderTest do
              failures: ["Plumbline.EvidenceHelper.Custom"],
              advisories: ["credo"]
            } =
-             Plumbline.report()
+             Plumbline.Runner.report()
 
-    assert Plumbline.climb() =~ "Plumbline.EvidenceHelper.Custom"
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "Plumbline.EvidenceHelper.Custom"
+
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   test "approval changes the decision on the same evidence without rerunning checks" do
     record(~w(credo doctor coverage), 50.0)
-    assert %{failures: ~w(credo doctor coverage), advisories: []} = Plumbline.report()
+    assert %{failures: ~w(credo doctor coverage), advisories: []} = Plumbline.Runner.report()
     before = File.read!("cover/plumbline-run.json")
     File.write!(@lock, "plumbline 1\nthrough build\n")
 
     assert %{measured: :build, failures: [], advisories: ~w(credo doctor coverage)} =
-             Plumbline.report()
+             Plumbline.Runner.report()
 
     report = capture_io(fn -> Report.run(["--report"]) end)
     assert report =~ "CI         PASS · Build required"
@@ -445,7 +448,7 @@ defmodule Plumbline.LadderTest do
     File.write!(@lock, "plumbline 1\nthrough readable\n")
 
     assert %{failures: ["credo", "standard.lock"], advisories: ["doctor", "coverage"]} =
-             Plumbline.report()
+             Plumbline.Runner.report()
 
     assert File.read!("cover/plumbline-run.json") == before
   end
@@ -457,16 +460,25 @@ defmodule Plumbline.LadderTest do
     path = "test/plumbline/demo_test.exs"
     File.write!(path, "use Plumbline.APICase")
     record([], nil)
-    assert {:ok, "plumbline 2\nthrough build\napi " <> _ = lock} = Plumbline.climb(propose: true)
+
+    assert {:ok, "plumbline 2\nthrough build\napi " <> _ = lock} =
+             Plumbline.Lock.propose(Plumbline.Runner.report(), true)
+
     File.write!(@lock, lock)
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "API tests  1 · protected · passed"
 
     record(["api"], nil)
-    assert %{measured: :build, failures: ["api"], api: %{result: :failed}} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: true)
+
+    assert %{measured: :build, failures: ["api"], api: %{result: :failed}} =
+             Plumbline.Runner.report()
+
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     File.write!(path, "use Plumbline.APICase\n@moduletag :skip")
-    assert %{state: :stale, api: %{status: :changed, result: :unverified}} = Plumbline.report()
+
+    assert %{state: :stale, api: %{status: :changed, result: :unverified}} =
+             Plumbline.Runner.report()
+
     File.rm!(path)
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "API tests  0 · changed"
 
@@ -481,8 +493,10 @@ defmodule Plumbline.LadderTest do
       assert error.message =~ "Restore the approved API tests"
     end)
 
-    assert %{measured: :build, failures: ["standard.lock", "api.lock"]} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert %{measured: :build, failures: ["standard.lock", "api.lock"]} =
+             Plumbline.Runner.report()
+
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert File.read!(@lock) == lock
   end
 
@@ -492,13 +506,13 @@ defmodule Plumbline.LadderTest do
     System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
     on_exit(fn -> System.delete_env("PLUMBLINE_BASE_LOCK") end)
     File.write!(@lock, "plumbline 1\nthrough readable\napi #{digest}\n")
-    assert Plumbline.report().protected == :readable
+    assert Plumbline.Runner.report().protected == :readable
     File.write!(@lock, "plumbline 1\nthrough readable\n")
-    assert_raise Mix.Error, ~r/Restore/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore/, &Plumbline.Runner.report/0
     File.write!(@lock, "plumbline 1\nthrough build\napi invalid\n")
-    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
     File.write!(@lock, "plumbline 1\nthrough build\ncoverage 90\napi #{digest}\n")
-    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
   end
 
   test "standards are cumulative and extension failures block lock proposals" do
@@ -522,10 +536,13 @@ defmodule Plumbline.LadderTest do
 
     File.write!(".plumbline.exs", "[plugins: [Plumbline.EvidenceHelper.Custom]]")
     record(["Plumbline.EvidenceHelper.Custom"], 97.0)
-    assert Plumbline.climb() =~ "Plumbline.EvidenceHelper.Custom"
-    assert {:error, _} = Plumbline.climb(propose: true)
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "Plumbline.EvidenceHelper.Custom"
+
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     record(["coverage"], nil)
-    assert Plumbline.report().measured == :readable
+    assert Plumbline.Runner.report().measured == :readable
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "checks passed · reach Tested first"
   end
 
@@ -544,29 +561,29 @@ defmodule Plumbline.LadderTest do
       assert error.message =~ "Type checked · Enable dialyzer."
     end)
 
-    assert Plumbline.climb() =~ "Enable coverage"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Enable coverage"
   end
 
   test "custom policy is reported separately from the default standard" do
     File.touch!(".doctor.exs")
     record([], 95.0)
-    assert Plumbline.climb() =~ "Doctor"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Doctor"
     File.write!(".plumbline.exs", "[credo: [strict: false]]")
     record([], 95.0)
-    assert Plumbline.climb() =~ "strict Credo"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "strict Credo"
   end
 
   test "CI rejects missing or weakened locks against a trusted baseline" do
     File.write!("base.lock", "plumbline 1\nthrough type_checked\ncoverage 95\n")
     System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
     on_exit(fn -> System.delete_env("PLUMBLINE_BASE_LOCK") end)
-    assert_raise Mix.Error, ~r/Restore/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore/, &Plumbline.Runner.report/0
     File.write!(@lock, "plumbline 1\nthrough type_checked\ncoverage 94\n")
-    assert_raise Mix.Error, ~r/Restore/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore/, &Plumbline.Runner.report/0
     File.write!(@lock, "plumbline 1\nthrough type_checked\ncoverage 96\n")
-    assert Plumbline.report().floor == 96
+    assert Plumbline.Runner.report().floor == 96
     File.write!(@lock, "bad data")
-    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
   end
 
   test "protects reviewed API tests without locking unrelated tests" do
@@ -577,23 +594,26 @@ defmodule Plumbline.LadderTest do
     record([], 94.2)
 
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "API tests  1 · unprotected"
-    assert Plumbline.climb() =~ "Available  Type checked + API · 94% coverage"
-    assert {:ok, lock} = Plumbline.climb(propose: true)
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "Available  Type checked + API · 94% coverage"
+
+    assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert lock =~ ~r/coverage 94\napi [0-9A-F]{64}\n/
     File.write!(@lock, lock)
     File.write!("test/plumbline/other_test.exs", "use ExUnit.Case")
     record([], 95.1)
-    assert Plumbline.report().api.status == :protected
-    assert {:ok, proposal} = Plumbline.climb(propose: true)
+    assert Plumbline.Runner.report().api.status == :protected
+    assert {:ok, proposal} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert proposal == String.replace(lock, "coverage 94", "coverage 95")
 
     File.write!(path, "use Plumbline.APICase\n@moduletag :skip\n")
     record([], 99.0)
 
     assert %{measured: :type_checked, api: %{status: :changed}, failures: ["api.lock"]} =
-             Plumbline.report()
+             Plumbline.Runner.report()
 
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     File.rm!(path)
 
@@ -606,7 +626,7 @@ defmodule Plumbline.LadderTest do
       assert error.message =~ "Restore the approved API tests"
     end)
 
-    assert %{count: 0, digest: nil, status: :changed} = Plumbline.report().api
+    assert %{count: 0, digest: nil, status: :changed} = Plumbline.Runner.report().api
   end
 
   test "trusted API digest cannot be removed or replaced by a higher coverage floor" do
@@ -617,16 +637,16 @@ defmodule Plumbline.LadderTest do
 
     stronger = "plumbline 1\nthrough type_checked\ncoverage 99\n"
     File.write!(@lock, stronger)
-    assert_raise Mix.Error, ~r/Restore/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore/, &Plumbline.Runner.report/0
     File.write!(@lock, stronger <> "api " <> String.duplicate("B", 64))
-    assert_raise Mix.Error, ~r/Restore/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore/, &Plumbline.Runner.report/0
     File.write!(@lock, stronger <> "api invalid")
-    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
   end
 
   test "the report, lock and proposals use names from a single ordered catalogue" do
     record([], 95.0)
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
 
     assert Enum.map(report.standards, &elem(&1, 0)) == [
              :build,
@@ -640,11 +660,10 @@ defmodule Plumbline.LadderTest do
     assert report.measured == :type_checked
 
     assert {:ok, "plumbline 2\nthrough tested\ncoverage 95\ncheck " <> _} =
-             Plumbline.climb(propose: :tested)
+             Plumbline.Lock.propose(Plumbline.Runner.report(), :tested)
 
-    assert Plumbline.climb([]) == Plumbline.climb()
-    assert {:error, _} = Plumbline.climb(limit: 0)
-    assert {:error, _} = Plumbline.climb(propose: 1)
+    assert Plumbline.Report.preview(report) == Plumbline.Report.preview(report, 5)
+    assert_raise Mix.Error, fn -> Climb.run(["--limit", "0"]) end
     refute File.exists?(@lock)
 
     for name <- ["1", "unknown"] do
@@ -653,7 +672,7 @@ defmodule Plumbline.LadderTest do
 
     for line <- ["level 1", "through 1", "through unknown", "through tested"] do
       File.write!(@lock, "plumbline 1\n#{line}\n")
-      assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+      assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
     end
   end
 
@@ -668,32 +687,32 @@ defmodule Plumbline.LadderTest do
     record([], nil)
 
     assert {:ok, "plumbline 2\nthrough readable\ncheck " <> _ = lock} =
-             Plumbline.climb(propose: true)
+             Plumbline.Lock.propose(Plumbline.Runner.report(), true)
 
     File.write!(@lock, lock)
     assert capture_io(fn -> Report.run(["--report"]) end) =~ "Protected  Readable"
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:unchanged, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     File.write!(".plumbline.exs", "[xref: [max_cycles: 1]]")
     record([], 98.0)
-    assert %{measured: nil, failures: ["standard.lock"]} = Plumbline.report()
-    assert Plumbline.climb() =~ "xref"
+    assert %{measured: nil, failures: ["standard.lock"]} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "xref"
     File.write!(".plumbline.exs", "[unused_deps: false]")
     record([], 91.0)
-    assert Plumbline.climb() =~ "unused dependency"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "unused dependency"
     File.write!(".plumbline.exs", "[dialyzer: false]")
     record([], 91.4)
 
     assert {:ok, "plumbline 2\nthrough documented\ncoverage 91\ncheck " <> _} =
-             Plumbline.climb(propose: true)
+             Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   test "a stronger package threshold wins over the lock" do
     File.write!(@lock, "plumbline 1\nthrough tested\ncoverage 94\n")
     File.write!(".plumbline.exs", "[coverage: [threshold: 96.5]]")
     record(["coverage"], 95.0)
-    assert Plumbline.climb() =~ "96.5%"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "96.5%"
     File.write!(@lock, "plumbline 1\nthrough tested\ncoverage 89\n")
-    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
   end
 
   defp record(failures, pct) do

@@ -22,7 +22,7 @@ defmodule Plumbline.RequiredCiTest do
       report = Runner.run_required(fn "mix", _, _ -> {"| 95.00% | Total |", 0} end)
       assert report.measured == :type_checked
       assert report.observations["dialyzer"]
-      assert Plumbline.report().coverage == 95.0
+      assert Plumbline.Runner.report().coverage == 95.0
     end)
   end
 

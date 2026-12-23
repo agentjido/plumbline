@@ -13,8 +13,8 @@ defmodule Plumbline.FeatureTest do
   alias Plumbline.Plan
   alias Plumbline.Plugins.{Obligations, Practice, TestEvidence}
   alias Plumbline.Report
-  alias Plumbline.Standard
   alias Plumbline.Tune
+  alias Plumbline.Tune.Project
 
   @moduletag :tmp_dir
   @feature "test/plumbline/behavior/accounts/subscription.feature"
@@ -57,7 +57,7 @@ defmodule Plumbline.FeatureTest do
     assert {:obligations, source, spec} = List.keyfind(plan, :obligations, 0)
     assert source =~ ".feature"
     assert spec.result_file
-    standard = Standard.for_project(plan)
+    standard = Project.for_project(plan)
     assert Obligations.proof_ids(standard.obligations) == Enum.map(@ids, &("BR-001/" <> &1))
 
     assert %{status: :fail, proofs: 0, scenarios: rows} =
@@ -205,9 +205,9 @@ defmodule Plumbline.FeatureTest do
     rows = EvidenceHelper.results(plan, ["obligations", "credo"], 95.0)
     actual = Observation.result("obligations", 1, obs)
     Evidence.save(Evidence.fingerprint(plan), [actual | Enum.reject(rows, &(&1.id == actual.id))])
-    assert Plumbline.report().next =~ "BR-001/accept-incoming-signals"
+    assert Plumbline.Runner.report().next =~ "BR-001/accept-incoming-signals"
 
-    assert Plumbline.climb(limit: 1) =~
+    assert Plumbline.Report.preview(Plumbline.Runner.report(), 1) =~
              "Add a passing ExUnit test for BR-001/accept-incoming-signals"
 
     assert %{
@@ -215,13 +215,13 @@ defmodule Plumbline.FeatureTest do
              repairs: [first],
              features: [%{source: :declaration, protection: :unprotected}]
            } =
-             Report.climb(Plumbline.report(), 1)
+             Report.climb(Plumbline.Runner.report(), 1)
 
     assert first.action == :add_proof
     assert first.scenario["id"] == "BR-001/accept-incoming-signals"
-    assert first.message == Plumbline.report().next
+    assert first.message == Plumbline.Runner.report().next
 
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     refute File.exists?("test/plumbline/standard.lock")
   end
 
@@ -234,28 +234,28 @@ defmodule Plumbline.FeatureTest do
     plan = Plan.current()
     rows = EvidenceHelper.results(plan, [], 97.0)
     Evidence.save(Evidence.fingerprint(plan), rows)
-    assert Plumbline.report().state == :unmeasured
+    assert Plumbline.Runner.report().state == :unmeasured
     result = Practice.run(:obligations, [], command(events()))
     actual = Observation.result("obligations", 0, %Observation{cases: result.scenarios})
     Evidence.save(Evidence.fingerprint(plan), [actual | Enum.reject(rows, &(&1.id == actual.id))])
-    assert Plumbline.report().observations["obligations"].cases == result.scenarios
-    assert {:ok, lock} = Plumbline.climb(propose: :build)
+    assert Plumbline.Runner.report().observations["obligations"].cases == result.scenarios
+    assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     assert lock =~ "behavior #{digest}"
     assert lock =~ "obligation BR-001"
     File.write!("test/plumbline/standard.lock", lock)
     original = Tune.run(only: "obligations")
     File.write!("base.json", JSON.encode!(original))
     File.write!(@feature, String.replace(@fixture, "rejects", "allows"))
-    assert %{state: :stale, failures: ["behavior.lock"]} = Plumbline.report()
-    assert Plumbline.climb() =~ "request maintainer review"
+    assert %{state: :stale, failures: ["behavior.lock"]} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "request maintainer review"
 
     assert %{repairs: [%{action: :review_contract}], scenarios: %{}} =
-             Report.climb(Plumbline.report(), 5)
+             Report.climb(Plumbline.Runner.report(), 5)
 
     [result] = Tune.run(only: "obligations", against: "base.json")["objectives"]
     assert "specification" in result["incomparable"]
     File.rm!(@feature)
-    assert "behavior.lock" in Plumbline.report().failures
+    assert "behavior.lock" in Plumbline.Runner.report().failures
   end
 
   test "mutation selection uses the requirement ID and an explicit module" do
@@ -374,7 +374,7 @@ defmodule Plumbline.FeatureTest do
     assert task.scenario["expected"] == "One"
     assert task.scenario["steps"] =~ "Then the count stays at one"
     policy = Lock.policy(Plan.current(), :build)
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
 
     assert %{features: [%{protection: :protected}]} =
              Report.climb(%{report | lock: %{policy: policy, through: :build, floor: nil}}, 1)
@@ -412,7 +412,7 @@ defmodule Plumbline.FeatureTest do
     results = EvidenceHelper.results(plan, [], 95.0)
     row = Observation.result("obligations", 1, obs)
     Evidence.save(Evidence.fingerprint(plan), [row | Enum.reject(results, &(&1.id == row.id))])
-    Report.climb(Plumbline.report(), 1)
+    Report.climb(Plumbline.Runner.report(), 1)
   end
 
   test "selectors require unique matches and never invoke an unrelated suite" do

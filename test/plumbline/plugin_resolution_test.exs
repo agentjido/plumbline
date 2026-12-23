@@ -138,20 +138,21 @@ defmodule Plumbline.PluginResolutionTest do
   @tag :tmp_dir
   test "a module adds one command and a top-level option wins", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
-      baseline = Plumbline.checks()
+      baseline = Plan.executions(Plan.current())
+      added = %{id: inspect(Dual), provider: Dual, spec: Spec.command({["new"], "current"})}
       File.write!(".plumbline.exs", "[plugins: [#{inspect(Dual)}]]")
-      assert Plumbline.checks() == baseline ++ [{["new"], "current"}]
+      assert {^baseline, [^added]} = Enum.split(Plan.executions(Plan.current()), -1)
       assert_received {:plan, _, []}
 
       File.write!(".plumbline.exs", """
       [{#{inspect(Dual)}, [limit: 4]}, plugins: [{#{inspect(Dual)}, path: "x", limit: 1}]]
       """)
 
-      assert Plumbline.checks() == baseline ++ [{["new"], "current"}]
+      assert {^baseline, [^added]} = Enum.split(Plan.executions(Plan.current()), -1)
       assert_received {:plan, _, [path: "x", limit: 4]}
       refute_received {:plan, _, _}
       File.write!(".plumbline.exs", "[{#{inspect(Dual)}, false}, plugins: [#{inspect(Dual)}]]")
-      assert Plumbline.checks() == baseline
+      assert Plan.executions(Plan.current()) == baseline
       refute_received {:plan, _, _}
     end)
   end

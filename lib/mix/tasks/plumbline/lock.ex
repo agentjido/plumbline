@@ -31,7 +31,7 @@ defmodule Mix.Tasks.Plumbline.Lock do
   defp review("-" <> _, _), do: usage()
 
   defp review(target, write?) do
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
 
     case Lock.propose(report, target) do
       {:ok, content} ->

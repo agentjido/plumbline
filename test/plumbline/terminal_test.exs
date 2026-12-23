@@ -32,7 +32,7 @@ defmodule Plumbline.TerminalTest do
       refute output =~ "raw log"
       refute output =~ "\e"
       refute File.read!("cover/plumbline-run.json") =~ "raw log"
-      assert Plumbline.report().measured == :type_checked
+      assert Plumbline.Runner.report().measured == :type_checked
     end)
   end
 

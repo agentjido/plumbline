@@ -33,7 +33,7 @@ defmodule Plumbline.LockBoundaryTest do
       [
         %Plumbline.Standard.Requirement{
           id: "plumbline.lock.N1",
-          boundary: "Plumbline.ci/0, Plumbline.report/0 and Plumbline.climb/0",
+          boundary: "mix plumbline.ci, mix plumbline --report and mix plumbline.climb",
           must_not: "attempt to write the approved lock",
           reason: "Only a maintainer can request a lock update.",
           cases: %{"read_only" => "No direct write or rename to the lock."}

@@ -15,7 +15,7 @@ defmodule Plumbline.Runner do
 
   @doc "Resolve the project again after executing checks to detect changed inputs."
   @spec run(function()) :: Ladder.report()
-  def run(command), do: verbose(&Plan.current/0, command, :all)
+  def run(command \\ &System.cmd/3), do: verbose(&Plan.current/0, command, :all)
 
   @doc "Run only the locked standard and independent checks. Without a lock run everything."
   @spec run_required(function()) :: Ladder.report()
@@ -61,16 +61,24 @@ defmodule Plumbline.Runner do
         {:required, results}
       end
 
-    report =
-      Ladder.evaluate(
-        plan,
-        measurement,
-        lock,
-        API.contracts(lock[:api]),
-        Behavior.contracts(lock[:behavior])
-      )
+    {evaluate(plan, measurement, lock), details}
+  end
 
-    {report, details}
+  @doc "Read the last matching measurements without running checks."
+  @spec report() :: Ladder.report()
+  def report do
+    plan = Plan.current()
+    evaluate(plan, Evidence.read(plan), Lock.read())
+  end
+
+  defp evaluate(plan, measurement, lock) do
+    Ladder.evaluate(
+      plan,
+      measurement,
+      lock,
+      API.contracts(lock[:api]),
+      Behavior.contracts(lock[:behavior])
+    )
   end
 
   defp select_checks(checks, :all, _), do: checks

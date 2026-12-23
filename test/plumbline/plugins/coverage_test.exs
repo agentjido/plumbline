@@ -21,23 +21,23 @@ defmodule Plumbline.Plugins.CoverageTest do
       end)
 
       refute File.exists?("cover/plumbline.txt")
-      assert %{coverage: 93.8} = Plumbline.report()
+      assert %{coverage: 93.8} = Plumbline.Runner.report()
       File.write!(".plumbline.exs", "[coverage: [threshold: 94]]")
 
-      assert %{state: :stale, coverage: nil} = Plumbline.report()
+      assert %{state: :stale, coverage: nil} = Plumbline.Runner.report()
 
       assert capture_io(fn -> ReportTask.run(["--report"]) end) =~
                "test line coverage >= 94% · .plumbline.exs · last CI 93.80% (stale)"
 
-      assert {["plumbline.coverage", "94"], _} =
-               Enum.find(Plumbline.checks(), fn {args, _} -> hd(args) == "plumbline.coverage" end)
+      assert %{spec: %{args: ["plumbline.coverage", "94"]}} =
+               Enum.find(Plan.executions(Plan.current()), &(&1.provider == Coverage))
 
       File.write!(".plumbline.exs", "[coverage: false]")
 
       assert capture_io(fn -> ReportTask.run(["--report"]) end) =~
                ~r/off +coverage +\.plumbline.exs/
 
-      refute Enum.any?(Plumbline.checks(), fn {args, _} -> hd(args) == "plumbline.coverage" end)
+      refute Enum.any?(Plan.executions(Plan.current()), &(&1.provider == Coverage))
     end)
   end
 
@@ -45,15 +45,15 @@ defmodule Plumbline.Plugins.CoverageTest do
     File.cd!(dir, fn ->
       capture_io(fn -> run("| 92.50% | Total |") end)
       File.touch!("mix.lock")
-      stale = Plumbline.report()
+      stale = Plumbline.Runner.report()
       assert stale.state == :stale
       assert stale.observations == %{}
       assert stale.coverage == nil
-      assert {:error, _} = Plumbline.climb(propose: true)
+      assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
       entry = List.keyfind(stale.plan, :coverage, 0)
 
       capture_io(fn -> run("| 98.00% | Total |") end)
-      assert Plumbline.report().coverage == 98.0
+      assert Plumbline.Runner.report().coverage == 98.0
       assert Report.describe(entry, stale) =~ "last CI 92.50% (stale)"
       refute Map.has_key?(Report.agent(stale), :previous_coverage)
     end)
@@ -67,7 +67,7 @@ defmodule Plumbline.Plugins.CoverageTest do
                capture_io(fn -> assert run("no tests").failures == ["coverage"] end)
              end) =~ "No line coverage total"
 
-      assert Plumbline.report().coverage == nil
+      assert Plumbline.Runner.report().coverage == nil
       assert capture_io(fn -> ReportTask.run(["--report"]) end) =~ "no local measurement"
     end)
   end
@@ -86,7 +86,7 @@ defmodule Plumbline.Plugins.CoverageTest do
       end
 
       capture_io(fn -> assert :ok == run.("") end)
-      assert %{advisories: ["coverage"], failures: [], coverage: 87.0} = Plumbline.report()
+      assert %{advisories: ["coverage"], failures: [], coverage: 87.0} = Plumbline.Runner.report()
 
       capture_io(fn ->
         assert_raise Mix.Error, ~r/failed checks: coverage/, fn ->
@@ -94,16 +94,16 @@ defmodule Plumbline.Plugins.CoverageTest do
         end
       end)
 
-      report = Plumbline.report()
+      report = Plumbline.Runner.report()
 
       assert %{failures: ["coverage"], advisories: [], measured: :readable, coverage: nil} =
                report
 
       assert report.next =~ "4 tests failed during coverage"
       assert Report.agent(report).observations["coverage"].metrics == %{"test_failures" => 4}
-      assert Plumbline.climb() =~ "CI         FAIL"
-      refute Plumbline.climb() =~ "Raise coverage"
-      assert {:error, _} = Plumbline.climb(propose: true)
+      assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "CI         FAIL"
+      refute Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Raise coverage"
+      assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     end)
   end
 

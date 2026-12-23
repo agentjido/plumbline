@@ -3,6 +3,18 @@
 Use the [documentation workflow](../AGENTS.md) to review new material.
 Paths in the log start at the project root. Keep one row per source.
 
+## Review on 2026-12-23
+
+| Source | Destination | Status | Review |
+| --- | --- | --- | --- |
+| Combined assessment and lock diagnostics in PRs #13 and #14 | [Lock migration](../plans/plumbline-1-0.md#lock-migration) | placed | Verified the approved transition and rejection of changes to the floor, checks and contracts. |
+
+## Review on 2026-12-22
+
+| Source | Destination | Status | Review |
+| --- | --- | --- | --- |
+| Plumbline 1.0 API and simplification request | [Plan](../plans/plumbline-1-0.md) | placed | Traced callers, migrated project checks and replayed the saved Keeper results. The plan records local verification. |
+
 ## Native contract verification on 2026-12-17
 
 | Source | Destination | Status | Review |

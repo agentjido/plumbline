@@ -1,7 +1,7 @@
 ---
 title: How Plumbline assesses a change
 status: current
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-22
 ---
 
 # How Plumbline assesses a change
@@ -11,6 +11,16 @@ the [report](../../README.md#inspect-the-gaps). Read **Measured** to see the
 highest standard the project met. Read **Protected** to see what the lock
 requires. Check the CI verdict separately. An API failure can block CI even
 when the project meets every level of the quality ladder.
+
+## Trace a supplied fact
+
+The [standard](../../lib/plumbline/standard.ex) assigns a stable path to each
+[check](../../lib/plumbline/check.ex). [Plumbline.assess](../../lib/plumbline.ex)
+checks the evidence and calls the [comparison function](../../lib/plumbline/measurement.ex).
+The [assessment](../../lib/plumbline/assessment.ex) contains every result and
+collection error. The verdict and ordered gaps use those same results.
+See the [GitHub example](../../guides/overview.md#assess-a-github-snapshot)
+and [HTTP test](../../test/plumbline/http_test.exs) for two host integrations.
 
 ## Trace a CI result
 
@@ -28,8 +38,10 @@ to repair text cannot change the verdict.
 
 ## Trace a Tune comparison
 
-[Standard](../../lib/plumbline/standard.ex) turns the plan into objectives.
-[Tune](../../lib/plumbline/tune.ex) measures them. When you supply a baseline
+[Tune.Project](../../lib/plumbline/tune/project.ex) converts the plan to
+checks and required case IDs. [Tune](../../lib/plumbline/tune.ex) collects
+observations. Each metric uses `Plumbline.assess/2`. The project code then
+checks execution status and case identity. When you supply a baseline
 with `--against`, [Comparison](../../lib/plumbline/tune/comparison.ex)
 checks each objective before it calculates a difference.
 

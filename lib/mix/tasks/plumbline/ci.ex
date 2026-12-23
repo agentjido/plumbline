@@ -16,7 +16,7 @@ defmodule Mix.Tasks.Plumbline.Ci do
 
   @impl true
   @spec run([String.t()]) :: :ok
-  def run([]), do: finish(Plumbline.ci())
+  def run([]), do: finish(Runner.run())
   def run(["--required"]), do: finish(Runner.run_required(&System.cmd/3))
   def run(_args), do: Mix.raise("Usage: mix plumbline.ci [--required]")
 

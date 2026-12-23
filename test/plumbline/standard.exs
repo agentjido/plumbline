@@ -1,7 +1,7 @@
 [
   %Plumbline.Standard.Requirement{
     id: "plumbline.standard.I1",
-    boundary: "Plumbline.Standard.for_project/2",
+    boundary: "Plumbline.Tune.Project.for_project/2",
     must: "Derive required cases from package declarations before any tests run.",
     cases: %{
       "disabled" => "A configuration override cannot remove local requirements.",

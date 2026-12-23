@@ -17,10 +17,10 @@ defmodule Mix.Tasks.Plumbline do
   @impl true
   @spec run([String.t()]) :: :ok
   def run([]), do: Terminal.run()
-  def run(["--verbose"]), do: human(Plumbline.ci())
+  def run(["--verbose"]), do: human(Plumbline.Runner.run())
   def run(["--agent"]), do: agent(quiet_assessment())
-  def run(["--report"]), do: human(Plumbline.report())
-  def run(["--report", "--agent"]), do: agent(Plumbline.report())
+  def run(["--report"]), do: human(Plumbline.Runner.report())
+  def run(["--report", "--agent"]), do: agent(Plumbline.Runner.report())
   def run(["--agent", "--report"]), do: run(["--report", "--agent"])
   def run(["--only", name]), do: Step.selected(name, false)
   def run(["--only", name, "--agent"]), do: Step.selected(name, true)
@@ -58,7 +58,7 @@ defmodule Mix.Tasks.Plumbline do
 
     try do
       Process.group_leader(self(), sink)
-      Plumbline.ci()
+      Plumbline.Runner.run()
     after
       Process.group_leader(self(), parent)
       StringIO.close(sink)

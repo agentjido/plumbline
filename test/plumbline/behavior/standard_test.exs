@@ -5,8 +5,8 @@ defmodule Plumbline.Behavior.StandardTest do
   alias Plumbline.Contract.Observation
   alias Plumbline.Plan
   alias Plumbline.Plugins.Practice
-  alias Plumbline.Standard
   alias Plumbline.Tune
+  alias Plumbline.Tune.Project
 
   @moduletag :tmp_dir
   @manifest "test/plumbline/standard.exs"
@@ -37,18 +37,18 @@ defmodule Plumbline.Behavior.StandardTest do
     assert {:obligations, _, %{args: ["plumbline.step", "obligations", "[]"]}} =
              List.keyfind(plan, :obligations, 0)
 
-    %Standard{steps: steps} = Standard.for_project(plan)
+    %{steps: steps} = Project.for_project(plan)
     declarations = Enum.find(steps, &(&1.id == :obligations))
     proofs = Enum.find(steps, &(&1.id == :obligation_tests))
-    assert declarations.required == ["lookup.I1"]
-    assert proofs.required == ~w(lookup.I1/map lookup.I1/struct)
+    assert declarations.required_cases == ["lookup.I1"]
+    assert proofs.required_cases == ~w(lookup.I1/map lookup.I1/struct)
 
     wrong = %Observation{
       metrics: %{missing: 0},
       cases: [%{"id" => "other", "status" => "pass"}]
     }
 
-    assert Standard.assess(proofs, wrong)["status"] == "unverified"
+    assert Project.assess(proofs, wrong)["status"] == "unverified"
     assert [row] = Tune.run(only: "obligations")["objectives"]
     assert row["status"] == "pass"
 

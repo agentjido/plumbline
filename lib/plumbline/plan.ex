@@ -74,17 +74,6 @@ defmodule Plumbline.Plan do
     end
   end
 
-  @doc "Build a standalone preview of the baseline and selected plugins."
-  @spec preview([atom()]) :: t()
-  def preview(plugins) when is_list(plugins) do
-    baseline = Catalog.baseline()
-    extra = plugins |> Enum.map(&Catalog.key/1) |> Enum.uniq()
-    context = Context.current()
-    for key <- (extra -- baseline) ++ baseline, do: entry({key, "preview", [], true}, context)
-  end
-
-  def preview(_), do: Mix.raise("Expected a list of Plumbline plugins.")
-
   defp select({key, active, source}, overrides, inline) do
     opts = override!(Keyword.get(overrides, key, []), key)
     {enabled, settings} = Keyword.pop(opts, :enabled, active or inline != nil)

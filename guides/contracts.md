@@ -755,7 +755,6 @@ fail the challenge. Run it again after each edit.
    proof files and the retired `covenant.check` lock entry with a maintainer.
    The original lock protects these changes until approval.
 
-The old switch selects native verification during migration. Saved
-`tmp/covenant/mutate/*/kill_matrix.json` files remain advisory. Their
-source revision is unverified. The native engine does not run Covenant
-or require decision records or regeneration templates.
+The old switch selects native verification during migration. The climb
+ignores saved Covenant matrices because they lack a verified source revision.
+Run `mix plumbline.challenge` to collect current evidence.

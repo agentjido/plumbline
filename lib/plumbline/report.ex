@@ -133,7 +133,7 @@ defmodule Plumbline.Report do
     cases = Map.get(row, :cases, [])
     declarations = Scenarios.declarations(report)
     strength = Strength.assess(report)
-    repairs = agent_repairs(report, row, cases, declarations.declaration_issues, strength)
+    repairs = ranked_repairs(report, row, cases, declarations.declaration_issues, strength)
 
     %{
       state: report.state,
@@ -151,17 +151,16 @@ defmodule Plumbline.Report do
     |> boundaries(report)
   end
 
-  defp agent_repairs(report, row, cases, issues, strength) do
+  defp ranked_repairs(report, row, cases, issues, strength) do
     cond do
-      report.policy_changes != [] or report.behavior.status == :changed or
-          report.api.status == :changed ->
+      contract_changed?(report) ->
         review = %{action: :review_contract, message: report.next}
         [review | independent_repairs(report)]
 
       report.state != :measured ->
         [%{action: :measure, message: report.next}]
 
-      issues != [] ->
+      issues != [] and (report.behavior.count > 0 or row[:findings] not in [nil, []]) ->
         for issue <- issues, do: %{action: :review_contract, message: issue}
 
       true ->
@@ -175,6 +174,11 @@ defmodule Plumbline.Report do
         Strength.repairs(strength, scenarios) ++ general
     end
   end
+
+  defp contract_changed?(report),
+    do:
+      report.policy_changes != [] or report.behavior.status == :changed or
+        report.api.status == :changed
 
   defp independent_repairs(%{state: :measured, standards: standards}) do
     for message <- Repairs.standard_actions(standards), do: %{action: :inspect, message: message}
@@ -256,19 +260,10 @@ defmodule Plumbline.Report do
   @doc "Show the next batch of repairs separately from the available protection."
   @spec preview(t(), pos_integer()) :: String.t()
   def preview(report, limit \\ 5) when is_integer(limit) and limit > 0 do
-    strength = Strength.assess(report)
-    advice = for repair <- Strength.repairs(strength, %{}), do: "Advisory · " <> repair.message
+    batch = climb(report, limit)
+    strength = batch.proof_strength
 
-    Enum.join(
-      [
-        levels(report),
-        decision(report),
-        available(report),
-        "",
-        repairs(advice ++ report.suggestions, limit)
-      ],
-      "\n"
-    ) <>
+    Enum.join([levels(report), decision(report), available(report), "", repairs(batch)], "\n") <>
       Boundaries.preview(report) <>
       Strength.preview(strength) <>
       Catalog.climb_notes(
@@ -334,11 +329,15 @@ defmodule Plumbline.Report do
   defp coverage(nil), do: ""
   defp coverage(pct), do: " · #{pct}% coverage"
 
-  defp repairs([], _), do: "No repairs needed."
+  defp repairs(%{repairs: []}), do: "No repairs needed."
 
-  defp repairs(actions, limit) do
-    batch = Enum.take(actions, limit)
-    rows = Enum.with_index(batch, fn action, index -> "  #{index + 1}. #{action}" end)
-    Enum.join(["Next repairs (#{length(batch)} of #{length(actions)})" | rows], "\n")
+  defp repairs(%{repairs: batch, total: total}) do
+    rows =
+      for {repair, index} <- Enum.with_index(batch, 1) do
+        prefix = if repair[:advisory], do: "Advisory · ", else: ""
+        "  #{index}. #{prefix}#{repair.message}"
+      end
+
+    Enum.join(["Next repairs (#{length(batch)} of #{total})" | rows], "\n")
   end
 end

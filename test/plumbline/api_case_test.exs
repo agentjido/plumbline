@@ -15,6 +15,9 @@ defmodule Plumbline.APICaseTest do
 
       for {name, file} <- [
             {"Plumbline", "plumbline_test.exs"},
+            {"Plumbline.Assessment", "plumbline/assessment_test.exs"},
+            {"Plumbline.Check", "plumbline/check_test.exs"},
+            {"Plumbline.Standard", "plumbline/standard_test.exs"},
             {"Plumbline.Plugin", "plumbline/plugin_test.exs"},
             {"Plumbline.APICase", "plumbline/api_case_test.exs"}
           ] do
@@ -43,32 +46,29 @@ defmodule Plumbline.APICaseTest do
   end
 
   test "reports added and removed arities and changed signatures" do
-    expected =
-      Plumbline
-      |> contract()
-      |> String.replace("@function review: 1", "@function review: 0")
-      |> String.replace("@spec climb() :: String.t()", "@spec climb() :: integer()")
+    expected = """
+    @function assess: 1
+    @spec assess(Plumbline.Standard.t(), map(), keyword()) :: map()
+    """
 
     assert APICase.diff(Plumbline, expected) == [
-             "- @function review: 0",
-             "- @spec climb() :: integer()",
-             "+ @function review: 1",
-             "+ @spec climb() :: String.t()"
+             "- @function assess: 1",
+             "- @spec assess(Plumbline.Standard.t(), map(), keyword()) :: map()",
+             "+ @function assess: 2",
+             "+ @spec assess(Plumbline.Standard.t(), map(), keyword()) :: Plumbline.Assessment.t()"
            ]
   end
 
   test "ignores declaration order, formatting and union order" do
     expected =
-      Plumbline
+      Plumbline.Check
       |> API.declarations()
       |> Enum.reverse()
       |> Enum.join("\n\n")
-      |> String.replace(
-        "{:ok, String.t()} | {:error, String.t()}",
-        "{:error, String.t()} | {:ok, String.t()}"
-      )
+      |> String.replace(":critical | :warning | :info", ":info | :warning | :critical")
 
-    assert APICase.diff(Plumbline, expected) == []
+    assert expected =~ ":info | :warning | :critical"
+    assert APICase.diff(Plumbline.Check, expected) == []
   end
 
   test "detects callback optionality and changes to a referenced public type" do

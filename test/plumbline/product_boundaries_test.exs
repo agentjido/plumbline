@@ -43,14 +43,14 @@ defmodule Plumbline.ProductBoundariesTest do
   test "a passing climb keeps all boundaries and reasons outside the repair limit" do
     declare([@negative, @check, @prose])
     File.touch!(@proof)
-    assert [_, %{check: %{status: :unverified}}, _] = Boundaries.rows(Plumbline.report())
+    assert [_, %{check: %{status: :unverified}}, _] = Boundaries.rows(Plumbline.Runner.report())
     assert %{ci: "pass", boundaries: [negative, technical, prose]} = measure(["pass"])
     assert %{kind: :must_not, status: :pass, cases: %{"store.N1/missing" => "pass"}} = negative
     assert %{status: :declared, check: %{status: :clear, app: :remote_billing}} = technical
     assert technical.check.limits =~ "transitive"
     assert %{kind: :exclusion, status: :declared, check: nil} = prose
-    assert Report.agent(Plumbline.report()).boundaries == [negative, technical, prose]
-    text = Plumbline.climb(limit: 1)
+    assert Report.agent(Plumbline.Runner.report()).boundaries == [negative, technical, prose]
+    text = Plumbline.Report.preview(Plumbline.Runner.report(), 1)
     for rule <- [@negative, @check, @prose], do: assert(text =~ rule.reason)
     assert text =~ "No technical check"
     assert text =~ "direct dependency"
@@ -59,7 +59,7 @@ defmodule Plumbline.ProductBoundariesTest do
     File.write!(@proof, "# different proof")
 
     assert [%{status: :unverified}, %{check: %{status: :unverified}}, _] =
-             Boundaries.rows(Plumbline.report())
+             Boundaries.rows(Plumbline.Runner.report())
   end
 
   test "a declaration with no check is not proof and does not require a test" do
@@ -70,7 +70,7 @@ defmodule Plumbline.ProductBoundariesTest do
     assert %{ci: "pass", boundaries: [%{status: :declared, check: nil}], repairs: []} =
              measure([])
 
-    assert {:ok, proposal} = Plumbline.climb(propose: :build)
+    assert {:ok, proposal} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     assert proposal =~ "behavior "
     refute proposal =~ "obligation store.X2"
   end
@@ -95,8 +95,8 @@ defmodule Plumbline.ProductBoundariesTest do
 
     assert technical.status == :declared
     assert technical.check.status == :violated
-    assert Plumbline.climb() =~ "Restore store.X1"
-    assert {:error, _} = Plumbline.climb(propose: :build)
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Restore store.X1"
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     refute Scenarios.valid?(scope, [], 0, %{"boundary_checks" => 1, "boundary_violations" => 1})
     refute Scenarios.valid?(scope, [], 1, %{})
     refute Scenarios.valid?(scope, [], 1, %{"boundary_checks" => 1, "boundary_violations" => 0})
@@ -143,7 +143,7 @@ defmodule Plumbline.ProductBoundariesTest do
     assert scenario["must_not"] == @negative.must_not
     assert scenario["reason"] == @negative.reason
     assert scenario["expected"] == @negative.cases["missing"]
-    assert Plumbline.climb() =~ "Restore the negative guarantee"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Restore the negative guarantee"
     scope = Obligations.resolve([])
     passed = Map.put(scenario, "status", "pass")
     assert Scenarios.valid?(scope, [passed], 0)
@@ -189,12 +189,12 @@ defmodule Plumbline.ProductBoundariesTest do
     declare([@negative, @check, @prose])
     File.write!(@proof, "# protected")
     %{specification: original} = measure(["pass"])
-    assert {:ok, lock} = Plumbline.climb(propose: :build)
+    assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     File.write!(@standard, lock)
     File.write!("base.lock", lock)
-    assert [%{protection: :protected} | _] = Boundaries.rows(Plumbline.report())
+    assert [%{protection: :protected} | _] = Boundaries.rows(Plumbline.Runner.report())
     File.write!(@proof, "# weakened")
-    assert %{repairs: [%{action: :review_contract}]} = Report.climb(Plumbline.report(), 1)
+    assert %{repairs: [%{action: :review_contract}]} = Report.climb(Plumbline.Runner.report(), 1)
     File.write!(@proof, "# protected")
 
     for change <- [
@@ -205,21 +205,27 @@ defmodule Plumbline.ProductBoundariesTest do
       declare(change)
 
       assert %{ci: "fail", specification: different, repairs: [%{action: :review_contract}]} =
-               Report.climb(Plumbline.report(), 1)
+               Report.climb(Plumbline.Runner.report(), 1)
 
       refute original == different
     end
 
     measure(["pass"], ["format"])
 
-    assert %{repairs: [%{action: :review_contract}, %{action: :inspect, message: fix} | _]} =
-             Report.climb(Plumbline.report(), 5)
+    assert %{
+             repairs: [
+               %{action: :review_contract, message: review},
+               %{action: :inspect, message: fix} | _
+             ]
+           } =
+             Report.climb(Plumbline.Runner.report(), 5)
 
     assert fix =~ "mix format"
+    assert Plumbline.Report.preview(Plumbline.Runner.report(), 2) =~ "  1. #{review}\n  2. #{fix}"
 
     File.rm!(@standard)
     measure(["pass"])
-    assert {:ok, replacement} = Plumbline.climb(propose: :build)
+    assert {:ok, replacement} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     File.write!(@standard, replacement)
     System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
 
@@ -269,6 +275,6 @@ defmodule Plumbline.ProductBoundariesTest do
     row = Observation.result("obligations", code, obs)
     others = Enum.reject(EvidenceHelper.results(plan, failures, 100.0), &(&1.id == row.id))
     Evidence.save(Evidence.fingerprint(plan), [row | others])
-    Report.climb(Plumbline.report(), 1)
+    Report.climb(Plumbline.Runner.report(), 1)
   end
 end

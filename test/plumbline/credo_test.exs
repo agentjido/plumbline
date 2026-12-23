@@ -33,8 +33,6 @@ defmodule Plumbline.CredoTest do
 
   test "the step selects all installed rules and keeps the host command separate" do
     for key <- [:plumbline_credo, PlumblineCredo] do
-      assert Plumbline.checks([key]) == Plumbline.checks([])
-
       assert {["credo", "--strict", "--format", "oneline", "--config-file", path], _} =
                Plugin.resolve(key)
 
@@ -95,9 +93,13 @@ defmodule Plumbline.CredoTest do
                EvidenceHelper.assess(Plan.current(), ["plumbline_credo"], 94, lock)
 
       File.write!(".plumbline.exs", "[plumbline_credo: false]")
-      assert {~w(credo --strict), "strict"} in Plumbline.checks()
-      refute Enum.any?(Plan.executions(Plan.current()), &(&1.id == "plumbline_credo"))
-      assert EvidenceHelper.assess(Plan.current(), [], 94, lock).failures == []
+      plan = Plan.current()
+
+      assert {:credo, _, %{args: ["credo", "--strict"], description: "strict"}} =
+               List.keyfind(plan, :credo, 0)
+
+      refute Enum.any?(Plan.executions(plan), &(&1.id == "plumbline_credo"))
+      assert EvidenceHelper.assess(plan, [], 94, lock).failures == []
 
       File.write!(".plumbline.exs", "[credo: false]")
       ids = Enum.map(Plan.executions(Plan.current()), & &1.id)

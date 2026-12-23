@@ -645,7 +645,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       File.touch!(".formatter.exs")
       File.mkdir_p!("test/plumbline")
       File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
-      digest = Plumbline.report().api.digest
+      digest = Plumbline.Runner.report().api.digest
       plan = Plan.current()
 
       check = fn "mix", args, _ ->
@@ -671,7 +671,7 @@ defmodule Mix.Tasks.Plumbline.CiTest do
       assert output =~ "Advisory above Build · credo, coverage"
       assert output =~ "passed protected Build + API"
       refute output =~ "passed all checks"
-      assert Plumbline.climb() =~ "Readable"
+      assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Readable"
 
       File.write!(@lock, "plumbline 1\nthrough readable\napi #{digest}\n")
 

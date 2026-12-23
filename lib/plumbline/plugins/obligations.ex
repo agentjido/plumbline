@@ -33,6 +33,15 @@ defmodule Plumbline.Plugins.Obligations do
           paths: [Path.t()]
         }
 
+  @doc "Return the resolved proof scope, including declarations outside the active plan."
+  @spec for_plan(Plumbline.Plan.t()) :: t()
+  def for_plan(plan) do
+    case List.keyfind(plan, :obligations, 0) do
+      {_, _, %{settings: %{scope: scope}}} -> scope
+      _ -> resolve([])
+    end
+  end
+
   @doc "Combine local requirements with Covenant declarations and any additional required IDs."
   @spec resolve([String.t()]) :: t()
   def resolve(required) do

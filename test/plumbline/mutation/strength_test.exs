@@ -55,9 +55,9 @@ defmodule Plumbline.Mutation.StrengthTest do
   end
 
   test "shared detections count once for the group and once for each passing case" do
-    assert [%{status: :unmeasured}] = Strength.assess(Plumbline.report())
+    assert [%{status: :unmeasured}] = Strength.assess(Plumbline.Runner.report())
     save()
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
 
     assert [%{obligation: @id, status: :measured, scope: :complete} = strength] =
              Strength.assess(report)
@@ -72,8 +72,11 @@ defmodule Plumbline.Mutation.StrengthTest do
 
     assert %{ci: "pass", repairs: [repair]} = Report.climb(report, 1)
     assert %{action: :strengthen_proof, advisory: true, survivor: %{"id" => "m003"}} = repair
+    assert Report.preview(report, 1) =~ "1. Advisory · #{repair.message}"
     refute Map.has_key?(repair, :scenario)
-    assert Plumbline.climb() =~ "band.I1/over · 1 detected · 0 unique"
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "band.I1/over · 1 detected · 0 unique"
   end
 
   test "a standalone feature prompts the agent to choose a module before a challenge" do
@@ -97,10 +100,10 @@ defmodule Plumbline.Mutation.StrengthTest do
     measure()
 
     assert [%{action: :select_module, command_prefix: prefix}] =
-             Strength.assess(Plumbline.report())
+             Strength.assess(Plumbline.Runner.report())
 
     assert prefix == ~w(mix plumbline.challenge band.I1 --module)
-    assert Plumbline.climb() =~ "band.I1 --module MODULE"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "band.I1 --module MODULE"
 
     assert capture_io(fn -> Challenge.run(["--help"]) end) =~
              "--module"
@@ -110,11 +113,13 @@ defmodule Plumbline.Mutation.StrengthTest do
   end
 
   test "the comparison key changes with source or challenge settings and preserves replay options" do
-    assert Plumbline.climb() =~ "mix plumbline.challenge band.I1"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "mix plumbline.challenge band.I1"
+
     save()
-    assert [%{challenge_set: original}] = Strength.assess(Plumbline.report())
+    assert [%{challenge_set: original}] = Strength.assess(Plumbline.Runner.report())
     save(seed: 42, timeout: 400, macros: true, caller: "lib/client.ex")
-    assert [%{challenge_set: different, run: run}] = Strength.assess(Plumbline.report())
+    assert [%{challenge_set: different, run: run}] = Strength.assess(Plumbline.Runner.report())
     refute different == original
 
     assert run ==
@@ -123,7 +128,7 @@ defmodule Plumbline.Mutation.StrengthTest do
     File.write!(@change.file, "# changed boundary\n", [:append])
     measure()
     save()
-    assert [%{challenge_set: changed}] = Strength.assess(Plumbline.report())
+    assert [%{challenge_set: changed}] = Strength.assess(Plumbline.Runner.report())
     refute changed == original
   end
 
@@ -134,7 +139,7 @@ defmodule Plumbline.Mutation.StrengthTest do
              proof_strength: [%{timeouts: 1, survived: 0, killed: 2}],
              repairs: [%{action: :inspect_challenge}]
            } =
-             Report.climb(Plumbline.report(), 1)
+             Report.climb(Plumbline.Runner.report(), 1)
 
     File.write!(
       "test/plumbline/band.I1.survivors.json",
@@ -153,14 +158,14 @@ defmodule Plumbline.Mutation.StrengthTest do
     save()
 
     assert %{proof_strength: [%{killed: 2, survived: 1, problems: 0}], repairs: []} =
-             Report.climb(Plumbline.report(), 1)
+             Report.climb(Plumbline.Runner.report(), 1)
   end
 
   test "a protected passing proof needs maintainer review" do
-    assert {:ok, lock} = Plumbline.climb(propose: :build)
+    assert {:ok, lock} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     File.write!("test/plumbline/standard.lock", lock)
     save()
-    assert %{ci: "pass", repairs: [repair]} = Report.climb(Plumbline.report(), 1)
+    assert %{ci: "pass", repairs: [repair]} = Report.climb(Plumbline.Runner.report(), 1)
     assert %{action: :review_proof, advisory: true} = repair
     assert repair.message =~ "test/contracts/strength/"
     assert File.read!("test/plumbline/standard.lock") == lock
@@ -171,7 +176,7 @@ defmodule Plumbline.Mutation.StrengthTest do
     File.write!(control, "# control")
     measure()
     path = save()
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
     [before] = Strength.assess(report)
     assert hd(Strength.repairs([before], %{})).message =~ "--control"
 
@@ -206,14 +211,14 @@ defmodule Plumbline.Mutation.StrengthTest do
 
     File.write!(control, "# a different comparison")
     measure()
-    assert [%{status: :unverified}] = Strength.assess(Plumbline.report())
+    assert [%{status: :unverified}] = Strength.assess(Plumbline.Runner.report())
     Reports.save!(matrix, Evidence.fingerprint(report.plan))
-    [changed] = Strength.assess(Plumbline.report())
+    [changed] = Strength.assess(Plumbline.Runner.report())
     refute changed.challenge_set == paused.challenge_set
   end
 
   test "primary and supplemental proofs share credit within one scenario" do
-    report = with_extra(Plumbline.report(), @extra)
+    report = with_extra(Plumbline.Runner.report(), @extra)
     save([], :passed, report)
 
     assert [%{killed: 3, survived: 0, cases: cases}] = Strength.assess(report)
@@ -231,33 +236,35 @@ defmodule Plumbline.Mutation.StrengthTest do
 
   test "a passing primary cannot hide an excluded or unidentified supplemental test" do
     for test <- [Map.put(@extra, "status", "excluded"), Map.delete(@extra, "test_id")] do
-      report = with_extra(Plumbline.report(), test)
+      report = with_extra(Plumbline.Runner.report(), test)
       assert_raise Mix.Error, ~r/No clean test baseline/, fn -> save([], :passed, report) end
     end
   end
 
   test "a single selected change cannot establish strength or replace a complete run" do
     save(only: "m001")
-    assert [%{status: status}] = Strength.assess(Plumbline.report())
+    assert [%{status: status}] = Strength.assess(Plumbline.Runner.report())
     assert status in [:unmeasured, :unverified]
     save()
-    assert [%{scope: :complete, killed: 2, survived: 1}] = Strength.assess(Plumbline.report())
+
+    assert [%{scope: :complete, killed: 2, survived: 1}] =
+             Strength.assess(Plumbline.Runner.report())
   end
 
   test "edited reports and an old challenge after a fresh CI pass give no credit" do
     path = save()
     File.write!(path, String.replace(File.read!(path), "m003", "m999"))
-    assert [%{status: :unverified}] = Strength.assess(Plumbline.report())
+    assert [%{status: :unverified}] = Strength.assess(Plumbline.Runner.report())
     save()
     File.write!(@proof, "# updated proof")
     measure()
-    assert %{state: :measured, failures: []} = report = Plumbline.report()
+    assert %{state: :measured, failures: []} = report = Plumbline.Runner.report()
     assert [%{status: :unverified}] = Strength.assess(report)
   end
 
   test "a report that names a different proof cannot give credit or break the human climb" do
     save()
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
 
     changed =
       put_in(
@@ -299,7 +306,7 @@ defmodule Plumbline.Mutation.StrengthTest do
     Evidence.save(Evidence.fingerprint(plan), [row | others])
   end
 
-  defp save(opts \\ [], last \\ :passed, report \\ Plumbline.report()) do
+  defp save(opts \\ [], last \\ :passed, report \\ Plumbline.Runner.report()) do
     proofs = %Observation{cases: report.observations["obligations"].cases}
     [group] = Subject.select!(Obligations.resolve([]), proofs, [@id], opts)
 

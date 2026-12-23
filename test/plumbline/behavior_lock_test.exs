@@ -43,20 +43,20 @@ defmodule Plumbline.BehaviorLockTest do
 
   test "passing obligations can add protection at the same standard without an API lock" do
     record(["obligations"], 95.0)
-    assert %{failures: ["obligations"], behavior: %{result: :failed}} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: :build)
+    assert %{failures: ["obligations"], behavior: %{result: :failed}} = Plumbline.Runner.report()
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     File.write!(@lock, @build)
     record([], 95.0)
 
     assert %{count: 2, status: :unprotected, result: :passed, digest: digest} =
-             Plumbline.report().behavior
+             Plumbline.Runner.report().behavior
 
-    assert {:ok, text} = Plumbline.climb(propose: :build)
+    assert {:ok, text} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
     assert String.starts_with?(text, "plumbline 2\nthrough build\nbehavior #{digest}\ncheck ")
     assert text =~ "obligation lookup.I1\n"
     assert File.read!(@lock) == @build
     File.write!(@lock, text)
-    assert Plumbline.climb() =~ "Protected  Build + Behavior"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Protected  Build + Behavior"
 
     assert capture_io(fn -> ReportTask.run(["--report"]) end) =~
              "Behavior   2 files · protected · passed"
@@ -64,11 +64,11 @@ defmodule Plumbline.BehaviorLockTest do
     agent = capture_io(fn -> ReportTask.run(["--report", "--agent"]) end)
     assert %{"behavior" => %{"status" => "protected", "digest" => ^digest}} = JSON.decode!(agent)
 
-    assert {:error, _} = Plumbline.climb(propose: :build)
+    assert {:unchanged, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), :build)
 
     record(["obligations"], 95.0)
-    assert %{failures: ["obligations"], advisories: []} = Plumbline.report()
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert %{failures: ["obligations"], advisories: []} = Plumbline.Runner.report()
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   test "shared fixture changes invalidate behavior protection without adding tests" do
@@ -81,30 +81,33 @@ defmodule Plumbline.BehaviorLockTest do
     assert %{status: :protected} = Behavior.contracts(digest)
     assert {[_], [@case_file], []} = Behavior.load()
     File.write!(fixture, "[]")
-    assert %{failures: ["behavior.lock"]} = Plumbline.report()
+    assert %{failures: ["behavior.lock"]} = Plumbline.Runner.report()
   end
 
   test "coverage, API and behavior are protected independently" do
     File.write!("test/plumbline/demo_test.exs", "use Plumbline.APICase")
     record([], 95.0)
-    assert {:ok, text} = Plumbline.climb(propose: :tested)
+    assert {:ok, text} = Plumbline.Lock.propose(Plumbline.Runner.report(), :tested)
     assert text =~ ~r/coverage 95\napi [0-9A-F]{64}\nbehavior [0-9A-F]{64}\ncheck /
     File.write!(@lock, text)
     File.touch!("test/plumbline/unrelated_test.exs")
     record([], 96.0)
-    assert Plumbline.climb() =~ "Protected  Tested + API + Behavior · 95% coverage"
-    assert {:ok, stronger} = Plumbline.climb(propose: :tested)
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "Protected  Tested + API + Behavior · 95% coverage"
+
+    assert {:ok, stronger} = Plumbline.Lock.propose(Plumbline.Runner.report(), :tested)
     assert stronger == String.replace(text, "coverage 95", "coverage 96")
 
     File.write!(@case_file, "# weaker check")
 
     assert %{state: :stale, failures: ["behavior.lock"], api: %{status: :protected}} =
-             Plumbline.report()
+             Plumbline.Runner.report()
 
-    assert Plumbline.climb() =~ "request maintainer review"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "request maintainer review"
     record([], 99.0)
-    assert %{failures: ["behavior.lock"]} = Plumbline.report()
-    assert {:error, reason} = Plumbline.climb(propose: true)
+    assert %{failures: ["behavior.lock"]} = Plumbline.Runner.report()
+    assert {:error, reason} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert reason =~ "maintainer review"
     assert File.read!(@lock) == text
   end
@@ -127,7 +130,7 @@ defmodule Plumbline.BehaviorLockTest do
     File.rm!(@standard)
     File.rm!(@case_file)
     assert_ci_failure(Plan.current(), "Restore the approved behavior files")
-    assert %{count: 0, status: :changed} = Plumbline.report().behavior
+    assert %{count: 0, status: :changed} = Plumbline.Runner.report().behavior
 
     assert report ==
              Ladder.evaluate(plan, {:measured, incomplete}, lock, API.contracts(nil), behavior)

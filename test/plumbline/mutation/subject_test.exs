@@ -4,8 +4,8 @@ defmodule Plumbline.Mutation.SubjectTest do
   alias Plumbline.Contract.{Context, Observation}
   alias Plumbline.Mutation.Subject
   alias Plumbline.Plugins.{Inventory, Obligations, Practice, TestEvidence}
-  alias Plumbline.Standard
   alias Plumbline.TestEvents
+  alias Plumbline.Tune.Project
   import ExUnit.CaptureIO
 
   @moduletag :tmp_dir
@@ -99,8 +99,8 @@ defmodule Plumbline.Mutation.SubjectTest do
     assert group["timeout_ms"] == 3000
     refute group["limited"]
 
-    assert %{steps: [_, %{required: ["app.band.I2"]}]} =
-             Standard.for_project([], only: "obligation_tests")
+    assert %{steps: [_, %{required_cases: ["app.band.I2"]}]} =
+             Project.for_project([], only: "obligation_tests")
   end
 
   test "control files must be local and separate from the approved proof" do
@@ -146,11 +146,11 @@ defmodule Plumbline.Mutation.SubjectTest do
              ~w(PriceTest.price/app.band.I1 PriceTest.price/app.band.I3)
 
     for proof <- observation.cases, do: assert(proof["test_id"] == "PriceTest.price")
-    assert %{steps: [_, step]} = Standard.for_project(plan, only: "obligation_tests")
-    assert %{"status" => "pass"} = Standard.assess(step, observation)
+    assert %{steps: [_, step]} = Project.for_project(plan, only: "obligation_tests")
+    assert %{"status" => "pass"} = Project.assess(step, observation)
 
     assert %{"status" => "unverified"} =
-             Standard.assess(step, %{observation | cases: Enum.take(observation.cases, 1)})
+             Project.assess(step, %{observation | cases: Enum.take(observation.cases, 1)})
 
     assert [group] = Subject.select!(scope, observation, [], [])
     assert group["component"] == "app.band"
@@ -198,18 +198,18 @@ defmodule Plumbline.Mutation.SubjectTest do
     ]
     """)
 
-    %{obligations: scope, steps: [_, step]} = Standard.for_project([], only: "obligation_tests")
+    %{obligations: scope, steps: [_, step]} = Project.for_project([], only: "obligation_tests")
     shared = event(:shared, @proof, ~w(app.band.I1 app.band.I3))
     at = event(:at, @native_path, "app.band.I2", "at")
     above = event(:above, @native_path, "app.band.I2", "above")
-    assert step.required == ~w(app.band.I1 app.band.I2/above app.band.I2/at app.band.I3)
+    assert step.required_cases == ~w(app.band.I1 app.band.I2/above app.band.I2/at app.band.I3)
 
     complete = Obligations.proofs(scope, [shared, at, above])
-    assert %{"status" => "pass"} = Standard.assess(step, complete)
+    assert %{"status" => "pass"} = Project.assess(step, complete)
 
     for rows <- [[shared, at], [shared, above], [at, above]] do
       incomplete = Obligations.proofs(scope, rows)
-      assert %{"status" => "unverified"} = Standard.assess(step, incomplete)
+      assert %{"status" => "unverified"} = Project.assess(step, incomplete)
     end
   end
 

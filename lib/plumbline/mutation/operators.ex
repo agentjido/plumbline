@@ -105,9 +105,9 @@ defmodule Plumbline.Mutation.Operators do
   def variants(node) do
     [
       boolean_flip(node),
-      comparison_swap(node),
-      arithmetic_swap(node),
-      logical_swap(node),
+      swaps(node, :comparison_swap, @comparisons),
+      swaps(node, :arithmetic_swap, @arithmetic),
+      swaps(node, :logical_swap, @logical),
       condition_negate(node),
       statement_removal(node),
       return_nil(node),
@@ -166,27 +166,13 @@ defmodule Plumbline.Mutation.Operators do
 
   # -- operators --------------------------------------------------------------
 
-  defp comparison_swap({op, meta, [a, b]}) when is_map_key(@comparisons, op) do
-    for to <- Map.fetch!(@comparisons, op) do
-      {:comparison_swap, Atom.to_string(op), Atom.to_string(to), {to, meta, [a, b]}}
+  defp swaps({op, meta, [_, _] = args}, kind, table) when is_map_key(table, op) do
+    for to <- List.wrap(Map.fetch!(table, op)) do
+      {kind, Atom.to_string(op), Atom.to_string(to), {to, meta, args}}
     end
   end
 
-  defp comparison_swap(_), do: []
-
-  defp arithmetic_swap({op, meta, [a, b]}) when is_map_key(@arithmetic, op) do
-    to = Map.fetch!(@arithmetic, op)
-    [{:arithmetic_swap, Atom.to_string(op), Atom.to_string(to), {to, meta, [a, b]}}]
-  end
-
-  defp arithmetic_swap(_), do: []
-
-  defp logical_swap({op, meta, [a, b]}) when is_map_key(@logical, op) do
-    to = Map.fetch!(@logical, op)
-    [{:logical_swap, Atom.to_string(op), Atom.to_string(to), {to, meta, [a, b]}}]
-  end
-
-  defp logical_swap(_), do: []
+  defp swaps(_, _, _), do: []
 
   defp condition_negate({form, meta, [condition, blocks]}) when form in [:if, :unless] do
     negated = {:!, [line: meta[:line], column: meta[:column]], [condition]}
@@ -224,23 +210,14 @@ defmodule Plumbline.Mutation.Operators do
 
   defp return_nil({form, meta, [head, body_keyword]})
        when form in [:def, :defp, :defmacro, :defmacrop] and is_list(body_keyword) do
-    case Enum.find_index(body_keyword, fn {key, _} -> key_name(key) == :do end) do
-      nil ->
-        []
-
-      index ->
-        {key, body} = Enum.at(body_keyword, index)
-
-        case replace_last(body) do
-          nil ->
-            []
-
-          {last, new_body} ->
-            [
-              {:return_nil, describe(last), "nil",
-               {form, meta, [head, List.replace_at(body_keyword, index, {key, new_body})]}, last}
-            ]
-        end
+    with index when is_integer(index) <-
+           Enum.find_index(body_keyword, fn {key, _} -> key_name(key) == :do end),
+         {key, body} = Enum.at(body_keyword, index),
+         {last, new_body} <- replace_last(body) do
+      updated = List.replace_at(body_keyword, index, {key, new_body})
+      [{:return_nil, describe(last), "nil", {form, meta, [head, updated]}, last}]
+    else
+      nil -> []
     end
   end
 

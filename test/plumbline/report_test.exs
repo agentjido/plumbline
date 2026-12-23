@@ -36,8 +36,11 @@ defmodule Plumbline.ReportTest do
       refute output =~ "ex_slop"
 
       File.write!(".plumbline.exs", "[plumbline_credo: false]")
-      assert {:plumbline_credo, _, nil} = List.keyfind(Plan.current(), :plumbline_credo, 0)
-      assert {~w(credo --strict), "strict"} in Plumbline.checks()
+      plan = Plan.current()
+      assert {:plumbline_credo, _, nil} = List.keyfind(plan, :plumbline_credo, 0)
+
+      assert {:credo, _, %{args: ["credo", "--strict"], description: "strict"}} =
+               List.keyfind(plan, :credo, 0)
     end)
   end
 
@@ -83,20 +86,15 @@ defmodule Plumbline.ReportTest do
     assert output =~ "project defaults"
 
     File.cd!(dir, fn ->
-      assert [] ==
-               Plumbline.review(fn args ->
-                 send(self(), {:ran, args})
-                 0
-               end)
+      commands = Map.new(Plan.executions(Plan.current()), &{&1.id, &1.spec.args})
+      assert commands["format"] == ~w(format --check-formatted)
+
+      assert commands["xref"] ==
+               ~w(xref graph --format cycles --label compile-connected --fail-above 2)
+
+      assert commands["credo"] == ["credo"]
+      refute Map.has_key?(commands, "compile")
     end)
-
-    assert_received {:ran, ~w(format --check-formatted)}
-
-    assert_received {:ran,
-                     ~w(xref graph --format cycles --label compile-connected --fail-above 2)}
-
-    assert_received {:ran, ["credo"]}
-    refute_received {:ran, ["compile" | _]}
   end
 
   test "rule options affect only the Plumbline command", %{tmp_dir: dir} do
@@ -105,10 +103,14 @@ defmodule Plumbline.ReportTest do
       [plumbline_credo: [packages: [credo_contrib: false], exclude: [ExSlop.Check.Refactor.IdentityMap]]]
       """)
 
-      assert {:plumbline_credo, _, spec} = List.keyfind(Plan.current(), :plumbline_credo, 0)
+      plan = Plan.current()
+      assert {:plumbline_credo, _, spec} = List.keyfind(plan, :plumbline_credo, 0)
       assert length(spec.settings.rules) == 25
       refute Keyword.has_key?(spec.settings.rules, ExSlop.Check.Refactor.IdentityMap)
-      assert {~w(credo --strict), "strict"} in Plumbline.checks()
+
+      assert {:credo, _, %{args: ["credo", "--strict"], description: "strict"}} =
+               List.keyfind(plan, :credo, 0)
+
       File.write!(".plumbline.exs", "[ex_slop: true]")
       assert_raise Mix.Error, ~r/ex_slop/, &Plan.current/0
     end)
@@ -176,7 +178,7 @@ defmodule Plumbline.ReportTest do
 
       mixed = capture_io(fn -> ReportTask.run(["--report"]) end)
       assert mixed =~ ~r/Documented +2 modules need work .*plumbline\.inventory/
-      assert [first, second, inventory] = Plumbline.report().suggestions
+      assert [first, second, inventory] = Plumbline.Runner.report().suggestions
       assert [first, second] == ["Documented · Repair A.", "Documented · Repair B."]
       assert inventory =~ "plumbline.inventory"
     end)
@@ -230,13 +232,13 @@ defmodule Plumbline.ReportTest do
               else: {"| 97.0% | Total |", 0}
           end)
 
-        assert report == Plumbline.report()
+        assert report == Plumbline.Runner.report()
         refute inspect(report.plan, limit: :infinity) =~ "do-not-persist"
         assert report.failures == [inspect(Links)]
         assert report.advisories == []
         assert report.measured == :type_checked
         assert report.next == "Restore the target."
-        assert {:error, _} = Plumbline.climb(propose: true)
+        assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
       end)
 
       json = capture_io(fn -> ReportTask.run(["--report", "--agent"]) end)
@@ -249,7 +251,7 @@ defmodule Plumbline.ReportTest do
                "findings" => [%{"line" => 4, "rule" => "Links"}]
              } = rows[inspect(Links)]
 
-      assert Plumbline.climb() =~ "Restore the target."
+      assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Restore the target."
       refute json =~ "unfiltered"
       refute json =~ "do-not-persist"
       refute File.read!("cover/plumbline-run.json") =~ "do-not-persist"

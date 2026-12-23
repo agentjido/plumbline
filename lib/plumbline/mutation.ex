@@ -4,9 +4,9 @@ defmodule Plumbline.Mutation do
   challenge command starts a mutation worker. CI never reuses a stored verdict.
   """
 
-  alias Plumbline.{Evidence, Lock, Plan, Standard}
+  alias Plumbline.{Evidence, Lock, Plan}
   alias Plumbline.Mutation.{Reports, Subject}
-  alias Plumbline.Plugins.TestEvidence
+  alias Plumbline.Plugins.{Obligations, TestEvidence}
 
   @doc "Check the proof inventory and run each selected group in its own test VM."
   @spec run([String.t()], keyword(), function()) :: [map()]
@@ -18,7 +18,7 @@ defmodule Plumbline.Mutation do
     fingerprint =
       Evidence.fingerprint(plan, inputs) || Mix.raise("Cannot identify project inputs.")
 
-    scope = Standard.for_project(plan).obligations
+    scope = Obligations.for_plan(plan)
     proofs = TestEvidence.measure(:obligation_tests, scope, command)
     groups = Subject.select!(scope, proofs, names, opts)
 

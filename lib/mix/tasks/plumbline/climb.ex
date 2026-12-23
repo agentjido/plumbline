@@ -40,8 +40,8 @@ defmodule Mix.Tasks.Plumbline.Climb do
     limit = limit(args)
 
     case agent do
-      [] -> IO.puts(Plumbline.climb(limit: limit))
-      [_] -> Plumbline.report() |> Report.climb(limit) |> JSON.encode!() |> IO.puts()
+      [] -> IO.puts(Report.preview(Plumbline.Runner.report(), limit))
+      [_] -> Plumbline.Runner.report() |> Report.climb(limit) |> JSON.encode!() |> IO.puts()
       _ -> usage()
     end
   end

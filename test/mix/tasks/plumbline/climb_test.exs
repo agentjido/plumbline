@@ -30,9 +30,12 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
              ~w(Build Build Build Build Readable Tested Documented) ++ ["Type checked"]
 
     assert hd(all) =~ "compile --warnings-as-errors"
-    assert hd(all) == Plumbline.report().next
+    assert hd(all) == Plumbline.Runner.report().next
     assert climb([]) == Enum.take(all, 5)
-    assert Plumbline.climb() <> "\n" == capture_io(fn -> Climb.run([]) end)
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) <> "\n" ==
+             capture_io(fn -> Climb.run([]) end)
+
     assert climb(["--limit", "1"]) == [hd(all)]
     assert climb(["--limit", "7"]) == Enum.take(all, 7)
     assert File.read!("cover/plumbline-run.json") == saved
@@ -79,18 +82,18 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     File.write!(".plumbline.exs", "[covenant: true]")
     Plumbline.EvidenceHelper.record(["coverage", "obligations"], 87.29, [])
 
-    assert Plumbline.climb() =~ "CI         FAIL · obligations"
-    assert Plumbline.climb() =~ "Measured   Readable"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "CI         FAIL · obligations"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Measured   Readable"
     assert [first] = climb(["--limit", "1"])
     assert first == "Inspect obligations with mix plumbline --only obligations --agent."
-    assert Plumbline.report().next == first
+    assert Plumbline.Runner.report().next == first
 
     Plumbline.EvidenceHelper.record(["coverage"], 87.29, [])
-    assert Plumbline.climb() =~ "CI         PASS"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "CI         PASS"
     assert [next] = climb([])
     assert next =~ "Raise coverage"
     File.write!("mix.lock", "changed")
-    assert Plumbline.climb() =~ "CI         unverified"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "CI         unverified"
   end
 
   test "both rule sets give file, line, rule and count from one saved run" do
@@ -129,9 +132,12 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert [first, second] = climb(["--limit", "2"])
     assert first =~ "lib/file6.ex:17 · Rule1 · 2 findings"
     assert second =~ "lib/file1.ex:1 · Rule1 · 1 finding"
-    assert Plumbline.climb(limit: 7) =~ "lib/extra.ex:1501 · MaxFileLength"
-    assert Plumbline.report().observations["credo"].metrics["findings"] == 7
-    assert Plumbline.report().next == first
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report(), 7) =~
+             "lib/extra.ex:1501 · MaxFileLength"
+
+    assert Plumbline.Runner.report().observations["credo"].metrics["findings"] == 7
+    assert Plumbline.Runner.report().next == first
     assert File.read!("cover/plumbline-run.json") == evidence
   end
 
@@ -139,7 +145,10 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     File.write!(@lock, "plumbline 1\nthrough build\n")
     record(~w(doctor dialyzer), ["Fix module A.", "Fix module A.", "Fix module B."])
     [a, b, types] = climb(["--limit", "100"])
-    assert Plumbline.climb() =~ "Available  Tested · 95% coverage · mix plumbline.lock"
+
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~
+             "Available  Tested · 95% coverage · mix plumbline.lock"
+
     assert a == "Documented · Fix module A."
     assert b == "Documented · Fix module B."
     assert types =~ "Type checked"
@@ -155,8 +164,8 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     File.write!(@lock, lock)
     record(["doctor"], Enum.map(1..6, &"Fix module #{&1}."))
     assert length(climb([])) == 5
-    assert Plumbline.climb() =~ "Available  Tested"
-    assert Plumbline.climb(limit: 2) =~ "Next repairs (2 of 6)"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Available  Tested"
+    assert Plumbline.Report.preview(Plumbline.Runner.report(), 2) =~ "Next repairs (2 of 6)"
     assert File.read!(@lock) == lock
   end
 
@@ -190,17 +199,17 @@ defmodule Mix.Tasks.Plumbline.ClimbTest do
     assert [large, small] = climb([])
     assert large =~ "Large (lib/Large.ex) · Add 3 @doc entries, 1 @moduledoc entry, a struct type"
     assert small =~ "Small (lib/Small.ex) · Add 1 @doc"
-    assert Plumbline.report().next == large
+    assert Plumbline.Runner.report().next == large
     assert Path.wildcard("cover/.plumbline-*.json") == []
     record([])
     assert [] == climb([])
-    assert Plumbline.climb() =~ "No repairs needed."
-    assert Plumbline.climb() =~ "mix plumbline.lock"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "No repairs needed."
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "mix plumbline.lock"
   end
 
   test "a Doctor failure without module details gives a single repair" do
     record(["doctor"])
-    assert Plumbline.report().observations["doctor"].findings == []
+    assert Plumbline.Runner.report().observations["doctor"].findings == []
     assert [only] = climb([])
     assert only =~ "listed by doctor"
   end

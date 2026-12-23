@@ -53,7 +53,7 @@ defmodule Plumbline.Mutation.Reports do
       length(rows) == counts["mutants"],
       valid_counts?(rows, counts),
       valid_reviews?(rows, survivors, problems, counts),
-      match?({:ok, _}, summary(Map.delete(report, "selection")))
+      match?({:ok, _}, summary(report))
     ]
 
     if Enum.all?(checks), do: :ok, else: :error
@@ -231,63 +231,56 @@ defmodule Plumbline.Mutation.Reports do
     end
   end
 
-  defp next_action(%{"reach" => _, "problems" => [_, _ | _] = problems}, _),
+  defp next_action(%{"reach" => _, "problems" => [_, _ | _] = problems}),
     do: "\n    #{length(problems)} to review. Check the rule and the report before adding tests."
 
-  defp next_action(%{"problems" => [first | _] = problems}, _) when is_binary(first),
+  defp next_action(%{"problems" => [first | _] = problems}),
     do: "\n    #{length(problems)} to review. #{first}"
 
-  defp next_action(%{"problems" => []}, _), do: ""
-  defp next_action(_, survivors), do: example(survivors)
+  defp next_action(%{"problems" => []}), do: ""
 
   @doc "Show the result and where to find exact changes, tests and decisions."
   @spec describe(map(), Path.t()) :: String.t()
   def describe(report, path) do
     {scope, display} =
       if report["selection"],
-        do: {"Focused · ", report |> Map.delete("selection") |> Map.put("obligations", %{})},
+        do: {"Focused · ", Map.put(report, "obligations", %{})},
         else: {"", report}
 
     {:ok, text} = summary(display)
     "#{scope}#{text}\n  #{path}"
   end
 
-  @doc "Summarize the common matrix fields, including historical Covenant reports."
-  @spec summary(map()) :: {:ok, String.t()} | :error
-  def summary(%{"fail_fast" => true}), do: incomplete()
-  def summary(%{"selection" => _}), do: incomplete()
-
-  def summary(
-        %{
-          "fail_fast" => false,
-          "summary" => %{
-            "partial" => 0,
-            "killed" => kills,
-            "survived" => alive,
-            "timeouts" => timeouts,
-            "invalid" => invalid,
-            "mutants" => total
-          },
-          "obligations" => obligations,
-          "survivors" => survivors
-        } = report
-      )
-      when is_map(obligations) and is_list(survivors) do
+  defp summary(
+         %{
+           "fail_fast" => false,
+           "summary" => %{
+             "partial" => 0,
+             "killed" => kills,
+             "survived" => alive,
+             "timeouts" => timeouts,
+             "invalid" => invalid,
+             "mutants" => total
+           },
+           "obligations" => obligations,
+           "survivors" => survivors,
+           "problems" => problems
+         } = report
+       )
+       when is_map(obligations) and is_list(survivors) and is_list(problems) do
     counts = [kills, alive, timeouts, invalid]
 
-    with true <- Enum.all?(counts, &(is_integer(&1) and &1 >= 0)),
-         ^total <- Enum.sum(counts),
-         true <- length(survivors) == alive + timeouts,
-         true <- Enum.all?(obligations, &valid_credit?/1) do
+    if Enum.all?(counts, &(is_integer(&1) and &1 >= 0)) and
+         total === Enum.sum(counts) and length(survivors) == alive + timeouts and
+         Enum.all?(obligations, &valid_credit?/1) and Enum.all?(problems, &is_binary/1) do
       text = "#{kills} killed, #{alive} survived, #{timeouts} timed out, #{invalid} invalid"
-      {:ok, text <> gaps(obligations) <> next_action(report, survivors)}
+      {:ok, text <> gaps(obligations) <> next_action(report)}
+    else
+      :error
     end
   end
 
-  def summary(_), do: :error
-
-  defp incomplete,
-    do: {:ok, "limited run. Rerun without --only or --fail-fast for obligation credit."}
+  defp summary(_), do: :error
 
   defp valid_credit?({_, %{"killed" => n}}) when is_integer(n) and n >= 0, do: true
   defp valid_credit?(_), do: false
@@ -299,16 +292,5 @@ defmodule Plumbline.Mutation.Reports do
       [] -> ""
       sorted -> "\n    No kills credited to " <> Enum.map_join(sorted, ", ", &inspect/1)
     end
-  end
-
-  defp example(survivors) do
-    Enum.find_value(survivors, "", fn
-      %{"sort" => nil, "verdict" => "survived", "at" => at, "mutation" => change}
-      when is_binary(at) and is_binary(change) ->
-        "\n    Review survivor at #{inspect(at)} · #{inspect(change)}"
-
-      _ ->
-        nil
-    end)
   end
 end

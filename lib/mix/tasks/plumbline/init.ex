@@ -22,7 +22,7 @@ defmodule Mix.Tasks.Plumbline.Init do
   @impl true
   @spec run([String.t()]) :: :ok
   def run([]) do
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
     threshold = threshold(report.plan)
 
     IO.puts("""

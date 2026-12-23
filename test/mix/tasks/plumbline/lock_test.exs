@@ -52,7 +52,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     EvidenceHelper.record([], 96.24)
     evidence = File.read!("cover/plumbline-run.json")
     assert Plumbline.Lock.path() == @lock
-    assert {:ok, candidate} = Plumbline.climb(propose: true)
+    assert {:ok, candidate} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     assert "plumbline 2\nthrough type_checked\ncoverage 96\ncheck " <> _ = candidate
 
     # A previous Mix.Project.in_project/3 can leave a one-time app heading pending.
@@ -65,7 +65,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
 
     run(["--write"])
     assert File.read!(@lock) == candidate
-    assert %{state: :measured, protected: :type_checked, floor: 96} = Plumbline.report()
+    assert %{state: :measured, protected: :type_checked, floor: 96} = Plumbline.Runner.report()
     assert File.read!("cover/plumbline-run.json") == evidence
     refute File.exists?("cover/plumbline.lock.next")
     refute File.exists?("plumbline.lock")
@@ -106,10 +106,10 @@ defmodule Mix.Tasks.Plumbline.LockTest do
 
     File.write!(".plumbline.exs", "[performance: false, reach: false, credo: false]")
     lost = ["Missing check performance", "Missing check reach.check"]
-    assert %{state: :stale, policy_changes: ^lost} = Plumbline.report()
+    assert %{state: :stale, policy_changes: ^lost} = Plumbline.Runner.report()
     EvidenceHelper.record([], 93.0)
-    assert %{failures: ["standard.lock"], policy_changes: ^lost} = Plumbline.report()
-    assert Plumbline.climb() =~ "Missing check performance"
+    assert %{failures: ["standard.lock"], policy_changes: ^lost} = Plumbline.Runner.report()
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Missing check performance"
     assert_raise Mix.Error, ~r/Missing check reach.check/, fn -> run(["--write"]) end
     assert File.read!(@lock) == build
 
@@ -128,7 +128,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
     on_exit(fn -> System.delete_env("PLUMBLINE_BASE_LOCK") end)
     run(["--through", "readable", "--write"])
-    assert Plumbline.report().failures == []
+    assert Plumbline.Runner.report().failures == []
     readable = File.read!(@lock)
 
     File.write!(
@@ -136,17 +136,17 @@ defmodule Mix.Tasks.Plumbline.LockTest do
       "[performance: true, plumbline_credo: [packages: [ex_slop: false]]]"
     )
 
-    assert Plumbline.report().policy_changes == ["Changed check plumbline_credo"]
+    assert Plumbline.Runner.report().policy_changes == ["Changed check plumbline_credo"]
 
     new = String.duplicate("0", 64)
 
     for replacement <- ["", "check performance #{new}\n"] do
       File.write!(@lock, String.replace(readable, ~r/^check performance .+\n/m, replacement))
-      assert_raise Mix.Error, ~r/check performance/, &Plumbline.report/0
+      assert_raise Mix.Error, ~r/check performance/, &Plumbline.Runner.report/0
     end
 
     File.write!(@lock, @build)
-    assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.Runner.report/0
   end
 
   test "changing a tool's rules changes policy while adding source files does not" do
@@ -156,12 +156,12 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     run(["--through", "readable", "--write"])
     File.mkdir_p!("lib")
     File.touch!("lib/new.ex")
-    assert Plumbline.report().policy_changes == []
+    assert Plumbline.Runner.report().policy_changes == []
     File.write!(".formatter.exs", "[]")
     File.write!(".credo.exs", "raise :unexpected")
     File.write!(".reach.exs", "[deps: [forbidden: []]]")
 
-    assert Plumbline.report().policy_changes == [
+    assert Plumbline.Runner.report().policy_changes == [
              "Changed check credo",
              "Changed check format",
              "Changed check reach.check"
@@ -189,7 +189,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
 
     File.write!(proof, "assert true")
     EvidenceHelper.record([], 96.0)
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
     assert report.failures == ["standard.lock"]
 
     assert report.policy_changes == [
@@ -198,8 +198,8 @@ defmodule Mix.Tasks.Plumbline.LockTest do
 
     assert Plumbline.Report.agent(report).policy_changes == report.policy_changes
     File.rm!(declaration)
-    assert "Missing obligation app.I1" in Plumbline.report().policy_changes
-    assert "Missing contract #{declaration}" in Plumbline.report().policy_changes
+    assert "Missing obligation app.I1" in Plumbline.Runner.report().policy_changes
+    assert "Missing contract #{declaration}" in Plumbline.Runner.report().policy_changes
   end
 
   test "missing, malformed and duplicate policy rows fail closed" do
@@ -208,7 +208,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
 
     for rows <- ["", "check a bad\n", row <> row, row <> "obligation\n"] do
       File.write!(@lock, "plumbline 2\nthrough build\n" <> rows)
-      assert_raise Mix.Error, ~r/Invalid/, &Plumbline.report/0
+      assert_raise Mix.Error, ~r/Invalid/, &Plumbline.Runner.report/0
     end
   end
 
@@ -242,7 +242,7 @@ defmodule Mix.Tasks.Plumbline.LockTest do
     File.mkdir_p!("test/plumbline")
     other = "plumbline 1\nthrough readable\n"
     File.write!(@lock, other)
-    assert_raise Mix.Error, ~r/Found both/, &Plumbline.report/0
+    assert_raise Mix.Error, ~r/Found both/, &Plumbline.Runner.report/0
     assert_raise Mix.Error, ~r/Found both/, fn -> Lock.run(["--write"]) end
     assert File.read!("plumbline.lock") == @build
     assert File.read!(@lock) == other

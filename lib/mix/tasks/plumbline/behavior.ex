@@ -1,7 +1,8 @@
 defmodule Mix.Tasks.Plumbline.Behavior do
   use Mix.Task
-  alias Plumbline.{Behavior, Plan, Standard}
+  alias Plumbline.{Behavior, Plan}
   alias Plumbline.Behavior.Scenarios
+  alias Plumbline.Plugins.Obligations
 
   @shortdoc "Run named behavior scenarios with ExUnit"
   @moduledoc """
@@ -24,7 +25,7 @@ defmodule Mix.Tasks.Plumbline.Behavior do
     case OptionParser.parse(args, strict: [feature: :keep, scenario: :keep, agent: :boolean]) do
       {opts, [], []} ->
         if Enum.uniq_by(opts, &elem(&1, 0)) != opts, do: Mix.raise("Use each selector once.")
-        scope = Standard.for_project(Plan.current()).obligations
+        scope = Obligations.for_plan(Plan.current())
         result = Scenarios.run(scope, opts)
         if opts[:agent], do: IO.puts(JSON.encode!(result)), else: show(result)
         if result.status == :fail, do: Mix.raise("Behavior failed", exit_status: 1)

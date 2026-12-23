@@ -44,6 +44,9 @@ defmodule Plumbline.MixProject do
       groups_for_modules: [
         "Public API": [
           Plumbline,
+          Plumbline.Standard,
+          Plumbline.Check,
+          Plumbline.Assessment,
           Plumbline.APICase,
           Plumbline.Standard.Requirement,
           Plumbline.Standard.Exclusion

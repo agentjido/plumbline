@@ -485,8 +485,8 @@ in the climb shows current detections per named case and surviving changes
 per obligation. A complete challenge takes priority. A module selection
 can supply advice for a standalone feature. Its scope stays visible.
 Selecting individual changes with `--only` cannot earn strength credit.
-Historical Covenant matrices carry no verified revision. None of these
-reports changes the measured level or lock.
+The climb ignores historical Covenant matrices. A challenge does not
+change the measured level or lock.
 
 The [survivor list](../guides/contracts.md#sort-the-survivors) uses calls
 observed during the original proof run and optional results from other

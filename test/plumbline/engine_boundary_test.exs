@@ -3,6 +3,10 @@ defmodule Plumbline.EngineBoundaryTest do
 
   @engine [
     Plumbline,
+    Plumbline.Check,
+    Plumbline.Assessment,
+    Plumbline.Measurement,
+    Plumbline.Standard,
     Plumbline.Plan,
     Plumbline.Plugin,
     Plumbline.PluginResolver,
@@ -10,7 +14,6 @@ defmodule Plumbline.EngineBoundaryTest do
     Plumbline.Executor,
     Plumbline.Evidence,
     Plumbline.Ladder,
-    Plumbline.Measurement,
     Plumbline.Repairs,
     Mix.Tasks.Plumbline,
     Mix.Tasks.Plumbline.Ci,
@@ -55,20 +58,80 @@ defmodule Plumbline.EngineBoundaryTest do
     refute Enum.any?(imports(Plumbline.Ladder), &match?({Plumbline.Repairs, _, _}, &1))
   end
 
-  test "measurement cannot read project state or the clock" do
-    assert Enum.reject(imports(Plumbline.Measurement), &pure?/1) == []
+  test "the fact evaluator cannot collect evidence or read a clock" do
+    allowed = [
+      Access,
+      ArgumentError,
+      Date,
+      DateTime,
+      Enum,
+      Float,
+      Kernel,
+      Keyword,
+      List,
+      Map,
+      MapSet,
+      Regex,
+      String,
+      String.Chars,
+      :elixir_erl_pass,
+      :erlang,
+      :lists,
+      :maps,
+      :re,
+      Plumbline.Assessment,
+      Plumbline.Measurement
+    ]
 
-    for call <- [{:erlang, :system_time, 0}, {:erlang, :self, 0}, {DateTime, :utc_now, 0}] do
-      refute pure?(call)
+    for module <- [
+          Plumbline,
+          Plumbline.Check,
+          Plumbline.Assessment,
+          Plumbline.Measurement,
+          Plumbline.Standard
+        ],
+        {target, function, _} <- imports(module) do
+      assert target in allowed
+
+      refute function in [
+               :today,
+               :utc_today,
+               :utc_now,
+               :now,
+               :system_time,
+               :monotonic_time,
+               :local_time,
+               :timestamp,
+               :universal_time
+             ]
     end
   end
 
-  defp pure?({:erlang, name, arity}) do
-    name in [:error, :get_module_info, :is_map_key, :map_size] or
-      :erl_internal.arith_op(name, arity) or :erl_internal.comp_op(name, arity)
-  end
+  @tag :tmp_dir
+  test "only the assessment beams are needed to use the library in plain Elixir", %{tmp_dir: dir} do
+    for module <- [
+          Plumbline,
+          Plumbline.Standard,
+          Plumbline.Check,
+          Plumbline.Assessment,
+          Plumbline.Measurement
+        ] do
+      {^module, beam, _} = :code.get_object_code(module)
+      File.write!(Path.join(dir, Atom.to_string(module) <> ".beam"), beam)
+    end
 
-  defp pure?({module, _, _}), do: module in [Access, ArgumentError, Float, Kernel]
+    example = """
+    alias Plumbline.{Check, Standard, Assessment}
+    false = Code.ensure_loaded?(Plumbline.Tune.Project)
+    false = File.exists?("mix.exs")
+    standard = Standard.new!("api", [Check.new!("available", "up", equals: true)])
+    true = standard |> Plumbline.assess(%{"up" => true}) |> Assessment.met?()
+    [] = for {name, _, _} <- Application.started_applications(), name in [:mix, :plumbline], do: name
+    """
+
+    assert {"", 0} =
+             System.cmd("elixir", ["-pa", dir, "-e", example], cd: dir, stderr_to_stdout: true)
+  end
 
   test "library modules have no circular imports" do
     modules = Application.spec(:plumbline, :modules)

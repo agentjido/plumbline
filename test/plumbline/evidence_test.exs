@@ -105,7 +105,7 @@ defmodule Plumbline.EvidenceTest do
     File.write!("sample.exs", "x=1\n")
     assert_stale()
     File.write!("sample.exs", "x = 1\n")
-    assert Plumbline.report().state == :measured
+    assert Plumbline.Runner.report().state == :measured
     File.rm!("sample.exs")
     assert_stale()
   end
@@ -166,7 +166,7 @@ defmodule Plumbline.EvidenceTest do
     File.write!("apps/demo/.formatter.exs", ~s([inputs: ["*.ex"], excludes: ["ignored.ex"]]))
     record()
     File.touch!("apps/demo/ignored.ex")
-    assert Plumbline.report().state == :measured
+    assert Plumbline.Runner.report().state == :measured
     File.touch!("apps/demo/new.ex")
     assert_stale()
     refute File.exists?("should-not-run")
@@ -189,7 +189,7 @@ defmodule Plumbline.EvidenceTest do
     refute File.exists?("unexpected")
     File.write!(".plumbline.exs", "[format: false]")
     Plumbline.EvidenceHelper.record([], 96.0)
-    assert Plumbline.report().state == :measured
+    assert Plumbline.Runner.report().state == :measured
     refute File.exists?("unexpected")
   end
 
@@ -223,21 +223,21 @@ defmodule Plumbline.EvidenceTest do
           Map.update!(saved, "order", &["compile" | &1])
         ] do
       File.write!(path, JSON.encode!(legacy))
-      assert Plumbline.report().state == :unmeasured
-      assert {:error, _} = Plumbline.climb(propose: true)
+      assert Plumbline.Runner.report().state == :unmeasured
+      assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     end
   end
 
   defp record do
     Plumbline.EvidenceHelper.record([], 96.0)
-    assert {:ok, _} = Plumbline.climb(propose: true)
+    assert {:ok, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   defp assert_stale do
-    report = Plumbline.report()
+    report = Plumbline.Runner.report()
     assert report.state == :stale
     assert report.measured == nil
-    assert {:error, _} = Plumbline.climb(propose: true)
+    assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
   end
 
   defmodule Links do
@@ -307,7 +307,7 @@ defmodule Plumbline.EvidenceTest do
     assert %{"version" => 3, "observations" => rows} = saved
     assert rows["coverage"]["metrics"]["line_percent"] == 96.25
     refute Map.has_key?(saved, "doctor")
-    assert Plumbline.report().measured == :type_checked
+    assert Plumbline.Runner.report().measured == :type_checked
 
     incomplete =
       saved
@@ -327,8 +327,8 @@ defmodule Plumbline.EvidenceTest do
           put_in(rows, ["coverage", "metrics", "line_percent"], 101)
         ] do
       File.write!(path, JSON.encode!(Map.put(saved, "observations", corrupt)))
-      assert Plumbline.report().state == :unmeasured
-      assert {:error, _} = Plumbline.climb(propose: true)
+      assert Plumbline.Runner.report().state == :unmeasured
+      assert {:error, _} = Plumbline.Lock.propose(Plumbline.Runner.report(), true)
     end
   end
 
@@ -347,7 +347,7 @@ defmodule Plumbline.EvidenceTest do
     File.touch!("test/contracts/coverage.json")
     File.touch!("test/contracts/coverage.static.json")
     assert Evidence.snapshot() == initial
-    assert %{state: :measured, protected: :build, coverage: 96.0} = Plumbline.report()
+    assert %{state: :measured, protected: :build, coverage: 96.0} = Plumbline.Runner.report()
     File.write!("mix.lock", "changed")
     assert_stale()
   end

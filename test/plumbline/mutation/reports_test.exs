@@ -79,9 +79,17 @@ defmodule Plumbline.Mutation.ReportsTest do
     Matrix.build(group, [m], %{"SampleTest:test price" => @test_data}, [m.file], 2)
   end
 
+  test "climb ignores saved Covenant matrices without a verified revision" do
+    before = Plumbline.Report.preview(Plumbline.Runner.report())
+    path = "tmp/covenant/mutate/sample.I1/kill_matrix.json"
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(%{component: "sample.I1", fail_fast: true}))
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) == before
+  end
+
   test "a complete run feeds climb without replacing the CI assessment" do
-    before = Plumbline.report()
-    refute Plumbline.climb() =~ "Mutation challenges"
+    before = Plumbline.Runner.report()
+    refute Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Mutation challenges"
     command = fake(fn group -> {result(group), 0} end)
 
     output =
@@ -92,8 +100,8 @@ defmodule Plumbline.Mutation.ReportsTest do
     assert output =~ @path
     assert_receive {:private_dir, dir}
     refute File.exists?(dir)
-    assert Plumbline.report() == before
-    text = Plumbline.climb()
+    assert Plumbline.Runner.report() == before
+    text = Plumbline.Report.preview(Plumbline.Runner.report())
     assert text =~ "Mutation challenges"
     assert text =~ "sample.I1"
     assert text =~ "lib/price.ex:7:5"
@@ -110,16 +118,19 @@ defmodule Plumbline.Mutation.ReportsTest do
     assert File.read!(@path) == full
     assert File.regular?("cover/plumbline/challenges/focused/sample.I1.json")
     File.write!(@test_path, "# changed\n")
-    assert Plumbline.climb() =~ "Stale or invalid"
-    refute Plumbline.climb() =~ "0 killed"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Stale or invalid"
+    refute Plumbline.Report.preview(Plumbline.Runner.report()) =~ "0 killed"
     File.write!(@test_path, "")
-    assert Plumbline.climb() =~ "0 killed"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "0 killed"
     File.write!(@path, String.replace(full, "survived", "killed"))
-    assert Plumbline.climb() =~ "Stale or invalid"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Stale or invalid"
     File.write!(@path, "{")
-    assert Plumbline.climb() =~ "Stale or invalid"
+    assert Plumbline.Report.preview(Plumbline.Runner.report()) =~ "Stale or invalid"
     File.write!("cover/plumbline/challenges/another.json", "{")
-    assert length(String.split(Plumbline.climb(), "Stale or invalid")) == 2
+
+    assert length(
+             String.split(Plumbline.Report.preview(Plumbline.Runner.report()), "Stale or invalid")
+           ) == 2
   end
 
   test "empty, inconsistent, failed and changed-input runs cannot publish evidence" do

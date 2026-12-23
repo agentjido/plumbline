@@ -85,8 +85,7 @@ defmodule Plumbline.PackageRulesTest do
       assert {:package_rules, _, %Plumbline.Contract.Spec{args: ["plumbline.package_rules"]}} =
                List.keyfind(plan, :package_rules, 0)
 
-      assert {["plumbline.package_rules"], _} =
-               List.keyfind(Plumbline.checks(), ["plumbline.package_rules"], 0)
+      assert Enum.any?(Plan.executions(plan), &(&1.id == "plumbline.package_rules"))
 
       report = Plumbline.EvidenceHelper.assess(plan, ["plumbline.package_rules"], 95.0)
       assert report.measured == :tested

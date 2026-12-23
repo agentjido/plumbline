@@ -4,6 +4,11 @@ Give your coding agent a quality standard for your Elixir package.
 Plumbline shows where you are on the quality ladder and what to fix next.
 You decide which gains CI must protect.
 
+The 1.0 candidate can also check supplied facts without Mix. See
+[the assessment API](guides/overview.md#assess-supplied-facts),
+[the 46 GitHub checks](guides/overview.md#assess-a-github-snapshot) and
+[the migration guide](guides/overview.md#migrate-from-the-09-project-api).
+
 ## Start with a coding agent
 
 Paste this into Claude Code, Codex, or another coding agent in your project.
@@ -42,7 +47,7 @@ a failing Credo check stays at Build until it meets Readable.
 
 ## Install
 
-For manual setup, use Elixir 1.20 or a later 1.x release. Add this dependency
+For the published 0.9 series, use Elixir 1.20 or a later 1.x release. Add this dependency
 to `deps/0` in `mix.exs`.
 
 ```elixir

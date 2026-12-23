@@ -38,15 +38,12 @@ defmodule Plumbline.Catalog do
     end
   end
 
-  @doc "Read supplementary reports from enabled built-in tools for climb only."
+  @doc "Read native mutation challenges for climb when obligations are enabled."
   @spec climb_notes([Plumbline.Plan.entry()], function(), [String.t()]) :: String.t()
   def climb_notes(plan, fingerprint, shown \\ []) do
     case List.keyfind(plan, :obligations, 0) do
-      {:obligations, _, spec} when not is_nil(spec) ->
-        Reports.preview(fingerprint, shown) <> Plugins.CovenantMutations.preview()
-
-      _ ->
-        ""
+      {:obligations, _, spec} when not is_nil(spec) -> Reports.preview(fingerprint, shown)
+      _ -> ""
     end
   end
 
@@ -174,10 +171,6 @@ defmodule Plumbline.Catalog do
   end
 
   @baseline [:xref, :credo, :plumbline_credo, :coverage, :doctor, :dialyzer]
-
-  @doc "Select the standalone baseline in standard order."
-  @spec baseline() :: [atom()]
-  def baseline, do: Enum.filter(Standards.keys(), &(&1 in @baseline))
 
   defp default(key, _) when key in @baseline, do: {key, true, "baseline"}
   defp default(:compile, _), do: {:compile, true, "built-in"}

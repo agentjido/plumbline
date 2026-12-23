@@ -32,7 +32,7 @@ defmodule LockFixture.ReadOnlyTest do
         end)
       end)
 
-      assert %{state: :measured, measured: :build, failures: []} = Plumbline.report()
+      assert %{state: :measured, measured: :build, failures: []} = Plumbline.Runner.report()
 
       # Positive control for the actual lock writer and its atomic replacement.
       assert observe(fn -> capture_io(fn -> Lock.run(["--write"]) end) end) == [rename: :ok]
@@ -68,9 +68,9 @@ defmodule LockFixture.ReadOnlyTest do
     System.put_env("PLUMBLINE_BASE_LOCK", "base.lock")
 
     try do
-      assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.report/0
+      assert_raise Mix.Error, ~r/Restore the approved/, &Plumbline.Runner.report/0
       File.write!(@lock, @approved)
-      assert_raise Mix.Error, ~r/Missing check compile/, &Plumbline.climb/0
+      assert_raise Mix.Error, ~r/Missing check compile/, fn -> Climb.run([]) end
     after
       System.delete_env("PLUMBLINE_BASE_LOCK")
     end

@@ -17,6 +17,8 @@ is the entry point for the published documentation.
 
 Read the [contributor instructions](../AGENTS.md) before you change a check.
 
+- [Plumbline 1.0](plans/plumbline-1-0.md) records the assessment API,
+  the cuts, the verification results and the lock migration.
 - [How Plumbline assesses a change](reference/assessment.md) traces a result
   from the project settings to the CI verdict and the Tune comparison.
 - [Release Plumbline](reference/releasing.md) covers the release pull

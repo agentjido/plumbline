@@ -21,22 +21,26 @@ defmodule Plumbline.ToolTest do
       refute report =~ "covenant.check"
       assert report =~ ~r/on +reach +no architecture violations/
 
-      commands = [~w(ex_dna --max-clones 0), ~w(reach.check --arch)]
+      plan = Plan.current()
+      failures = ~w(ex_dna reach.check obligations)
+      tools = Enum.filter(Plan.executions(plan), &(&1.id in failures))
+      assert Enum.map(tools, & &1.id) == failures
 
-      fail_tools = fn args ->
-        if args in commands or match?(["plumbline.step", "obligations" | _], args), do: 1, else: 0
-      end
+      assert Enum.map(tools, & &1.spec.args) == [
+               ~w(ex_dna --max-clones 0),
+               ~w(reach.check --arch),
+               ["plumbline.step", "obligations", "[]"]
+             ]
 
-      failures = Plumbline.review(fail_tools)
-      assert failures == ~w(ex_dna reach.check obligations)
-      assessment = EvidenceHelper.assess(Plan.current(), failures, 97.0)
+      assessment = EvidenceHelper.assess(plan, failures, 97.0)
 
-      for args <- commands do
+      for %{spec: %{args: args}} <- Enum.take(tools, 2) do
         assert Enum.any?(assessment.suggestions, &String.contains?(&1, Enum.join(args, " ")))
       end
 
       File.write!(".plumbline.exs", "[reach: false, credo: false, ex_dna: true, covenant: true]")
-      assert Plumbline.review(fail_tools) == ~w(ex_dna obligations)
+      ids = for check <- Plan.executions(Plan.current()), check.id in failures, do: check.id
+      assert ids == ~w(ex_dna obligations)
     end)
   end
 
