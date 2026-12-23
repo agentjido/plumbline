@@ -7,6 +7,9 @@ defmodule Plumbline.Plugins.QualityTest do
 
   @moduletag :tmp_dir
 
+  # Copied BEAMs retain their original compile source.
+  @lib Path.expand("lib")
+
   defmodule Documentation do
     def checks(_), do: [package_rules: [only: [:guides, :module_groups]]]
   end
@@ -17,7 +20,7 @@ defmodule Plumbline.Plugins.QualityTest do
       use Mix.Project
       def project do
         [app: :quality_fixture, version: "0.1.0", docs: &docs/0,
-         package: [files: ["lib", "usage-*.md"]]]
+         package: [files: ["lib", "usage-*.md", #{inspect(@lib)}]]]
       end
       def docs, do: [groups_for_modules: [Core: [Plumbline]], extras: [{"guides/intro.md", []}],
                      groups_for_extras: [Guides: ~r/^guides/]]
@@ -144,7 +147,7 @@ defmodule Plumbline.Plugins.QualityTest do
     Mix.Project.in_project(
       :filtered,
       dir,
-      [docs: docs, build_path: Path.join(dir, "build")],
+      [docs: docs, package: [files: [@lib]], build_path: Path.join(dir, "build")],
       fn _ ->
         File.mkdir_p!(Mix.Project.compile_path())
         copy_beam(Plumbline)
@@ -426,12 +429,68 @@ defmodule Plumbline.Plugins.QualityTest do
     end)
   end
 
-  test "Doctor reads the project configuration and reports real compiled modules", %{tmp_dir: dir} do
-    File.cd!(dir, fn ->
-      File.write!(".doctor.exs", "[ignore_paths: []]")
-      assert "PLUMBLINE_DOCTOR " <> output = capture_io(&Doctor.report/0)
-      assert [_, total, _] = JSON.decode!(output)["doctor.specs"]
-      assert total > 0
+  test "Doctor and ExDoc check shipped modules even when tests compile extra sources", %{
+    tmp_dir: dir
+  } do
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule PackageFixture.MixProject do
+      use Mix.Project
+      def project do
+        [app: :package_fixture, version: "0.1.0",
+         elixirc_options: [docs: true, debug_info: true],
+         elixirc_paths: ["lib", "examples", "test/support"]]
+      end
+    end
+    """)
+
+    Mix.Project.in_project(:package_fixture, dir, [build_path: Path.join(dir, "build")], fn _ ->
+      for {path, name} <- [{"lib", "Product"}, {"examples", "Lesson"}, {"test/support", "Helper"}] do
+        File.mkdir_p!(path)
+
+        File.write!("#{path}/sample.ex", """
+        defmodule PackageFixture.#{name} do
+          #{if name == "Product", do: ~S(@moduledoc "Public"), else: "defstruct [:data]"}
+          def run, do: :ok
+        end
+        """)
+      end
+
+      capture_io(fn ->
+        Mix.Task.run("compile", ["--no-prune-code-paths", "--no-protocol-consolidation"])
+      end)
+
+      check = fn ->
+        assert "PLUMBLINE_DOCTOR " <> output = capture_io(&Doctor.report/0)
+        [_, groups] = assess([:compile, package_rules: [only: [:module_groups]]]).results
+        {JSON.decode!(output), groups.evidence.findings}
+      end
+
+      {docs, groups} = check.()
+      assert [0, 1, []] = docs["doctor.module_docs"]
+      assert [1, 1, _] = docs["doctor.function_docs"]
+      assert [1, 1, ["lib/sample.ex" <> _]] = docs["doctor.specs"]
+      assert [0, 0, []] = docs["doctor.struct_types"]
+      assert ["Add PackageFixture.Product " <> _] = groups
+
+      files = ["lib", "examples/**/*.ex", "test/support"]
+      Mix.ProjectStack.merge_config(package: [files: files])
+      assert {%{"doctor.specs" => [3, 3, _]}, ["Add PackageFixture.Helper " <> _ | _]} = check.()
+
+      Mix.ProjectStack.merge_config(package: [files: files, exclude_patterns: [~r{^test/}]])
+
+      {docs, groups} = check.()
+      assert [2, 2, _] = docs["doctor.specs"]
+      assert [1, 1, _] = docs["doctor.struct_types"]
+      assert ["Add PackageFixture.Lesson " <> _, "Add PackageFixture.Product " <> _] = groups
+
+      File.write!(".doctor.exs", "[ignore_paths: [~r{^examples/}]]")
+      Mix.ProjectStack.merge_config(docs: [filter_modules: ~r/Product$/])
+      assert {%{"doctor.specs" => [1, 1, _]}, ["Add PackageFixture.Product " <> _]} = check.()
+
+      Mix.ProjectStack.merge_config(package: [files: ["mix.exs"]])
+      assert_raise Mix.Error, ~r/No compiled modules match/, &Doctor.report/0
+      [_, groups] = assess([:compile, package_rules: [only: [:module_groups]]]).results
+      assert groups.status == :unknown
     end)
   end
 

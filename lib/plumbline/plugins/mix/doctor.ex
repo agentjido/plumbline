@@ -2,7 +2,7 @@ defmodule Plumbline.Plugins.Mix.Doctor do
   @moduledoc "Measure public documentation and check typespecs in public and hidden modules."
   @behaviour Plumbline.Plugin
   alias Plumbline.{Check, Command, Plugin, Runner}
-  alias Plumbline.Plugins.Findings
+  alias Plumbline.Plugins.{Findings, PackageScope}
 
   @fields ~w(module_docs function_docs specs struct_types exception_docs)
   @marker "PLUMBLINE_DOCTOR "
@@ -59,9 +59,14 @@ defmodule Plumbline.Plugins.Mix.Doctor do
     config =
       if File.regular?(".doctor.exs"),
         do: elem(Code.eval_file(".doctor.exs"), 0),
-        else: [ignore_paths: [~r{^test/support/}]]
+        else: []
 
-    modules = Doctor.CLI.generate_module_report_list(Doctor.Config.new(config))
+    modules =
+      config
+      |> Doctor.Config.new()
+      |> Doctor.CLI.generate_module_report_list()
+      |> PackageScope.select!(& &1.file)
+
     IO.puts(@marker <> JSON.encode!(measure(modules)))
   end
 

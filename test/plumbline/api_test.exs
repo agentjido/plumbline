@@ -182,6 +182,7 @@ defmodule Plumbline.APITest do
   end
 
   internal(Plumbline.Plugins.Findings)
+  internal(Plumbline.Plugins.PackageScope)
 
   public_api Plumbline.Plugins.Mix.Format do
   end

@@ -1,7 +1,7 @@
 defmodule Plumbline.Plugins.PackageRules do
   @moduledoc "Check ExDoc navigation, examples and numbered lessons without executing examples."
   @behaviour Plumbline.Plugin
-  alias Plumbline.Plugins.Findings
+  alias Plumbline.Plugins.{Findings, PackageScope}
 
   @impl true
   def check do
@@ -38,9 +38,22 @@ defmodule Plumbline.Plugins.PackageRules do
 
     filter = filter_modules(docs[:filter_modules])
 
-    items = Enum.flat_map(paths, &visible_module(&1, filter))
+    items =
+      paths
+      |> PackageScope.select!(&source!/1)
+      |> Enum.flat_map(&visible_module(&1, filter))
 
     membership(items, docs, :groups_for_modules)
+  end
+
+  defp source!(path) do
+    with {:ok, {_, [compile_info: info]}} <-
+           :beam_lib.chunks(String.to_charlist(path), [:compile_info]),
+         source when is_list(source) <- info[:source] do
+      List.to_string(source)
+    else
+      _ -> raise ArgumentError, "Recompile #{Path.basename(path)} with source information."
+    end
   end
 
   defp visible_module(path, filter) do

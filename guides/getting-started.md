@@ -221,6 +221,13 @@ numbered lessons, a component inventory or performance tests.
 | `:package_rules` | `:module_groups`, `:guides`, `:navigation`, `:examples`, `:lessons` |
 | `:inventory` | `:components`, `:usage_rules`, `:load`, `:bench` |
 
+Doctor and ExDoc module groups check compiled modules whose source files
+ship in the package. Both use `package[:files]` and `package[:exclude_patterns]`
+from `mix.exs`. Without a file list, they use the Hex defaults. For example,
+compiling `examples/` and `test/support/` for tests does not add those modules
+to either check unless you package them. If no compiled module matches,
+the result is unknown. Coverage and example checks keep their own scope.
+
 The standalone Doctor checks require 100%. Doctor excludes modules with
 `@moduledoc false` from module, function and exception documentation totals.
 An absent `@moduledoc` still counts as missing documentation. Doctor checks
