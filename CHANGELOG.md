@@ -2,6 +2,17 @@
 
 <!-- changelog -->
 
+## [v1.0.0-rc.2](https://github.com/agentjido/plumbline/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-12-24)
+
+
+
+
+### Features:
+
+* require --live for model calls and read saved reviews with climb --with-llm by mikehostetler
+
+* simplify Plumbline climbs and grouped reviews across Elixir versions by mikehostetler
+
 ## [v1.0.0-rc.1](https://github.com/agentjido/plumbline/compare/v0.9.0...v1.0.0-rc.1) (2026-12-24)
 ### Breaking Changes:
 

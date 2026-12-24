@@ -1,6 +1,7 @@
 defmodule Plumbline.Plugins.LLM.QuestionTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
+  alias Jido.Harness.ProcessEvent
   alias Mix.Tasks.Plumbline, as: Task
   alias Mix.Tasks.Plumbline.{Climb, Llm}
   alias Plumbline.{Config, Evidence}
@@ -401,6 +402,61 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     end)
   end
 
+  test "live reviews require an explicit new directory before collection", %{tmp_dir: dir} do
+    project(dir, fn ->
+      for provider <- ["amp", "claude"] do
+        assert_raise Mix.Error, ~r/--live NEW_DIR/, fn ->
+          Llm.review_all([provider: provider], fn _, _ -> flunk("unexpected provider call") end)
+        end
+
+        assert_raise Mix.Error, ~r/--live NEW_DIR/, fn ->
+          Llm.run(["jido_docs", "--provider", provider])
+        end
+      end
+
+      assert_raise Mix.Error, ~r/--live NEW_DIR/, fn ->
+        Llm.run(["--all", "--provider", "amp", "--live", " "])
+      end
+
+      refute File.exists?(Evidence.directory())
+    end)
+  end
+
+  test "climb can add saved reviews once without changing the project standard", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!(".plumbline.exs", "[:jido]")
+      assert_raise Mix.Error, ~r/Unknown --only/, fn -> climb(~w(--only llm)) end
+      assert_raise Mix.Error, fn -> Task.run(["--with-llm"]) end
+
+      collect("jido_docs", answer([finding("README.md", "Public example")]))
+      [item] = agent(~w(jido_docs --replay saved))["findings"]
+      report = climb(~w(--with-llm --only llm --compact --limit 1))
+      assert report["passed"]
+
+      assert report["breakdown"]["reviews"] == %{
+               "total" => 11,
+               "unknown" => 10,
+               "drift" => 1,
+               "met" => 0
+             }
+
+      assert [gap] = report["gaps"]
+      assert gap["finding_id"] == item["id"]
+      refute gap["required"]
+      assert File.read!(".plumbline.exs") == "[:jido]"
+
+      File.write!(".plumbline.exs", ~S([docs: [llm: [targets: ["jido_docs"]]]]))
+      assert length(climb()["checks"]) == 1
+      full = climb(~w(--with-llm --fresh))
+      assert length(full["checks"]) == 11
+      assert hd(full["checks"])["id"] == "project.docs.llm.jido_docs.findings"
+      assert climb(~w(--with-llm)) == full
+      assert length(climb()["checks"]) == 1
+      File.write!(".plumbline.exs", "[:jido_llm]")
+      assert climb(~w(--with-llm)) == climb()
+    end)
+  end
+
   test "one batch runs three sessions and replay never calls the provider", %{tmp_dir: dir} do
     project(dir, fn ->
       File.write!(".plumbline.exs", "[:jido_llm]")
@@ -423,7 +479,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
         {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
       end
 
-      result = Llm.review_all([provider: "amp"], invoke)
+      result = Llm.review_all([provider: "amp", live: "batch"], invoke)
       for {name, _} <- JidoLLM.groups(), do: assert_received({:review, ^name})
       refute_received {:review, _}
       assert length(result.groups) == 3
@@ -448,7 +504,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       agent(~w(jido_design --replay saved))
 
       result =
-        Llm.review_all([provider: "amp"], fn "amp-default", prompt ->
+        Llm.review_all([provider: "amp", live: "batch"], fn "amp-default", prompt ->
           if String.starts_with?(prompt, "jido_design") do
             {"", 1}
           else
@@ -664,6 +720,52 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
 
     assert {^prompt, 0} =
              Trials.run(%{executable: "cat", argv: [], runtime_timeout_ms: 5000}, prompt)
+  end
+
+  # Shapes recorded from Process.replay/2 for `cat` on the pinned Harness and on Harness 3.
+  test "Harness output reads process events and Harness 3 Signals" do
+    bytes = "héllo" <> <<255, 0>>
+
+    event =
+      &ProcessEvent.new!(
+        process_id: "p",
+        sequence: 1,
+        timestamp: "t",
+        type: &1,
+        data: &2
+      )
+
+    events = [
+      event.(:started, %{"os_pid" => 1}),
+      event.(:stdout, "héllo"),
+      event.(:stderr, "warning"),
+      event.(:stdout, <<255, 0>>),
+      event.(:exited, %{"exit_status" => 0, "reason" => ":normal"})
+    ]
+
+    signal = fn kind, payload ->
+      %{type: "jido.harness.#{kind}", data: %{"payload" => payload, "sequence" => 1}}
+    end
+
+    signals = [
+      signal.("process.started", %{"data" => %{"os_pid" => 1}}),
+      signal.("process.stdout", %{"data" => "héllo", "stream" => "stdout"}),
+      signal.("process.stderr", %{"data" => "warning", "stream" => "stderr"}),
+      signal.("process.stdout", %{"data" => %{"data" => "/wA=", "encoding" => "base64"}}),
+      signal.("process.exited", %{"data" => %{"exit_status" => 0, "reason" => ":normal"}})
+    ]
+
+    gaps = [
+      event.(:replay_gap, nil),
+      signal.("replay.gap", %{"from" => 2, "to" => 3, "reason" => "expired_sequence"})
+    ]
+
+    for {replay, gap} <- Enum.zip([events, signals], gaps) do
+      assert Trials.stdout(replay, :exited) == {:ok, bytes}
+      assert Trials.stdout(replay, :failed) == :error
+      assert Trials.stdout(Enum.drop(replay, -1), :exited) == :error
+      assert Trials.stdout(List.insert_at(replay, 1, gap), :exited) == :error
+    end
   end
 
   defp project(dir, run) do

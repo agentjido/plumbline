@@ -21,11 +21,15 @@ environment. For PR work, check for an existing draft and reuse its branch.
    command. Use `mix plumbline.climb --compact --limit 1` for the next gap.
    After two failed attempts, record the blocker and continue independent work.
 
-Work on goals only when requested. With approval for three Amp sessions,
-run `mix plumbline.llm --all --provider amp` once. Keep the printed directory
-for offline replay with `mix plumbline.llm --all --replay DIR`. Verify each
-claim independently, including related findings. Record decisions by ID.
-Never repeat live reviews in the repair loop or add them to CI.
+Work on goals only when requested. For Jido, keep `[:jido]` and any stricter
+checks in the project. Run `mix plumbline` in CI. Keep live reviews out of CI.
+
+With approval for three Amp sessions, choose a new private directory and run
+`mix plumbline.llm --all --live NEW_DIR --provider amp` once. Inspect saved
+findings with `mix plumbline.climb --with-llm --only llm --agent`.
+Verify claims independently. Confirm or dismiss each ID before editing.
+Test the fix, then resolve confirmed IDs. Use `--all --replay DIR` for
+offline replay. Never repeat live reviews in the repair loop.
 
 Run a fresh `mix plumbline --compact` before handoff. Report before and after,
 exit status, remaining gaps and blockers. For PR work, check CI on the latest

@@ -328,10 +328,7 @@ defmodule Plumbline.Plugins.LLM.Trials do
     with {:ok, %{state: state, exit_status: code}}
          when state in [:exited, :failed] and is_integer(code) <- CLI.await(id),
          {:ok, events} <- CLI.replay(id, limit: 10_000),
-         true <-
-           match?(%{type: ^state}, List.last(events)) and
-             not Enum.any?(events, &(&1.type == :replay_gap)) do
-      stdout = for e <- events, e.type == :stdout, into: "", do: e.data
+         {:ok, stdout} <- stdout(events, state) do
       {stdout, code}
     else
       {:ok, %{state: state}} -> Mix.raise("Harness process #{state}.")
@@ -340,4 +337,32 @@ defmodule Plumbline.Plugins.LLM.Trials do
   after
     CLI.prune(id)
   end
+
+  @doc false
+  @spec stdout([map()], atom()) :: {:ok, binary()} | :error
+  def stdout(events, state) do
+    events = Enum.map(events, &event/1)
+
+    if match?({^state, _}, List.last(events)) and not List.keymember?(events, :replay_gap, 0),
+      do: {:ok, for({:stdout, data} <- events, into: "", do: data)},
+      else: :error
+  end
+
+  # Harness 3 returns Jido.Signal structs and keeps non-UTF-8 output as base64.
+  @signals %{
+    "jido.harness.process.stdout" => :stdout,
+    "jido.harness.process.exited" => :exited,
+    "jido.harness.process.failed" => :failed,
+    "jido.harness.replay.gap" => :replay_gap
+  }
+
+  defp event(%{type: type, data: data}) when is_atom(type), do: {type, data}
+
+  defp event(%{type: type, data: data}) when is_map_key(@signals, type),
+    do: {@signals[type], bytes(get_in(data, ["payload", "data"]))}
+
+  defp event(_), do: {:other, nil}
+
+  defp bytes(%{"encoding" => "base64", "data" => data}), do: Base.decode64!(data)
+  defp bytes(data), do: data
 end
