@@ -4,9 +4,11 @@ defmodule Mix.Tasks.Plumbline.Climb do
 
   @shortdoc "Show actionable gaps in the current project"
   @moduledoc """
-  Usage: mix plumbline.climb [--fresh] [--only CHECK] [--agent] [--compact] [--no-progress] [--limit N] [--github OWNER/REPO] [--help | -h]
+  Usage: mix plumbline.climb [--fresh] [--with-llm] [--only CHECK] [--agent] [--compact] [--no-progress] [--limit N] [--github OWNER/REPO] [--help | -h]
 
   Reuse the latest matching local assessment. Use --fresh to run the checks again.
+  Use --with-llm to include the 11 Jido review goals from saved evidence for this climb.
+  Add --only llm to inspect reviews alone. Neither option starts a model.
   Use --only for a fresh, focused run that leaves the full report intact.
   Show requirements before goals and skip blocked fixes.
   Use --limit to restrict the number of gaps. Use --agent for JSON with all measurements,

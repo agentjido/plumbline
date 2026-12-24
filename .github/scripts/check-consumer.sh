@@ -49,8 +49,8 @@ MIX_ENV=test mix compile --warnings-as-errors
 mix plumbline --agent >full.json || { cat full.json; exit 1; }
 mix plumbline --only coverage --agent >focused.json || { cat focused.json; exit 1; }
 mix plumbline.climb --compact --limit 1
-echo '[:jido, :jido_llm]' > .plumbline.exs
-mix plumbline --only llm --compact | jq -e '.passed and .breakdown.reviews.unknown == 11'
+echo '[:jido]' > .plumbline.exs
+mix plumbline.climb --with-llm --only llm --compact | jq -e '.passed and .breakdown.reviews.unknown == 11'
 mix plumbline.llm --list | grep jido_consumer
 jq -es '
   map(.checks[] | select(.fact == "coverage").actual) |
