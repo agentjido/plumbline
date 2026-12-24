@@ -499,6 +499,63 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     end)
   end
 
+  test "Amp preserves Unicode source lines and replays offline", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!("README.md", "✅ Works\r\n第二行")
+      target = Trials.target!("review")
+      assert Question.prompts(target, [])["model"] == "sonnet"
+      assert_raise ArgumentError, fn -> Question.prompts(target, provider: "other") end
+
+      assert_raise ArgumentError, fn ->
+        Question.prompts(target, provider: "amp", model: "sonnet")
+      end
+
+      prompts = Question.prompts(target, provider: "amp")
+      assert prompts["question"] =~ "1 ✅ Works\n2 第二行"
+      text = JSON.encode!(answer([]))
+
+      events = [
+        %{
+          type: "system",
+          subtype: "init",
+          agent_mode: "example",
+          tools: [],
+          mcp_servers: [],
+          subagents: []
+        },
+        %{type: "user"},
+        %{
+          type: "assistant",
+          message: %{
+            stop_reason: "end_turn",
+            content: [%{type: "text", text: text}],
+            usage: %{input_tokens: 2}
+          }
+        },
+        %{type: "result", subtype: "success", num_turns: 1, is_error: false, result: text}
+      ]
+
+      stream = Enum.map_join(events, "\n", &JSON.encode!(Map.put(&1, :session_id, "id")))
+      assert Trials.amp_result(String.replace(stream, ~s("tools":[]), ~s("tools":[1]))) == ""
+      assert Trials.amp_result(String.replace(stream, "end_turn", "max_tokens")) == ""
+      assert Trials.amp_result(stream <> "\n{}") == ""
+      Trials.collect(prompts, "saved", fn "amp-default", _ -> {Trials.amp_result(stream), 0} end)
+      row = JSON.decode!(File.read!("saved/01.json"))
+      assert row["usage"]["input_tokens"] == 2
+      assert row["agent_mode"] == "example"
+      assert agent(["review", "--replay", "saved"])["complete"]
+      assert hd(climb()["checks"])["status"] == "met"
+    end)
+  end
+
+  test "Harness delivers a Unicode prompt larger than its launch packet" do
+    {:ok, _} = Application.ensure_all_started(:jido_harness)
+    prompt = String.duplicate("✅", 30_000)
+
+    assert {^prompt, 0} =
+             Trials.run(%{executable: "cat", argv: [], runtime_timeout_ms: 5000}, prompt)
+  end
+
   defp project(dir, run) do
     File.write!(Path.join(dir, "mix.exs"), """
     defmodule ReviewFixture.MixProject do

@@ -163,7 +163,7 @@ defmodule Plumbline.Recommendation do
   def at(%{status: :unknown}, _), do: nil
 
   def at(row, step) do
-    output = row.evidence[:output] || ""
+    output = String.replace(row.evidence[:output] || "", ~r/\e\[[0-9;]*m/, "")
     location = Regex.run(~r/[\w.\/-]+\.exs?:\d+(?::\d+)?\b/, output)
 
     case location || Regex.run(~r/[\w.\/-]+\.exs?\b/, output) do
