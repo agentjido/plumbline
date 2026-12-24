@@ -1,5 +1,6 @@
 defmodule Mix.Tasks.Plumbline.Llm do
   use Mix.Task
+  alias Plumbline.Evidence
   alias Plumbline.Plugins.LLM.{Analysis, Question, Score, Trials}
   alias Plumbline.Standards.JidoLLM
 
@@ -11,7 +12,11 @@ defmodule Mix.Tasks.Plumbline.Llm do
          mix plumbline.llm NAME --validate BASE CANDIDATE --prompt VARIANT [--agent]
          mix plumbline.llm QUESTION [--live NEW_DIR [--provider claude|amp] [--model MODEL] [--trials N] | --replay DIR] [--agent]
          mix plumbline.llm QUESTION (--confirm ID | --resolve ID | --dismiss ID) --reason TEXT [--agent]
+         mix plumbline.llm --all (--provider amp|claude [--live NEW_DIR] | --replay DIR) [--agent]
          mix plumbline.llm --list
+
+  --all with a provider uses three live sessions and replays the replies immediately.
+  --all --replay DIR checks a previous batch offline. No consumer trials are included.
 
   Use jido_consumer, jido_design or jido_correctness for a group. Record decisions by question.
   With a question, preview its input offline. A live question defaults to one Sonnet session.
@@ -28,6 +33,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
   """
   @switches [
     list: :boolean,
+    all: :boolean,
     live: :string,
     replay: :string,
     provider: :string,
@@ -55,17 +61,84 @@ defmodule Mix.Tasks.Plumbline.Llm do
         names = Enum.map(JidoLLM.groups() ++ JidoLLM.questions(), &elem(&1, 0))
         Enum.each(Trials.names() ++ names, &Mix.shell().info(&1))
 
+      {opts, [], []} when opts != [] ->
+        run_batch(opts)
+
       {opts, [name | files], []} ->
+        if opts[:all], do: Mix.raise(@moduledoc)
         target = Trials.target!(name, opts[:prompt])
         result = run_target(target, Keyword.drop(opts, [:agent, :prompt]), files)
-        report = Map.put(result, :prompt, target.prompt)
-        if opts[:agent], do: IO.puts(JSON.encode!(report)), else: Mix.shell().info(result.message)
+        print(Map.put(result, :prompt, target.prompt), opts)
 
       _ ->
         Mix.raise(@moduledoc)
     end
   rescue
     e in [ArgumentError, File.Error, JSON.DecodeError] -> Mix.raise(Exception.message(e))
+  end
+
+  defp print(report, opts) do
+    if opts[:agent], do: IO.puts(JSON.encode!(report)), else: Mix.shell().info(report.message)
+  end
+
+  defp run_batch(opts) do
+    unless opts[:all], do: Mix.raise(@moduledoc)
+    result = review_all(Keyword.drop(opts, [:all, :agent]), provider(opts[:provider]))
+    print(result, opts)
+    if Enum.any?(result.groups, & &1[:error]), do: exit({:shutdown, 1})
+  end
+
+  @doc false
+  def review_all(opts, invoke) do
+    dir = batch_dir!(opts)
+
+    groups =
+      for {name, _} <- JidoLLM.groups() do
+        path = Path.join(dir, name)
+        IO.puts(:stderr, "Reviewing #{name}")
+        review_group(name, path, opts, invoke)
+      end
+
+    lines = Enum.map(groups, &"#{&1.group} · #{&1.message}")
+    %{directory: dir, groups: groups, message: Enum.join(["Reviews in #{dir}" | lines], "\n")}
+  end
+
+  defp batch_dir!(replay: dir), do: dir
+
+  defp batch_dir!(opts) do
+    Keyword.validate!(opts, [:provider, :live])
+    unless opts[:provider] in ["amp", "claude"], do: Mix.raise(@moduledoc)
+
+    dir =
+      opts[:live] ||
+        Path.join([
+          Evidence.directory(),
+          "reviews",
+          Base.url_encode64(:crypto.strong_rand_bytes(9))
+        ])
+
+    File.mkdir_p!(Path.dirname(dir))
+    File.mkdir!(dir)
+    File.chmod!(dir, 0o700)
+    dir
+  end
+
+  defp review_group(name, path, opts, invoke) do
+    target = Trials.target!(name)
+
+    unless opts[:replay] do
+      prompts = Question.prompts(target, provider: opts[:provider])
+      # A failed or interrupted collection cannot leave the previous batch green.
+      for member <- target.question,
+          do: Score.save(Evidence.llm(member), %{group: name, status: :started})
+
+      Trials.collect(prompts, path, invoke)
+    end
+
+    Map.put(Question.replay(target, path), :group, name)
+  rescue
+    e in [Mix.Error, ArgumentError, File.Error, JSON.DecodeError] ->
+      %{group: name, error: true, message: Exception.message(e)}
   end
 
   defp run_target(%{question: _} = target, [], []) do
@@ -82,7 +155,6 @@ defmodule Mix.Tasks.Plumbline.Llm do
     Keyword.validate!(opts, [:provider, :model, :trials, :live])
     unless opts[:live], do: Mix.raise(@moduledoc)
     input = Question.prompts(target, opts)
-    start_harness!()
     collect(input, opts[:live])
   end
 
@@ -99,7 +171,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
   defp run_target(target, [], []), do: run_target(target, [reference: true], [])
 
   defp run_target(target, [{key, _}] = opts, []) when key in [:live, :replay, :reference] do
-    start_harness!()
+    Mix.Task.run("compile")
     results = Score.evaluate(target, :reference)
     unless Enum.all?(Map.values(results)), do: Mix.raise("Reference failed: #{inspect(results)}")
 
@@ -108,21 +180,11 @@ defmodule Mix.Tasks.Plumbline.Llm do
 
   defp run_target(_, _, _), do: Mix.raise(@moduledoc)
 
-  defp start_harness! do
-    Mix.Task.run("compile")
-
-    case Application.ensure_all_started(:jido_harness) do
-      {:ok, _} ->
-        :ok
-
-      {:error, reason} ->
-        Mix.raise("Add Jido Harness to the project for evals. #{inspect(reason)}")
-    end
-  end
+  defp provider("amp"), do: &Trials.amp/2
+  defp provider(_), do: &Trials.claude/2
 
   defp collect(prompts, dir) do
-    invoke = if prompts["provider"] == "amp", do: &Trials.amp/2, else: &Trials.claude/2
-    Trials.collect(prompts, dir, invoke)
+    Trials.collect(prompts, dir, provider(prompts["provider"]))
     %{message: "Review the replies in #{dir} before replay."}
   end
 

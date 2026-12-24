@@ -12,7 +12,7 @@ defmodule Plumbline.Recommendation do
     |> Assessment.climb()
     |> Enum.flat_map(&expand/1)
     |> order_reviews()
-    |> Enum.uniq_by(&action/1)
+    |> consolidate()
     |> Enum.map(fn row ->
       row = Map.put(row, :error, assessment.errors[row.fact])
       selector = String.replace_prefix(row.id, standard.id <> ".", "")
@@ -32,6 +32,7 @@ defmodule Plumbline.Recommendation do
       row
       |> Map.take(if row.error, do: [:error | fields], else: fields)
       |> Map.merge(finding_fields(row))
+      |> Map.merge(Map.take(row, [:related]))
       |> Map.merge(verification(row, command))
       |> Map.merge(%{next_step: step, verify: command, prompt: prompt})
       |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
@@ -98,8 +99,44 @@ defmodule Plumbline.Recommendation do
 
   # Keep the first available threshold for the same repair. Opposite bounds
   # and distinct actions on a shared observation still need separate fixes.
-  defp action(%{finding: item}),
-    do: {:finding, item["file"], item["line"], String.downcase(item["claim"])}
+  defp consolidate(rows) do
+    groups = Enum.group_by(rows, &action/1)
+
+    # Several issues from one question at the same location are ambiguous.
+    # Only combine independent questions with one matching report each.
+    for row <- rows,
+        representative = representative(groups[action(row)], row),
+        representative != :skip,
+        do: representative
+  end
+
+  defp representative([%{finding_id: _} = first, _ | _] = items, row) do
+    cond do
+      Enum.uniq_by(items, & &1.fact) != items ->
+        row
+
+      row != first ->
+        :skip
+
+      true ->
+        related = Enum.map(tl(items), &Map.put(finding_fields(&1), :fact, &1.fact))
+        Map.put(row, :related, related)
+    end
+  end
+
+  defp representative([first | _], row), do: if(row == first, do: first, else: :skip)
+
+  defp action(%{finding: item}) do
+    claim = String.downcase(item["claim"])
+    # Group the same cited API across questions. Keep every decision independent.
+    key =
+      case Regex.scan(~r/[\w.?!]+\/\d+/, claim) do
+        [[api]] -> {:api, api}
+        _ -> claim |> String.trim_trailing(".") |> String.split()
+      end
+
+    {:finding, item["file"], item["line"], key}
+  end
 
   defp action(%{required: false, status: :unknown, evidence: %{review: name}}),
     do: {:review, name}

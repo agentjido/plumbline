@@ -151,6 +151,13 @@ defmodule Plumbline.Plugins.LLMTest do
                Score.replay(target, "saved", fn _ -> %{"resolve alias" => true} end)
 
       assert climb([])["gaps"] == []
+      File.write!("NOTES.md", "Unrelated release notes")
+      File.write!("test/plumbline/evals/demo/prompts/beginner.txt", "A new variant")
+      assert climb([])["gaps"] == []
+      File.mkdir_p!("lib")
+      File.write!("lib/sample.ex", "defmodule Sample do end")
+      for check <- climb([])["checks"], do: assert(check["status"] == "unknown")
+      File.rm!("lib/sample.ex")
       check_invalid_reports()
       File.write!("README.md", "Changed")
       refute Score.replay(target, "saved", judge).current
@@ -207,6 +214,6 @@ defmodule Plumbline.Plugins.LLMTest do
   end
 
   defp climb(flags) do
-    capture_io(fn -> Climb.run(["--agent" | flags]) end) |> JSON.decode!()
+    capture_io(fn -> Climb.run(["--no-progress", "--agent" | flags]) end) |> JSON.decode!()
   end
 end

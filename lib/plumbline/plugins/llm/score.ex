@@ -58,7 +58,7 @@ defmodule Plumbline.Plugins.LLM.Score do
   @doc "Score each saved reply once. Old prompts are useful for diagnosis only."
   @spec replay(map(), Path.t(), function()) :: map()
   def replay(target, dir, evaluate) do
-    key = Evidence.project_key()
+    key = Evidence.eval_key(target)
     plan = Trials.plan(Trials.prompts(target))
 
     rows = Enum.map(plan, &score(&1, Trials.path(dir, &1), evaluate))
@@ -69,7 +69,7 @@ defmodule Plumbline.Plugins.LLM.Score do
         row["prompt_sha256"] == expected["prompt_sha256"] and valid?(row, target.scenarios)
       end)
 
-    if Evidence.project_key() != key, do: Mix.raise("Eval inputs changed while scoring.")
+    if Evidence.eval_key(target) != key, do: Mix.raise("Eval inputs changed while scoring.")
 
     report = %{
       fingerprint: key,

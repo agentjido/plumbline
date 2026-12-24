@@ -43,15 +43,37 @@ jobs:
       - run: MIX_ENV=test mix compile --warnings-as-errors
       - run: mix plumbline
 
+  consumer:
+    name: Consumer / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {elixir: "1.18", otp: "27"}
+          - {elixir: "1.18", otp: "28"}
+          - {elixir: "1.19", otp: "28"}
+          - {elixir: "1.20", otp: "29"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+      - run: bash .github/scripts/check-consumer.sh
+
   gate:
     name: CI gate
-    needs: [ci, standard]
+    needs: [ci, standard, consumer]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Reject a failed, skipped, or cancelled job
-        if: needs.ci.result != 'success' || needs.standard.result != 'success'
+        if: needs.ci.result != 'success' || needs.standard.result != 'success' || needs.consumer.result != 'success'
         run: exit 1
       - run: echo "Shared CI and the Plumbline standard passed."

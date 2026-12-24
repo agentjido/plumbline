@@ -287,6 +287,14 @@ defmodule Plumbline.Plugins.TestSuiteTest do
       assert_received {:command, args}
       assert Enum.take(args, -2) == ["--include", "replay"]
       assert Enum.count(args, &(&1 == "--include")) == 1
+
+      if more != [] do
+        focused = Config.focus!(standard, "coverage")
+        assert Enum.map(focused.checks, & &1.fact) == ["test", "coverage"]
+        assert Assessment.passed?(Project.assess(standard: focused, command: command))
+        assert_received {:command, ^args}
+      end
+
       refute_received {:command, _}
     end
 

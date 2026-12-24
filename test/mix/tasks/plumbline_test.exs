@@ -349,6 +349,29 @@ defmodule Mix.Tasks.PlumblineTest do
     assert hd(report["checks"])["command"] == ["mix", "compile", "--warnings-as-errors"]
   end
 
+  test "progress and elapsed time go only to stderr" do
+    standard = Plumbline.Config.standard!("project", [:compile])
+    command = fn _, _, _ -> {"", 0} end
+
+    stderr =
+      capture_io(:stderr, fn ->
+        json =
+          capture_io(fn ->
+            Task.report(command,
+              standard: standard,
+              compact: true,
+              progress: true,
+              only: "compile"
+            )
+          end)
+
+        assert JSON.decode!(json)["passed"]
+      end)
+
+    assert stderr =~ "Running project.compile"
+    assert stderr =~ ~r/Finished project.compile in [0-9]+ ms/
+  end
+
   test "compact output limits repairs without dropping evidence from the cache" do
     diagnostic = "full diagnostic\n\e[1m\e[31mlib/app.ex:42\e[0m"
     command = fn "mix", _, _ -> {diagnostic, 1} end
@@ -360,6 +383,15 @@ defmodule Mix.Tasks.PlumblineTest do
     refute compact =~ "full diagnostic"
     assert [%{"required" => true, "prompt" => _, "verify" => _} = gap] = data["gaps"]
     assert data["summary"] == %{"passed" => 0, "total" => 2}
+
+    assert data["breakdown"]["required"] == %{
+             "total" => 2,
+             "met" => 0,
+             "drift" => 2,
+             "unknown" => 0
+           }
+
+    assert data["breakdown"]["goals"]["total"] == 0
 
     cached = fn _, _, _ -> flunk("expected a cached report") end
     full = capture_io(fn -> Task.report(cached, [agent: true] ++ opts) end) |> JSON.decode!()

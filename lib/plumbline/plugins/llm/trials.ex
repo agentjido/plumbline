@@ -274,6 +274,45 @@ defmodule Plumbline.Plugins.LLM.Trials do
   @doc "Send large review prompts through stdin to avoid the launch packet limit."
   @spec run(map(), binary() | nil) :: {binary(), integer()}
   def run(spec, input) do
+    if Code.ensure_loaded?(CLI) and function_exported?(CLI, :send_input, 2) do
+      case Application.ensure_all_started(:jido_harness) do
+        {:ok, _} -> start(spec, input)
+        {:error, reason} -> Mix.raise("Cannot start Jido Harness. #{inspect(reason)}")
+      end
+    else
+      isolated(spec, input)
+    end
+  end
+
+  # Keep Harness and its dependencies out of the consumer's Mix project.
+  # Only explicit trials reach this path. Mix caches the pinned installation.
+  @launcher """
+  Mix.install([{:jido_harness, github: "agentjido/jido_harness",
+    ref: "423107de0d804223c0c47ade217321df81fec779"}])
+  {spec, input} = File.read!("request") |> :erlang.binary_to_term()
+  {output, status} = Plumbline.Plugins.LLM.Trials.start(spec, input)
+  File.write!("output", output)
+  System.halt(status)
+  """
+
+  defp isolated(spec, input) do
+    temporary(fn dir ->
+      File.write!(Path.join(dir, "request"), :erlang.term_to_binary({spec, input}))
+      ebin = :code.which(__MODULE__) |> to_string() |> Path.dirname()
+      args = ["--erl", "+S 2:2", "-pa", ebin, "-e", @launcher]
+      env = for key <- ~w(MIX_ENV MIX_BUILD_ROOT MIX_BUILD_PATH MIX_DEPS_PATH), do: {key, nil}
+      {log, status} = System.cmd("elixir", args, cd: dir, env: env, stderr_to_stdout: true)
+
+      case File.read(Path.join(dir, "output")) do
+        {:ok, output} -> {output, status}
+        _ -> Mix.raise("Cannot run the isolated Jido Harness. #{String.slice(log, -1000..-1)}")
+      end
+    end)
+  end
+
+  @doc false
+  @spec start(map(), binary() | nil) :: {binary(), integer()}
+  def start(spec, input) do
     case CLI.start(Map.put(spec, :stdin, is_binary(input))) do
       {:ok, id} -> output(id, input)
       {:error, error} -> Mix.raise("Cannot start #{spec.executable}: #{Exception.message(error)}")

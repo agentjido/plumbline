@@ -274,6 +274,7 @@ defmodule Plumbline.Plugins.GitHubTest do
 
     for {key, file, old, new} <- [
           {"ci.failure_gate", "ci.yml", "exit 1", "exit 0"},
+          {"ci.failure_gate", "ci.yml", " || needs.consumer.result != 'success'", ""},
           {"ci.locked_install", "ci.yml", "--check-locked", ""},
           {"ci.standard", "ci.yml", "mix plumbline", "mix test"},
           {"ci.events", "ci.yml", "merge_group:", "other:"},

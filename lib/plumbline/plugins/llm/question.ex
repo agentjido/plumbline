@@ -198,7 +198,16 @@ defmodule Plumbline.Plugins.LLM.Question do
       do: Mix.raise("Incomplete review or invalid source citation for #{target.name}.")
 
     # A missing member supersedes any previous success for this question.
-    Score.save(Evidence.llm(target.name), Map.put(report, "answers", answers))
+    report = Map.put(report, "answers", answers)
+
+    report =
+      if report["group"] do
+        Map.put(report, "member_sha256", member_hash(target, report, sources))
+      else
+        report
+      end
+
+    Score.save(Evidence.llm(target.name), report)
 
     if length(answers) == report["trials"] do
       findings = Findings.merge(target, answers)
@@ -273,11 +282,11 @@ defmodule Plumbline.Plugins.LLM.Question do
          true <- valid_plan?(model, count) and length(answers) == count,
          scope = scope(target, report["group"]),
          sources = sources(scope),
-         ^hash <- Trials.hash(prompt(scope, sources)),
          true <-
            Enum.all?(Enum.with_index(answers, 1), fn {answer, index} ->
              valid?(answer, sources) and answer["index"] == index
-           end) do
+           end),
+         true <- current_input?(target, scope, report, sources) do
       # A new reviewer can omit a prior finding after its cited line changed.
       {stale, findings} =
         Findings.merge(target, answers)
@@ -300,6 +309,22 @@ defmodule Plumbline.Plugins.LLM.Question do
     end
   rescue
     _ in [File.Error, JSON.DecodeError, ArgumentError] -> :unknown
+  end
+
+  # Replay always checks the complete original prompt. After replay, each member
+  # depends on its own context and on any additional files it cited in the group.
+  defp member_hash(target, report, sources) do
+    cited = for answer <- report["answers"], item <- answer["findings"], do: item["file"]
+    files = MapSet.new(paths(target) ++ cited)
+    selected = Enum.filter(sources, fn {path, _} -> MapSet.member?(files, path) end)
+    group = Trials.target!(report["group"])
+    Trials.hash(report["prompt_sha256"] <> target.name <> prompt(group, selected))
+  end
+
+  defp current_input?(target, scope, report, sources) do
+    if report["member_sha256"] && report["group"] && scope != target,
+      do: member_hash(target, report, sources) == report["member_sha256"],
+      else: Trials.hash(prompt(scope, sources)) == report["prompt_sha256"]
   end
 
   defp scope(target, nil), do: target

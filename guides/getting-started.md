@@ -4,14 +4,14 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 
 ## Install
 
-Use Elixir 1.20 or a later 1.x release. For the Plumbline 1.0 release candidate,
-add this entry to `deps/0` in your project's `mix.exs`.
+This checkout supports Elixir 1.18 and later 1.x releases. The published
+RC1 requires Elixir 1.20. For RC1, add this entry to `deps/0` in `mix.exs`.
 
 ```elixir
 {:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To try a local checkout, replace the version string with
+To use the new review batch and reporting options in this checkout, replace the version string with
 `path: "../plumbline"`.
 
 If the project already lists Credo, Doctor or Dialyxir, check each
@@ -62,6 +62,11 @@ Missing, unreadable or stale evidence causes a new assessment. Use
 change. The limit affects only the list of repairs in the output.
 
 Use `--compact` on either command for JSON without the `checks` array.
+The `breakdown` separates `required`, `goals` and `reviews`. Each reports
+`met`, `drift`, `unknown` and `total`. An unmeasured review counts as unknown.
+The overall `passed` flag accounts for accepted exceptions. Use `--no-progress`
+to silence the start and elapsed time for each observation on stderr.
+Focused coverage uses the full standard's test tags and example paths.
 It keeps `project`, `passed`, `summary` and `gaps`. Each gap includes
 `required`, the measured value, the target, the prompt and the verification
 arguments. With both flags, `--compact` takes precedence over `--agent`.
@@ -538,8 +543,22 @@ For an intentional change, review the test diff with the implementation.
 
 ## Review a question
 
-For a live question or group, use `--provider amp` with a signed-in Amp CLI
-and Jido Harness. Amp uses its default mode. Omit `--model`. Claude Code
+With permission for three sessions, run `mix plumbline.llm --all --provider amp`.
+This sends the Consumer, Design and Correctness questions to separate sessions
+and checks each reply immediately. It excludes consumer coding tasks and
+custom questions. Preview each group first to inspect the files you will share.
+Use `--live NEW_DIR` to choose a fresh directory. Otherwise, look under
+`plumbline/reviews` in the Mix manifest directory. Keep raw replies private.
+Use `mix plumbline.llm --all --replay DIR` to check saved replies offline.
+The batch reports each failed group and retains the successful groups.
+
+Replay requires the exact original group prompt. After replay, each question
+tracks its own selected files and any additional files cited in its findings.
+Changes to unrelated files leave its result usable. Climb groups reports on
+the same source line and API. Check `related` for separate IDs and claims.
+Record decisions independently, even when one fix addresses several reports.
+
+For a live question or group, use `--provider amp` with a signed-in Amp CLI. Amp uses its default mode. Omit `--model`. Claude Code
 remains the default provider and runs the executable consumer trials.
 Only run live reviews with permission. Use a new directory for each run.
 
@@ -572,8 +591,9 @@ To opt into only one group, use `[llm: [targets: ["jido_consumer"]]]`.
 The answer contains a `reviews` object keyed by question name. Each member
 has its own summary, completion flag, findings and citations. Missing or
 invalid members leave their own goals unknown. An interrupted session
-cannot supply evidence. A change to the shared input makes all answers from
-that session stale. You can replay one question separately to update only
+cannot supply evidence. Changed inputs invalidate replay of that group.
+Previously checked questions remain current when their own inputs and
+citations are unchanged. Replay one question separately to update only
 that goal. Use the question name for decisions.
 
 ### Select review sources
@@ -684,15 +704,12 @@ Create a directory under `test/plumbline/evals/NAME/` with three files.
   Add its path to `test_ignore_filters` in `mix.exs`.
 
 See `test/plumbline/evals/custom_plugin/` in the Plumbline checkout.
-The explicit runner uses Jido Harness. For a consumer project, add its
-dependency to `deps/0` in the environments where you run the task.
-
-```elixir
-{:jido_harness,
- github: "agentjido/jido_harness",
- ref: "423107de0d804223c0c47ade217321df81fec779",
- only: [:dev, :test], runtime: false}
-```
+The runner uses Jido Harness. If the project lacks a compatible process
+API, Plumbline runs Harness in a separate Elixir process with `Mix.install`.
+The first explicit run needs Git, a native build toolchain and network access
+to fetch the pinned Harness revision and its dependencies. Mix caches the
+installation. Leave the project dependencies and lockfile unchanged.
+Question replay, assessment and climb never install Harness.
 
 Use the same Mix environment for scoring and assessment. Choose
 `MIX_ENV=test` if the acceptance tests need test support modules.

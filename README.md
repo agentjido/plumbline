@@ -26,14 +26,14 @@ with `Plumbline.assess/3` without running Mix.
 
 ## Install
 
-Use Elixir 1.20 or a later 1.x release. For the Plumbline 1.0 release candidate,
-add this entry to `deps/0` in your project's `mix.exs`.
+This checkout supports Elixir 1.18 and later 1.x releases. The published
+RC1 requires Elixir 1.20. For RC1, add this entry to `deps/0` in `mix.exs`.
 
 ```elixir
 {:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To try a local checkout, replace the version string with
+To use the new review batch and reporting options in this checkout, replace the version string with
 `path: "../plumbline"`.
 
 ```sh
@@ -138,6 +138,8 @@ missing evidence before changing the implementation.
 | Repeat the assessment before listing actions | `mix plumbline.climb --fresh` |
 | Check the reference implementation without a model | `mix plumbline.llm custom_plugin` |
 | Preview a review question and its source files offline | `mix plumbline.llm jido_docs` |
+| Run and check all 11 questions in three authorized sessions | `mix plumbline.llm --all --provider amp` |
+| Replay three saved reviews offline | `mix plumbline.llm --all --replay DIR` |
 | Run one authorized review with Amp | `mix plumbline.llm jido_docs --provider amp --live NEW_DIR` |
 | Check citations in saved review answers | `mix plumbline.llm jido_docs --replay DIR` |
 | Confirm a reproduced finding | `mix plumbline.llm jido_docs --confirm ID --reason TEXT` |
@@ -244,9 +246,14 @@ with `[llm: [targets: ["jido_accuracy", "jido_test_quality"]]]`.
 Group the questions into three sessions with `jido_consumer`, `jido_design` and
 `jido_correctness`. Each group shares its sources and keeps a separate
 verdict for each question. Preview a group with `mix plumbline.llm jido_consumer`.
-Add a package
-question in `test/plumbline/evals/NAME/question.md` and select it with
-`[llm: [targets: ["NAME"]]]`. Only `--live` starts a model session.
+For a complete review, `mix plumbline.llm --all --provider amp` collects
+and replays the three groups once. Save the printed directory for offline
+replay. Use `--compact` on assessment or climb to see separate counts for
+requirements, other goals and reviews. Progress goes to stderr. Use
+`--no-progress` to suppress it.
+
+Add a package question in `test/plumbline/evals/NAME/question.md` and select it with
+`[llm: [targets: ["NAME"]]]`. Only `--live` or `--all` with a provider starts model sessions.
 Plumbline [checks citations](guides/getting-started.md#review-a-question)
 in saved answers. A partial review stays unknown. Climb still shows
 its cited findings and puts confirmed issues first among reviews. Verify each
@@ -256,7 +263,7 @@ in the local Mix manifest.
 ### Test the documentation with a consumer task
 
 The optional `:llm` plugin reads [saved trial results](guides/getting-started.md#test-a-consumer-task).
-Each complete implementation must pass all the acceptance tests. Only
+Each complete implementation must pass all the acceptance tests. For these tasks, only
 `mix plumbline.llm NAME --live NEW_DIR` calls a model. Review saved Elixir
 answers before replay. Each runs with your OS permissions in a fresh BEAM.
 

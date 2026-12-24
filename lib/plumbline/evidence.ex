@@ -95,7 +95,7 @@ defmodule Plumbline.Evidence do
 
       files = file_hashes(standard)
 
-      {6, context, standard, files}
+      {7, context, standard, files}
       |> :erlang.term_to_binary()
       |> :erlang.md5()
       |> Base.encode16()
@@ -109,6 +109,22 @@ defmodule Plumbline.Evidence do
   def project_key do
     {File.cwd!(), Mix.target(), System.version(), System.otp_release(),
      file_hashes(%{checks: []})}
+    |> :erlang.term_to_binary()
+    |> :erlang.md5()
+    |> Base.encode16()
+  end
+
+  @doc "Fingerprint the consumer code, prompt inputs and this task’s acceptance suite."
+  @spec eval_key(map()) :: String.t()
+  def eval_key(target) do
+    inputs = [target.tests, target.task, Path.join(target.dir, "reference.ex")]
+
+    paths =
+      inputs ++
+        ~w(mix.exs mix.lock README.md usage-rules.md) ++
+        source_files() ++ Path.wildcard("priv/**/*")
+
+    {File.cwd!(), Mix.target(), System.version(), System.otp_release(), hashes(paths)}
     |> :erlang.term_to_binary()
     |> :erlang.md5()
     |> Base.encode16()
@@ -167,7 +183,11 @@ defmodule Plumbline.Evidence do
 
     pages = for [_, path, _] <- Inventory.links(), Inventory.page?(path), do: path
 
-    (paths ++ reports ++ evals ++ pages ++ source_files() ++ tests)
+    hashes(paths ++ reports ++ evals ++ pages ++ source_files() ++ tests)
+  end
+
+  defp hashes(paths) do
+    paths
     |> Enum.uniq()
     |> Enum.reject(&String.starts_with?(&1, "priv/plts/"))
     |> Enum.filter(&File.regular?/1)
