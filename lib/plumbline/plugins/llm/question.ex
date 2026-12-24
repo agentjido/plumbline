@@ -16,14 +16,27 @@ defmodule Plumbline.Plugins.LLM.Question do
   @doc "Build the exact input for a review without starting a session."
   @spec prompts(map(), keyword()) :: map()
   def prompts(target, opts) do
-    model = Keyword.get(opts, :model, "sonnet")
+    provider = Keyword.get(opts, :provider, "claude")
+
+    model =
+      case provider do
+        "claude" -> Keyword.get(opts, :model, "sonnet")
+        "amp" -> amp_model(opts)
+        _ -> raise ArgumentError, "Expected --provider claude or amp"
+      end
+
     count = Keyword.get(opts, :trials, 1)
 
     unless valid_plan?(model, count),
       do: raise(ArgumentError, "Expected a model and positive --trials")
 
     text = prompt(target, sources(target))
-    %{"question" => text, "model" => model, "trials" => count}
+    %{"provider" => provider, "question" => text, "model" => model, "trials" => count}
+  end
+
+  defp amp_model(opts) do
+    if opts[:model], do: raise(ArgumentError, "Amp uses its default mode. Omit --model.")
+    "amp-default"
   end
 
   defp valid_plan?(model, count) do
@@ -37,7 +50,7 @@ defmodule Plumbline.Plugins.LLM.Question do
     if length(paths) > 8 or Enum.sum(Enum.map(paths, &File.stat!(&1).size)) > 131_072,
       do: raise(ArgumentError, "Select up to 8 files and 128 KiB of review context")
 
-    for path <- paths, do: {path, String.split(File.read!(path), ~r/\R/)}
+    for path <- paths, do: {path, String.split(File.read!(path), ~r/\R/u)}
   end
 
   defp paths(%{question: names}) when is_list(names),
@@ -152,7 +165,8 @@ defmodule Plumbline.Plugins.LLM.Question do
     replies = for trial <- Trials.plan(plan), do: answer!(dir, trial)
 
     report =
-      Map.take(plan, ~w(model trials)) |> Map.put("prompt_sha256", Trials.hash(plan["question"]))
+      Map.take(plan, ~w(provider model trials))
+      |> Map.put("prompt_sha256", Trials.hash(plan["question"]))
 
     replay_answers(target, report, replies, sources)
   end

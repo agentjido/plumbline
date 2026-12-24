@@ -136,7 +136,7 @@ defmodule Plumbline.Plugins.LLM.Trials do
       duration = System.monotonic_time(:millisecond) - start
       data = Map.merge(trial, reply(output, status)) |> Map.put("wall_ms", duration)
       File.write!(file, JSON.encode!(data))
-      if data["status"] != "ok", do: Mix.raise("Incomplete Claude Code response in #{file}")
+      if data["status"] != "ok", do: Mix.raise("Incomplete model response in #{file}")
     end)
   end
 
@@ -145,7 +145,9 @@ defmodule Plumbline.Plugins.LLM.Trials do
       {:ok, %{"is_error" => false, "result" => text} = response}
       when status == 0 and is_binary(text) and text != "" ->
         response
-        |> Map.take(~w(duration_ms num_turns result total_cost_usd usage modelUsage stop_reason))
+        |> Map.take(
+          ~w(duration_ms num_turns result total_cost_usd usage modelUsage stop_reason agent_mode)
+        )
         |> Map.put("session", response["session_id"] && hash(response["session_id"]))
         |> Map.merge(%{"status" => "ok", "exit" => 0})
 
@@ -170,6 +172,82 @@ defmodule Plumbline.Plugins.LLM.Trials do
     end)
   end
 
+  @doc "Run one review with the installed Amp CLI and its default mode."
+  @spec amp(String.t(), String.t()) :: {binary(), integer()}
+  def amp("amp-default", prompt) do
+    temporary(fn dir ->
+      settings = Path.join(dir, "settings.json")
+
+      File.write!(
+        settings,
+        JSON.encode!(%{
+          "amp.tools.enable" => [],
+          "amp.tools.disable" => ["*", "builtin:*", "mcp__*"],
+          "amp.mcpServers" => %{},
+          "amp.skills.disableClaudeCodeSkills" => true,
+          "amp.skills.disableGlobalAgentsSkills" => true
+        })
+      )
+
+      cwd = Path.join(dir, "review")
+      File.mkdir!(cwd)
+
+      args = [
+        "--settings-file",
+        settings,
+        "--no-ide",
+        "--mcp-config",
+        "{}",
+        "--stream-json",
+        "-x"
+      ]
+
+      {stream, code} =
+        run(%{executable: "amp", argv: args, cwd: cwd, runtime_timeout_ms: 120_000}, prompt)
+
+      {amp_result(stream), code}
+    end)
+  end
+
+  @doc "Accept only a complete, tool-free, single-turn Amp stream."
+  @spec amp_result(binary()) :: binary()
+  def amp_result(stream) do
+    events = stream |> String.split("\n", trim: true) |> Enum.map(&JSON.decode/1)
+
+    case events do
+      [
+        {:ok,
+         %{
+           "type" => "system",
+           "subtype" => "init",
+           "tools" => [],
+           "mcp_servers" => [],
+           "subagents" => [],
+           "session_id" => id
+         } = init},
+        {:ok, %{"type" => "user", "session_id" => id}},
+        {:ok,
+         %{
+           "type" => "assistant",
+           "session_id" => id,
+           "message" => %{"content" => [%{"type" => "text"}], "stop_reason" => "end_turn"} = msg
+         }},
+        {:ok,
+         %{"type" => "result", "session_id" => id, "subtype" => "success", "num_turns" => 1} =
+             result}
+      ]
+      when is_binary(id) ->
+        result
+        |> Map.put("stop_reason", msg["stop_reason"])
+        |> Map.put("agent_mode", init["agent_mode"])
+        |> Map.put("usage", msg["usage"])
+        |> JSON.encode!()
+
+      _ ->
+        ""
+    end
+  end
+
   @doc "Use a new working directory for each process."
   @spec temporary((Path.t() -> result)) :: result when result: term()
   def temporary(fun) do
@@ -191,14 +269,23 @@ defmodule Plumbline.Plugins.LLM.Trials do
 
   @doc "Read one complete Harness process and release its retained events."
   @spec run(map()) :: {binary(), integer()}
-  def run(spec) do
-    case CLI.start(Map.put(spec, :stdin, false)) do
-      {:ok, id} -> output(id)
+  def run(spec), do: run(spec, nil)
+
+  @doc "Send large review prompts through stdin to avoid the launch packet limit."
+  @spec run(map(), binary() | nil) :: {binary(), integer()}
+  def run(spec, input) do
+    case CLI.start(Map.put(spec, :stdin, is_binary(input))) do
+      {:ok, id} -> output(id, input)
       {:error, error} -> Mix.raise("Cannot start #{spec.executable}: #{Exception.message(error)}")
     end
   end
 
-  defp output(id) do
+  defp output(id, input) do
+    if input do
+      :ok = CLI.send_input(id, input)
+      :ok = CLI.close_input(id)
+    end
+
     with {:ok, %{state: state, exit_status: code}}
          when state in [:exited, :failed] and is_integer(code) <- CLI.await(id),
          {:ok, events} <- CLI.replay(id, limit: 10_000),

@@ -9,12 +9,13 @@ defmodule Mix.Tasks.Plumbline.Llm do
          mix plumbline.llm NAME --diagnose REPORT [--prompt VARIANT] [--agent]
          mix plumbline.llm NAME --compare BASE CANDIDATE [--prompt VARIANT] [--agent]
          mix plumbline.llm NAME --validate BASE CANDIDATE --prompt VARIANT [--agent]
-         mix plumbline.llm QUESTION [--live NEW_DIR [--model MODEL] [--trials N] | --replay DIR] [--agent]
+         mix plumbline.llm QUESTION [--live NEW_DIR [--provider claude|amp] [--model MODEL] [--trials N] | --replay DIR] [--agent]
          mix plumbline.llm QUESTION (--confirm ID | --resolve ID | --dismiss ID) --reason TEXT [--agent]
          mix plumbline.llm --list
 
   Use jido_consumer, jido_design or jido_correctness for a group. Record decisions by question.
   With a question, preview its input offline. A live question defaults to one Sonnet session.
+  For live questions, --provider amp uses the installed Amp CLI in its default mode. Omit --model.
   Replay checks JSON and citations. A partial review leaves its goal unknown.
   Verify each claim independently. Record the result in --reason.
   With a consumer task, run the reference in a fresh BEAM. No model is called.
@@ -29,6 +30,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
     list: :boolean,
     live: :string,
     replay: :string,
+    provider: :string,
     model: :string,
     trials: :integer,
     confirm: :string,
@@ -77,7 +79,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
        when flag in [:confirm, :resolve, :dismiss, :reason], do: Question.decide(target, opts)
 
   defp run_target(%{question: _} = target, opts, []) do
-    Keyword.validate!(opts, [:model, :trials, :live])
+    Keyword.validate!(opts, [:provider, :model, :trials, :live])
     unless opts[:live], do: Mix.raise(@moduledoc)
     input = Question.prompts(target, opts)
     start_harness!()
@@ -119,7 +121,8 @@ defmodule Mix.Tasks.Plumbline.Llm do
   end
 
   defp collect(prompts, dir) do
-    Trials.collect(prompts, dir, &Trials.claude/2)
+    invoke = if prompts["provider"] == "amp", do: &Trials.amp/2, else: &Trials.claude/2
+    Trials.collect(prompts, dir, invoke)
     %{message: "Review the replies in #{dir} before replay."}
   end
 
