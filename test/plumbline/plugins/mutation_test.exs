@@ -55,9 +55,16 @@ defmodule Plumbline.Plugins.MutationTest do
       }
 
       result =
-        if suite == "lynx",
-          do: Map.put(result, :translation, Target.digest({index, :lean})),
-          else: result
+        cond do
+          suite == "lynx" ->
+            Map.put(result, :translation, Target.digest({index, :lean}))
+
+          status == "load_error" ->
+            result |> Map.drop([:tests, :total]) |> Map.put(:detail, "crash")
+
+          true ->
+            result
+        end
 
       File.write!(Path.join(dir, "#{suite}.json"), JSON.encode!(result))
       {"", 0}
@@ -237,6 +244,35 @@ defmodule Plumbline.Plugins.MutationTest do
     end)
   end
 
+  test "a load crash in the changed code needs its own review instead of voiding the target", %{
+    tmp_dir: dir
+  } do
+    fixture(dir, fn plan ->
+      output =
+        capture_io(fn ->
+          assert Mutate.run_target("sample", fake("load_error", "survived")) == :unreviewed
+        end)
+
+      assert output =~ ~s("decision":"load-error")
+      report = JSON.decode!(File.read!(plan.report))
+      assert report["summary"]["load_errors"] == 1
+
+      assert [%{"verdict" => "load_error", "suite" => "exunit", "site" => site} | _] =
+               report["survivors"]
+
+      refute Assessment.passed?(assess())
+
+      review = &%{site: site, suite: "exunit", decision: &1, reason: "Tests crash at load."}
+
+      File.write!(plan.reviews, JSON.encode!([review.("test_gap")]))
+      assert assess().errors["mutation.survivors"] =~ "Load-error review"
+
+      lynx = %{site: site, suite: "lynx", decision: "equivalent", reason: "Same proof."}
+      File.write!(plan.reviews, JSON.encode!([review.("load-error"), lynx]))
+      assert Assessment.passed?(assess())
+    end)
+  end
+
   test "targets are literal and unambiguous", %{tmp_dir: dir} do
     assert_raise Mix.Error, ~r/Usage/, fn -> Mutate.run([]) end
 
@@ -291,6 +327,21 @@ defmodule Plumbline.Plugins.MutationTest do
         assert %{beam: ^beam, translation: hash} = Worker.measure(plan, 1, "lynx", dir, check)
         assert hash == Target.digest(["sample"])
         refute File.read!(plan.source) =~ "<="
+
+        # A test file that calls the changed module while loading crashes inside it.
+        crash = fn _ -> plan.module.lt(1, 2, 3) end
+        broken = fn _ -> raise "worker setup failed" end
+
+        assert %{status: "load_error", beam: ^beam, detail: "** (UndefinedFunctionError)" <> _} =
+                 Worker.measure(plan, 1, "exunit", dir, crash)
+
+        assert_raise RuntimeError, ~r/setup failed/, fn ->
+          Worker.measure(plan, 1, "exunit", dir, broken)
+        end
+
+        assert_raise UndefinedFunctionError, fn ->
+          Worker.measure(plan, 0, "exunit", dir, crash)
+        end
       after
         Code.compiler_options(previous)
         Code.delete_path(dir)

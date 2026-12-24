@@ -79,7 +79,7 @@ defmodule Plumbline.Plugins.LLM.Question do
   defp public?(path) when is_binary(path) do
     (path in ~w(README.md usage-rules.md) or
        Regex.match?(~r{\A(lib|guides)/[\w./-]+\.(ex|md|livemd)\z}, path) or
-       Regex.match?(~r{\A(test/[\w./-]+_test|checks/[\w./-]+)\.exs\z}, path)) and
+       Regex.match?(~r{\A(test/[\w./-]+_test|(test/plumbline/)?checks/[\w./-]+)\.exs\z}, path)) and
       not String.starts_with?(path, "test/plumbline/evals/") and
       Path.safe_relative(path) == {:ok, path}
   end

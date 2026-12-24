@@ -242,6 +242,36 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     end)
   end
 
+  test "a fix that made the review stale can still resolve or dismiss its findings", %{
+    tmp_dir: dir
+  } do
+    project(dir, fn ->
+      code = finding("lib/review_fixture.ex", "def public(), do: :ok")
+      collect("review", answer([finding("README.md", "Public example"), code]))
+      [fixed, kept] = agent(~w(review --replay saved))["findings"]
+      File.write!("README.md", "Fixed example")
+      assert [%{"status" => "unknown"}] = climb()["checks"]
+
+      for args <- [["--confirm", fixed["id"]], ["--resolve", kept["id"]]] do
+        assert_raise Mix.Error, fn -> agent(["review" | args] ++ ["--reason", "Checked"]) end
+      end
+
+      assert agent(["review", "--resolve", fixed["id"], "--reason", "Example now runs"])[
+               "finding"
+             ] ==
+               Map.merge(fixed, %{
+                 "status" => "resolved",
+                 "verified" => true,
+                 "confirmation" => "Example now runs",
+                 "reason" => "Example now runs"
+               })
+
+      dismissed = agent(["review", "--dismiss", kept["id"], "--reason", "Intended API"])
+      assert dismissed["finding"]["status"] == "dismissed"
+      assert [%{"status" => "unknown"}] = climb()["checks"]
+    end)
+  end
+
   test "a new answer cannot restore an omitted finding with a stale citation", %{tmp_dir: dir} do
     project(dir, fn ->
       collect("review", answer([finding("README.md", "Public example")]))
@@ -382,7 +412,11 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       file = "#{@root}/review/context.json"
       File.mkdir_p!("guides")
       File.mkdir_p!("checks")
-      paths = ~w(guides/demo.livemd test/public_test.exs checks/export.exs)
+      File.mkdir_p!("test/plumbline/checks")
+
+      paths =
+        ~w(guides/demo.livemd test/public_test.exs checks/export.exs test/plumbline/checks/docs.exs)
+
       for path <- paths, do: File.write!(path, "Public example")
       File.write!(file, JSON.encode!(paths))
       File.write!("#{@root}/review/context.exs", inspect(paths))
@@ -392,7 +426,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       collect("review", answer([]))
       agent(~w(review --replay saved))
       assert climb()["gaps"] == []
-      File.write!("checks/export.exs", "Changed")
+      File.write!("test/plumbline/checks/docs.exs", "Changed")
       assert [%{"status" => "unknown"}] = climb()["checks"]
       File.write!(file, inspect(["#{@root}/review/acceptance_test.exs"]))
       assert_raise Mix.Error, ~r/public project paths/, fn -> agent(["review"]) end

@@ -120,7 +120,7 @@ defmodule Plumbline.Plugins.Mutation.Job do
 
   defp reusable?(plan, row) do
     Enum.all?(plan.suites, fn {suite, _} ->
-      row[suite]["status"] in ~w(survived detected proof_rejected)
+      row[suite]["status"] in ~w(survived detected proof_rejected load_error)
     end)
   end
 

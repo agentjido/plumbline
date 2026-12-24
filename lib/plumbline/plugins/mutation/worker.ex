@@ -59,35 +59,69 @@ defmodule Plumbline.Plugins.Mutation.Worker do
 
     case Compiler.prepare(plan, edit, suite, dir) do
       {:ok, manifest} ->
-        beams = manifest["beams"]
-        beam = Compiler.verify!(beams, dir, true)
+        beam = Compiler.verify!(manifest["beams"], dir, true)
         run = fn -> run_tests.(single_or_list(files)) end
-        {{stats, tests}, extra} = baseline_calls(plan, index, suite, run)
-        ^beam = Compiler.verify!(beams, dir, false)
-        result = classify(tests, stats, test_type(suite), label, plan.modules)
-        partial = plan[:fail_fast] && result.status in ~w(detected proof_rejected)
-        cases = tests |> Enum.map(&entry/1) |> Enum.sort_by(& &1.key)
 
-        facts = %{
+        context = %{
           beam: beam,
-          total: stats.total,
-          tests: cases,
-          credit: if(partial, do: "partial", else: "exact"),
-          id: if(edit, do: edit.id, else: "baseline"),
-          dependencies: manifest["dependencies"]
+          manifest: manifest,
+          dir: dir,
+          edit: edit,
+          suite: suite,
+          label: label
         }
 
-        result = result |> Map.merge(facts) |> Map.merge(extra)
-
-        if translated?(suite, result.status) do
-          Map.put(result, :translation, translation!(tests, plan.modules))
-        else
-          result
-        end
+        outcome(fn -> baseline_calls(plan, index, suite, run) end, plan, context)
 
       {:error, reason} ->
         %{status: "invalid", detail: reason, id: if(edit, do: edit.id, else: "baseline")}
     end
+  end
+
+  defp outcome(run, plan, %{edit: edit, suite: suite} = context) do
+    case load(run, edit, suite, plan.modules) do
+      {:load_error, detail} ->
+        %{status: "load_error", detail: detail, beam: context.beam, id: edit.id}
+
+      {result, extra} ->
+        measured(result, extra, plan, context)
+    end
+  end
+
+  # Test files run code at load time. A crash there in the changed modules is a
+  # property of this mutant. Any other crash stays an infrastructure error.
+  defp load(run, edit, suite, modules) do
+    run.()
+  rescue
+    error ->
+      if edit && suite != "lynx" && Enum.any?(__STACKTRACE__, &(elem(&1, 0) in modules)),
+        do:
+          {:load_error,
+           Exception.format_banner(:error, error, __STACKTRACE__) |> String.slice(0, 300)},
+        else: reraise(error, __STACKTRACE__)
+  end
+
+  defp measured({stats, tests}, extra, plan, context) do
+    %{beam: beam, manifest: manifest, edit: edit, suite: suite, label: label} = context
+    ^beam = Compiler.verify!(manifest["beams"], context.dir, false)
+    result = classify(tests, stats, test_type(suite), label, plan.modules)
+    partial = plan[:fail_fast] && result.status in ~w(detected proof_rejected)
+    cases = tests |> Enum.map(&entry/1) |> Enum.sort_by(& &1.key)
+
+    facts = %{
+      beam: beam,
+      total: stats.total,
+      tests: cases,
+      credit: if(partial, do: "partial", else: "exact"),
+      id: if(edit, do: edit.id, else: "baseline"),
+      dependencies: manifest["dependencies"]
+    }
+
+    result = result |> Map.merge(facts) |> Map.merge(extra)
+
+    if translated?(suite, result.status),
+      do: Map.put(result, :translation, translation!(tests, plan.modules)),
+      else: result
   end
 
   defp single_or_list([file]), do: file

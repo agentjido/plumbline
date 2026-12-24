@@ -636,7 +636,8 @@ other files for any question, put a literal list such as
 Existing `context.exs` lists still work. Use JSON to avoid Mix test file warnings.
 Plumbline reads this list without executing it. Select README, usage rules
 or Elixir, Markdown and Livebook files under `lib/` or `guides/`. You can
-also select `test/**/*_test.exs` and `checks/**/*.exs`. Plumbline excludes
+also select `test/**/*_test.exs` and checks under `test/plumbline/checks/`
+or `checks/`. Plumbline excludes
 `test/plumbline/evals/`. Select up to eight files and 128 KiB per session,
 including the combined context of a group.
 Preview the exact text and check that you can share it before a session.
@@ -687,9 +688,11 @@ decisions, including resolved and dismissed findings. The file
 Use the same Mix environment throughout. Clearing the manifest removes
 local decisions.
 
-After a fix changes the input, you can still resolve a confirmed issue
-with the verification result. The old review stays unknown. Other decisions
-require current evidence.
+After a fix changes the input, the old review stays unknown, but you can
+still record what you verified. Resolve a confirmed issue, or an unverified
+one whose cited line the fix changed, with the verification result. The
+reason then serves as both confirmation and resolution. You can also dismiss
+a finding. Confirming requires a current review.
 A changed citation or new rationale requires another check. A missing
 report gives an unknown result. If a later reviewer omits an open finding,
 it remains open with `reported: false` until you decide it.
@@ -886,6 +889,9 @@ An automatic change that cannot compile is `invalid`. It earns no credit
 and stays out of the score. An empty run, a failed baseline, invalid
 explicit sites, a stopped worker, missing tests or stale evidence cannot
 establish a pass. Test timeouts get no detection credit.
+A change that crashes test loading through the changed modules is a
+`load_error`. It gets no detection credit and needs a review. A crash
+anywhere else stops the run as an infrastructure error.
 
 Review each survivor in `test/plumbline/mutations/NAME.reviews.json`.
 Copy the exact `site` and `suite` from the report. For example, a reviewer
@@ -913,8 +919,9 @@ open. A stale, duplicate or ambiguous review invalidates the result.
 The mutation command returns 1 for unreviewed survivors or an invalid
 run. A valid review can record `test_gap`, `proof_gap`, `log-only`,
 `dead-code`, `evaluation-gap`, `decision-hole`, `unpromised` or `equivalent`.
-A timeout needs a `timeout` review. Only `equivalent` closes a survivor
-for the required `:mutation` check. The score is informational.
+A timeout needs a `timeout` review, and a load crash needs a `load-error`
+review. Only `equivalent` and `load-error` close a survivor for the
+required `:mutation` check. The score is informational.
 
 Add `:mutation` to require every configured target, or use
 `[:plumbline_default, {:mutation, targets: ["measurement"]}]`. Run

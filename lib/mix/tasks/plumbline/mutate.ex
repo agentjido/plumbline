@@ -150,7 +150,8 @@ defmodule Mix.Tasks.Plumbline.Mutate do
         %{
           site: row.site,
           suite: row.suite,
-          decision: if(row.status == "timeout", do: "timeout", else: ""),
+          decision:
+            Map.get(%{"timeout" => "timeout", "load_error" => "load-error"}, row.status, ""),
           reason: ""
         }
       end
