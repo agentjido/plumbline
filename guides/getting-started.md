@@ -7,7 +7,7 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 Add the release candidate to `deps/0` in `mix.exs`.
 
 ```elixir
-{:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
+{:plumbline, "1.0.0-rc.2", only: [:dev, :test], runtime: false}
 ```
 
 RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
