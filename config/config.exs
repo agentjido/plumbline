@@ -1,7 +1,10 @@
 import Config
 
 if config_env() == :dev do
-  requirement = &~s({:plumbline, "~> #{&1}")
+  requirement = fn version ->
+    prefix = if String.contains?(version, "-"), do: "", else: "~> "
+    ~s({:plumbline, "#{prefix}#{version}")
+  end
 
   config :git_ops,
     mix_project: Plumbline.MixProject,

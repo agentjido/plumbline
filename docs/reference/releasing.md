@@ -15,7 +15,9 @@ checks the package and previews the version and changelog.
 1. Wait for [CI](../../.github/workflows/ci.yml) to pass on `main`. Preview
    the next version. [GitOps](../../config/config.exs) uses Conventional
    Commits. To specify a version, add `-f version_override=X.Y.Z` to both
-   prepare commands. Omit the `v` prefix.
+   prepare commands. Omit the `v` prefix. For a release candidate use
+   `-f version_override=1.0.0-rc.1`. Pin this exact version in the installation
+   examples. The workflow marks tags with a suffix as GitHub prereleases.
 
    ```sh
    gh workflow run release.yml --ref main

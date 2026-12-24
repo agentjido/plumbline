@@ -4,14 +4,14 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 
 ## Install
 
-Use Elixir 1.20 or a later 1.x release. For Plumbline 1.0 on Hex,
+Use Elixir 1.20 or a later 1.x release. For the Plumbline 1.0 release candidate,
 add this entry to `deps/0` in your project's `mix.exs`.
 
 ```elixir
-{:plumbline, "~> 1.0.0", only: [:dev, :test], runtime: false}
+{:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To try a local checkout before publication, replace `"~> 1.0.0"` with
+To try a local checkout, replace the version string with
 `path: "../plumbline"`.
 
 If the project already lists Credo, Doctor or Dialyxir, check each
@@ -60,6 +60,13 @@ failures. Climb reuses that report when the local inputs and standard match.
 Missing, unreadable or stale evidence causes a new assessment. Use
 `mix plumbline.climb --fresh` to repeat the checks after a tool or environment
 change. The limit affects only the list of repairs in the output.
+
+Use `--compact` on either command for JSON without the `checks` array.
+It keeps `project`, `passed`, `summary` and `gaps`. Each gap includes
+`required`, the measured value, the target, the prompt and the verification
+arguments. With both flags, `--compact` takes precedence over `--agent`.
+Use `mix plumbline.climb --compact --limit 1` for one action. Read
+`mix plumbline.climb --agent` for the full evidence from the same assessment.
 
 The project stores `assessment.json` and `mutations/<target>.json` in
 `Path.join(Mix.Project.manifest_path(), "plumbline")`. Use the same Mix
@@ -530,6 +537,17 @@ contract gives an unknown result with the test file and line number.
 For an intentional change, review the test diff with the implementation.
 
 ## Review a question
+
+For a live question or group, use `--provider amp` with a signed-in Amp CLI
+and Jido Harness. Amp uses its default mode. Omit `--model`. Claude Code
+remains the default provider and runs the executable consumer trials.
+Only run live reviews with permission. Use a new directory for each run.
+
+```sh
+mix plumbline.llm jido_docs --provider amp --live review-1 --trials 1
+mix plumbline.llm jido_docs --replay review-1 --agent
+mix plumbline.climb --agent --limit 1
+```
 
 Select `[:jido_llm]` for 11 advisory goals or `[:jido, :jido_llm]`
 to include the local Jido checks. The default and `:jido` omit reviews.

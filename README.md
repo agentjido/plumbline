@@ -14,9 +14,9 @@ After [installation](#install), load the [Plumbline skill](skills/plumbline/SKIL
 from `deps/plumbline/skills/plumbline/SKILL.md` in your agent, or give
 your agent this instruction in the project root.
 
-> Run `mix plumbline.climb --agent --limit 1`. If `passed` is true,
+> Run `mix plumbline.climb --compact --limit 1`. If `passed` is true,
 > report any remaining goal and stop. Otherwise, read the first gap
-> and its evidence. Use its `prompt` to fix the cause. Preserve the
+> and use its `prompt` to fix the cause. Preserve the
 > standard and existing assertions. Run the command in `verify`, then
 > run `mix plumbline`. Report what changed and what still fails.
 
@@ -26,14 +26,14 @@ with `Plumbline.assess/3` without running Mix.
 
 ## Install
 
-Use Elixir 1.20 or a later 1.x release. For Plumbline 1.0 on Hex,
+Use Elixir 1.20 or a later 1.x release. For the Plumbline 1.0 release candidate,
 add this entry to `deps/0` in your project's `mix.exs`.
 
 ```elixir
-{:plumbline, "~> 1.0.0", only: [:dev, :test], runtime: false}
+{:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To try a local checkout before publication, replace `"~> 1.0.0"` with
+To try a local checkout, replace the version string with
 `path: "../plumbline"`.
 
 ```sh
@@ -120,7 +120,7 @@ With Jido, 43 covered lines out of 50 give 86% coverage. To reach 90%,
 you need to cover two more lines. Climb points to uncovered ranges.
 After adding tests, run `mix plumbline --only coverage` to check the result.
 
-In JSON, `checks` contains the measurements and evidence. Each entry in
+With `--agent`, `checks` contains the measurements and evidence. Each entry in
 `gaps` includes a short `next_step`, an agent `prompt` and a `verify`
 argument list. A check can be `met`, `drift` or `unknown`. Investigate
 missing evidence before changing the implementation.
@@ -133,10 +133,12 @@ missing evidence before changing the implementation.
 | Get the assessment as JSON | `mix plumbline --agent` |
 | Verify a configured check and its prerequisites | `mix plumbline --only credo` |
 | List available actions | `mix plumbline.climb` |
+| Get one action and the summary as JSON | `mix plumbline.climb --compact --limit 1` |
 | Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |
 | Repeat the assessment before listing actions | `mix plumbline.climb --fresh` |
 | Check the reference implementation without a model | `mix plumbline.llm custom_plugin` |
 | Preview a review question and its source files offline | `mix plumbline.llm jido_docs` |
+| Run one authorized review with Amp | `mix plumbline.llm jido_docs --provider amp --live NEW_DIR` |
 | Check citations in saved review answers | `mix plumbline.llm jido_docs --replay DIR` |
 | Confirm a reproduced finding | `mix plumbline.llm jido_docs --confirm ID --reason TEXT` |
 | Close a verified fix | `mix plumbline.llm jido_docs --resolve ID --reason TEXT` |
