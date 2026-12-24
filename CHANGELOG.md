@@ -2,6 +2,37 @@
 
 <!-- changelog -->
 
+## [v1.0.0-rc.1](https://github.com/agentjido/plumbline/compare/v0.9.0...v1.0.0-rc.1) (2026-12-24)
+### Breaking Changes:
+
+* rewrite Plumbline around composable standards and pure assessment by mikehostetler
+
+
+
+### Features:
+
+* add compact assessment and climb output for coding agents by mikehostetler
+
+* run opt-in Amp reviews with Unicode prompts over stdin by mikehostetler
+
+* add opt-in LLM reviews, consumer evals and the Plumbline skill by mikehostetler
+
+* ci: run only protected and independent checks on request by mikehostetler
+
+### Bug Fixes:
+
+* pin release candidates and mark GitHub prereleases by mikehostetler
+
+* compare compiled API contracts across Elixir versions by mikehostetler
+
+* scope Doctor and ExDoc checks to packaged modules by mikehostetler
+
+* scope Doctor docs to public modules and exclude test support from coverage by mikehostetler
+
+### Documentation:
+
+* add a tested observer plugin example and offline consumer checks by mikehostetler
+
 ## [v0.9.0](https://github.com/agentjido/plumbline/compare/v0.7.0...v0.9.0) (2026-12-18)
 ### Breaking Changes:
 
