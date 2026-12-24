@@ -105,7 +105,7 @@ defmodule Plumbline.API do
     with {:ok, {module, chunks}} <-
            :beam_lib.chunks(beam, [:exports, :debug_info, :abstract_code]),
          {:debug_info_v1, backend, data} <- chunks[:debug_info],
-         {:ok, %{struct: struct}} <- backend.debug_info(:elixir_v1, module, data, []),
+         {:ok, %{struct: struct} = info} <- backend.debug_info(:elixir_v1, module, data, []),
          {:raw_abstract_v1, forms} <- chunks[:abstract_code],
          {:ok, types} <- Typespec.fetch_types(beam),
          {:ok, specs} <- Typespec.fetch_specs(beam),
@@ -129,7 +129,7 @@ defmodule Plumbline.API do
       violations = for {kind, name, arity} <- denied, do: "! denied #{kind} #{name}/#{arity}"
 
       entries =
-        fields(struct) ++
+        fields(info) ++
           types(types, hidden) ++
           exports(allowed, specs, hidden) ++
           callbacks(optional, callbacks, hidden)
@@ -176,6 +176,20 @@ defmodule Plumbline.API do
     |> Enum.reduce(fn item, union -> {:|, [], [item, union]} end)
   end
 
+  # Older compilers expand an omitted exception marker to true. Elixir 1.20
+  # uses term(). Only the compiler-owned marker inside a struct differs.
+  if Version.match?(System.version(), "< 1.20.0") do
+    defp canonical({:%, _, [name, {:%{}, _, fields}]}) do
+      fields =
+        Enum.map(fields, fn
+          {:__exception__, true} -> {:__exception__, {:term, [], []}}
+          field -> field
+        end)
+
+      {:%, [], [name, {:%{}, [], fields}]}
+    end
+  end
+
   defp canonical(node), do: Macro.update_meta(node, fn _ -> [] end)
 
   defp alternatives({:|, _, [left, right]}), do: alternatives(left) ++ alternatives(right)
@@ -188,11 +202,32 @@ defmodule Plumbline.API do
         do: {kind, name, n}
   end
 
-  defp fields(nil), do: []
+  defp fields(%{struct: nil}), do: []
 
-  defp fields(keys) do
-    fields = for key <- keys, do: {key.field, if(key.required, do: :required, else: :optional)}
+  defp fields(%{struct: keys} = info) do
+    required = required_keys(info)
+
+    fields =
+      for key <- keys, do: {key.field, if(key.field in required, do: :required, else: :optional)}
+
     ["@struct " <> inspect(Enum.sort(fields), limit: :infinity)]
+  end
+
+  defp required_keys(%{struct: []}), do: []
+
+  defp required_keys(%{struct: [%{required: _} | _] = keys}),
+    do: for(key <- keys, key.required, do: key.field)
+
+  # Elixir 1.18 stores enforced keys in the initial accumulator of the
+  # generated __struct__/1. Inspect its AST without loading consumer code.
+  defp required_keys(%{definitions: definitions}) do
+    {_, _, _, [{_, _, _, body}]} = List.keyfind(definitions, {:__struct__, 1}, 0)
+
+    Enum.find_value(Macro.prewalker(body), fn
+      {{:., _, [Enum, :reduce]}, _, [_, {{:%{}, _, _}, keys}, _]} when is_list(keys) -> keys
+      {{:., _, [Enum, :reduce]}, _, [_, {:%{}, _, _}, _]} -> []
+      _ -> nil
+    end) || raise ArgumentError, "cannot determine enforced struct keys"
   end
 
   defp types(types, hidden) do

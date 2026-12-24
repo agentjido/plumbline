@@ -249,6 +249,60 @@ defmodule Plumbline.Plugins.PublicAPITest do
     end)
   end
 
+  test "legacy struct metadata preserves enforced and optional fields", %{tmp_dir: dir} do
+    source = """
+    defmodule LegacyStruct do
+      @enforce_keys [:id]
+      defstruct [:id, :label]
+    end
+    """
+
+    with_compiled_module(dir, source, fn ->
+      path = Path.join(Mix.Project.compile_path(), "Elixir.LegacyStruct.beam")
+      remove_required_flags(path)
+      expected = API.normalize("@struct id: :required, label: :optional")
+      assert API.read(path) == expected
+      refute API.read(path) == API.normalize("@struct id: :optional, label: :optional")
+    end)
+  end
+
+  test "an exception spec matches its expanded fields and still detects payload drift", %{
+    tmp_dir: dir
+  } do
+    source = """
+    defmodule ContractError do
+      defexception [:message]
+      @spec build() :: %__MODULE__{}
+      def build, do: %__MODULE__{}
+    end
+    """
+
+    with_compiled_module(dir, source, fn ->
+      path = Path.join(Mix.Project.compile_path(), "Elixir.ContractError.beam")
+      spec = "@spec build() :: %ContractError{__exception__: term(), message: term()}"
+      [expected] = API.normalize(spec)
+      [different] = API.normalize(String.replace(spec, "message: term()", "message: binary()"))
+      assert expected in API.read(path)
+      refute different in API.read(path)
+      remove_required_flags(path)
+      assert "@struct __exception__: :optional, message: :optional" in API.read(path)
+    end)
+  end
+
+  # Simulate Elixir 1.18 without loading a second compiler in the test VM.
+  defp remove_required_flags(path) do
+    {:ok, _, chunks} = :beam_lib.all_chunks(File.read!(path))
+    {_, debug} = List.keyfind(chunks, ~c"Dbgi", 0)
+    {tag, backend, {version, info, specs}} = :erlang.binary_to_term(debug, [:safe])
+    info = Map.update!(info, :struct, &Enum.map(&1, fn key -> Map.delete(key, :required) end))
+    encoded = :erlang.term_to_binary({tag, backend, {version, info, specs}})
+
+    {:ok, beam} =
+      :beam_lib.build_module(List.keyreplace(chunks, ~c"Dbgi", 0, {~c"Dbgi", encoded}))
+
+    File.write!(path, beam)
+  end
+
   test "an empty contract still detects new exports" do
     assert API.contract(nil) == {[], []}
     assert API.diff(API.normalize(nil), ["@function new: 0"]) == ["+ @function new: 0"]
