@@ -26,15 +26,15 @@ with `Plumbline.assess/3` without running Mix.
 
 ## Install
 
-This checkout supports Elixir 1.18 and later 1.x releases. The published
-RC1 requires Elixir 1.20. For RC1, add this entry to `deps/0` in `mix.exs`.
+Add the release candidate to `deps/0` in `mix.exs`.
 
 ```elixir
 {:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To use the new review batch and reporting options in this checkout, replace the version string with
-`path: "../plumbline"`.
+RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
+later 1.x releases. To test a local checkout before publication, replace
+the version string with `path: "../plumbline"`.
 
 ```sh
 mix deps.get
@@ -136,9 +136,11 @@ missing evidence before changing the implementation.
 | Get one action and the summary as JSON | `mix plumbline.climb --compact --limit 1` |
 | Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |
 | Repeat the assessment before listing actions | `mix plumbline.climb --fresh` |
+| Include saved Jido reviews for one climb | `mix plumbline.climb --with-llm` |
+| Inspect saved reviews without running the suite | `mix plumbline.climb --with-llm --only llm --compact` |
 | Check the reference implementation without a model | `mix plumbline.llm custom_plugin` |
 | Preview a review question and its source files offline | `mix plumbline.llm jido_docs` |
-| Run and check all 11 questions in three authorized sessions | `mix plumbline.llm --all --provider amp` |
+| Run and check all 11 questions in three authorized sessions | `mix plumbline.llm --all --live NEW_DIR --provider amp` |
 | Replay three saved reviews offline | `mix plumbline.llm --all --replay DIR` |
 | Run one authorized review with Amp | `mix plumbline.llm jido_docs --provider amp --live NEW_DIR` |
 | Check citations in saved review answers | `mix plumbline.llm jido_docs --replay DIR` |
@@ -240,20 +242,22 @@ Assessment and climb never start a mutation run.
 
 ### Ask for a review
 
-Use `[:jido_llm]` for [11 advisory questions](guides/getting-started.md#review-a-question).
-Use `[:jido, :jido_llm]` to include local checks. Select individual questions
-with `[llm: [targets: ["jido_accuracy", "jido_test_quality"]]]`.
-Group the questions into three sessions with `jido_consumer`, `jido_design` and
-`jido_correctness`. Each group shares its sources and keeps a separate
-verdict for each question. Preview a group with `mix plumbline.llm jido_consumer`.
-For a complete review, `mix plumbline.llm --all --provider amp` collects
-and replays the three groups once. Save the printed directory for offline
-replay. Use `--compact` on assessment or climb to see separate counts for
-requirements, other goals and reviews. Progress goes to stderr. Use
-`--no-progress` to suppress it.
+Keep `[:jido]` in `.plumbline.exs` and run `mix plumbline` in CI.
+`mix plumbline.climb --with-llm` adds [11 advisory questions](guides/getting-started.md#review-a-question)
+to this climb only. It reads saved evidence. Missing reviews stay unknown.
+Add `--only llm` to skip unrelated checks.
+
+Preview the sources with `mix plumbline.llm jido_consumer`, `jido_design`
+and `jido_correctness`. With approval for three model sessions, run
+`mix plumbline.llm --all --live NEW_DIR --provider amp` once outside CI.
+Choose a new private directory. Only `--live NEW_DIR` starts sessions.
+Use `--all --replay DIR` to check the saved replies offline.
+
+For permanent review goals, include `:jido_llm` in the standard or select
+individual questions with `[llm: [targets: ["jido_accuracy", "jido_test_quality"]]]`.
 
 Add a package question in `test/plumbline/evals/NAME/question.md` and select it with
-`[llm: [targets: ["NAME"]]]`. Only `--live` or `--all` with a provider starts model sessions.
+`[llm: [targets: ["NAME"]]]`.
 Plumbline [checks citations](guides/getting-started.md#review-a-question)
 in saved answers. A partial review stays unknown. Climb still shows
 its cited findings and puts confirmed issues first among reviews. Verify each
