@@ -2,23 +2,25 @@ defmodule Plumbline.Plugins.Mutation.Reviews do
   @moduledoc false
   alias Plumbline.Plugins.Mutation.{Matrix, Mutant}
 
-  @kinds ~w(equivalent test_gap proof_gap log-only dead-code timeout evaluation-gap decision-hole unpromised)
+  @kinds ~w(equivalent test_gap proof_gap log-only dead-code timeout load-error evaluation-gap decision-hole unpromised)
+
+  @words %{"timeout" => "timed out in", "load_error" => "crashed test loading in"}
 
   @doc "Resolve declarations on the full profile before selecting surviving sites."
   @spec analyze(map(), [map()], [map()]) :: map()
   def analyze(plan, rows, outcomes) do
-    survived = Enum.filter(outcomes, &(&1.status in ~w(survived timeout)))
+    survived = Enum.filter(outcomes, &(&1.status in ~w(survived timeout load_error)))
     decisions = decisions!(plan, survived)
     cases = triage(plan, rows, survived, decisions)
 
     open =
-      for row <- cases, row.review["decision"] != "equivalent" do
+      for row <- cases, row.review["decision"] not in ~w(equivalent load-error) do
         site =
           if plan.auto or length(plan.sources) > 1,
             do: row.site,
             else: "#{plan.source}:#{row.site}"
 
-        words = if row.status == "timeout", do: "timed out in", else: "survived"
+        words = Map.get(@words, row.status, "survived")
         "#{site} #{words} #{row.suite}. Review #{row.file}. #{hint(row)}"
       end
 
@@ -91,7 +93,8 @@ defmodule Plumbline.Plugins.Mutation.Reviews do
       included: MapSet.new(tl(plan.variants), &elem(&1, 0)),
       suites: MapSet.new(plan.suites, &elem(&1, 0)),
       survivors: MapSet.new(survivors, &{&1.site, &1.suite}),
-      timeouts: for(row <- survivors, row.status == "timeout", do: {row.site, row.suite})
+      timeouts: for(row <- survivors, row.status == "timeout", do: {row.site, row.suite}),
+      load_errors: for(row <- survivors, row.status == "load_error", do: {row.site, row.suite})
     }
 
     plan.reviews |> read!() |> Enum.reduce(%{}, &decision!(&1, &2, scope))
@@ -135,8 +138,7 @@ defmodule Plumbline.Plugins.Mutation.Reviews do
       reviews ->
         key = {site, suite}
 
-        if key in scope.timeouts != (kind == "timeout"),
-          do: raise(ArgumentError, "Timeout review must match a timed-out case in #{scope.path}.")
+        kind!(key, kind, scope)
 
         unless key in scope.survivors and not Map.has_key?(reviews, key),
           do: raise(ArgumentError, "Stale or duplicate review for #{site} in #{scope.path}.")
@@ -147,6 +149,14 @@ defmodule Plumbline.Plugins.Mutation.Reviews do
 
   defp decision!(_, _, scope),
     do: raise(ArgumentError, "Invalid survivor review in #{scope.path}.")
+
+  defp kind!(key, kind, scope) do
+    if key in scope.timeouts != (kind == "timeout"),
+      do: raise(ArgumentError, "Timeout review must match a timed-out case in #{scope.path}.")
+
+    if key in scope.load_errors != (kind == "load-error"),
+      do: raise(ArgumentError, "Load-error review must match a load crash in #{scope.path}.")
+  end
 
   defp match_sites(%{"site" => site} = key, scope, _, _) when map_size(key) == 1,
     do: for({^site, _} <- scope.sites, do: site)

@@ -38,6 +38,19 @@ defmodule Plumbline.ObserverExampleTest do
     end
   end
 
+  @tag :tmp_dir
+  test "the README plugin loads from test/plumbline/checks", %{tmp_dir: dir} do
+    readme = File.read!("README.md")
+    [_, plugin] = Regex.run(~r/```elixir\n(defmodule MyProject\.Docs .*?)\n```/s, readme)
+    [_, config] = Regex.run(~r/```elixir\n(Code\.require_file\(.*?)\n```/s, readme)
+    File.mkdir_p!(Path.join(dir, "test/plumbline/checks"))
+    File.write!(Path.join(dir, "test/plumbline/checks/docs.exs"), plugin)
+    File.write!(Path.join(dir, ".plumbline.exs"), config)
+
+    standard = File.cd!(dir, fn -> Config.load!(".plumbline.exs", nil) end)
+    assert "docs" in Enum.map(standard.checks, & &1.fact)
+  end
+
   defp example(path) do
     [_, code] = Regex.run(~r/```elixir\n(defmodule MyProject\.Queue .*?)\n```/s, File.read!(path))
     code

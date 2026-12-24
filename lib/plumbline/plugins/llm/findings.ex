@@ -93,15 +93,48 @@ defmodule Plumbline.Plugins.LLM.Findings do
     Score.save(Evidence.findings(), Map.put(read!(), name, items))
   end
 
-  @doc "Close a confirmed finding after source edits without refreshing the old review."
+  @doc """
+  Record a decision after source edits made the review stale. Confirming still
+  needs a current review. A fix may resolve an unverified finding only when its
+  cited line no longer matches the quote; the reason then confirms and resolves it.
+  """
   @spec resolve_after_fix(String.t(), keyword()) :: map()
   def resolve_after_fix(name, opts) do
-    unless opts[:resolve],
-      do:
-        Mix.raise("Missing, stale or invalid review for #{name}. Replay a current review first.")
+    items = Map.get(read!(), name, [])
 
-    decide(name, Map.get(read!(), name, []), opts)
+    cond do
+      opts[:dismiss] ->
+        decide(name, items, opts)
+
+      opts[:resolve] ->
+        fixed = for item <- items, do: fixed(item, opts)
+        decide(name, fixed, opts)
+
+      true ->
+        Mix.raise(
+          "Missing, stale or invalid review for #{name}. Replay a current review to confirm. " <>
+            "--dismiss and --resolve of a changed citation work without one."
+        )
+    end
   end
+
+  defp fixed(%{"status" => "unverified", "id" => id} = item, opts) do
+    if id == opts[:resolve] and changed?(item),
+      do: Map.merge(item, %{"status" => "confirmed", "confirmation" => opts[:reason]}),
+      else: item
+  end
+
+  defp fixed(item, _), do: item
+
+  defp changed?(%{"file" => file, "line" => line, "quote" => quote})
+       when is_binary(file) and is_integer(line) and line > 0 do
+    case File.read(file) do
+      {:ok, text} -> String.trim(Enum.at(String.split(text, ~r/\R/), line - 1) || "") != quote
+      {:error, _} -> true
+    end
+  end
+
+  defp changed?(_), do: false
 
   @doc "Record independent evidence for each decision."
   @spec decide(String.t(), [map()], keyword()) :: map()

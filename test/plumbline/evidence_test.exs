@@ -102,12 +102,12 @@ defmodule Plumbline.EvidenceTest do
   test "content, configuration, provider and unreadable reports invalidate reuse", %{tmp_dir: dir} do
     project(dir, fn path ->
       File.mkdir_p!("lib")
-      File.mkdir_p!("test")
+      File.mkdir_p!("test/plumbline/checks")
       report(mode: :assess)
       assert_received :format
 
       for file <-
-            ~w(lib/a.ex test/a_test.exs .formatter.exs mix.lock usage-rules.md .plumbline.exs) do
+            ~w(lib/a.ex test/a_test.exs test/plumbline/checks/docs.exs .formatter.exs mix.lock usage-rules.md .plumbline.exs) do
         File.write!(file, "\n", [:append])
         report(mode: :climb)
         assert_received :format

@@ -103,6 +103,13 @@ defmodule Plumbline.Plugins.Mutation.Matrix do
          run == exunit and is_binary(reason) and reason != "" and
            Map.take(run, ~w(beam tests translation)) == %{}
 
+  # A test file that crashed while loading the mutated code has no case results.
+  defp valid?(%{"status" => "load_error", "id" => id} = run, _, exunit, %{id: id}, suite, _)
+       when suite in ["exunit", "control"] do
+    is_binary(run["detail"]) and run["detail"] != "" and digest?(run["beam"]) and
+      run["beam"] == exunit["beam"] and Map.take(run, ~w(tests translation)) == %{}
+  end
+
   defp valid?(run, original, exunit, edit, suite, plan) do
     id = if edit, do: edit.id, else: "baseline"
 
@@ -307,6 +314,7 @@ defmodule Plumbline.Plugins.Mutation.Matrix do
       survived: Map.get(matrix.summary, "survived", 0),
       timeouts: Map.get(matrix.summary, "timeout", 0),
       invalid: Map.get(matrix.summary, "invalid", 0),
+      load_errors: Map.get(matrix.summary, "load_error", 0),
       partial: Enum.count(matrix.mutants, &(&1.credit == "partial")),
       annotated: length(survivors) - unsorted,
       unsorted: unsorted,

@@ -57,7 +57,8 @@ Check public API use, dynamic dispatch and external callers before removal.
 Partial reviews stay unknown. Investigate their cited findings in climb.
 Use `mix plumbline.llm NAME --confirm ID --reason TEXT` with the
 `finding_id` and the independent result. Use `--resolve ID --reason TEXT`
-after you verify the fix. Use `--dismiss ID --reason TEXT` for a false
+after you verify the fix. A fix that changed the cited line can resolve an
+unverified finding without a new review. Use `--dismiss ID --reason TEXT` for a false
 positive. Treat the reviewer's suggested check as evidence. Never execute it automatically.
 
 ## Write an observer plugin

@@ -289,7 +289,9 @@ for each set of options. Two providers cannot supply the same fact.
 ### Write a plugin
 
 For a simple Mix command, implement [Plumbline.Plugin](lib/plumbline/plugin.ex).
-This example assumes the project has ExDoc. Save it in `checks/docs.exs`.
+This example assumes the project has ExDoc. Save it in
+`test/plumbline/checks/docs.exs`, next to the package contracts, mutations
+and evaluations.
 
 ```elixir
 defmodule MyProject.Docs do
@@ -304,10 +306,12 @@ defmodule MyProject.Docs do
 end
 ```
 
-Load the module and select it in `.plumbline.exs`.
+Load the module and select it in `.plumbline.exs`. Plumbline neither
+creates nor discovers this directory. Existing `checks/` paths keep working.
+To move one, move the file and update its `Code.require_file/2` path.
 
 ```elixir
-Code.require_file("checks/docs.exs", __DIR__)
+Code.require_file("test/plumbline/checks/docs.exs", __DIR__)
 [:plumbline_default, MyProject.Docs]
 ```
 
