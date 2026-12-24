@@ -41,10 +41,14 @@ retain compilation, formatting and tests when adding other checks.
 Use `[:jido]` to select the local Jido standard. Add GitHub or HTTP
 checks only when the project needs remote reads.
 
-Use `[:jido, :jido_llm]` to add 11 advisory questions. With permission for
-three live sessions, run `mix plumbline.llm --all --provider amp` once.
-Use `mix plumbline.llm --all --replay DIR` offline. Verify each finding,
-including related claims, before recording a decision by question and ID.
+Keep `[:jido]` in the project and run `mix plumbline` in CI. Use
+`mix plumbline.climb --with-llm` to add 11 advisory questions for one climb.
+Add `--only llm` to inspect saved evidence without running the suite.
+Add `:jido_llm` to the standard only for permanent review goals.
+With permission for three live sessions, run
+`mix plumbline.llm --all --live NEW_DIR --provider amp` once outside CI.
+Use `mix plumbline.llm --all --replay DIR` offline. Verify each finding
+and related claim, then confirm or dismiss each ID before editing.
 An empty `verify` list means that you need a human review or more evidence.
 To select specific reviews, use `[llm: [targets: ["jido_accuracy"]]]`. Preview the
 selected inputs with `mix plumbline.llm jido_docs`. Check each reported
