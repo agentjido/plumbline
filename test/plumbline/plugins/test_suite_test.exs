@@ -16,6 +16,36 @@ defmodule Plumbline.Plugins.TestSuiteTest do
     row = TestHelper.row(:passed)
     assert {:error, _} = Events.read(TestHelper.encode([row, row]))
     assert {:error, _} = Events.read(TestHelper.encode([]) <> "\n" <> TestHelper.encode([]))
+
+    # Excluded and skipped variants of a parameterized module carry no parameters.
+    for outcome <- [:excluded, :skipped] do
+      variant = TestHelper.row(outcome)
+      assert {:ok, [_, _, _]} = Events.read(TestHelper.encode([variant, variant, row]))
+    end
+  end
+
+  test "excluded parameterized variants from a real ExUnit run are distinct cases", %{
+    tmp_dir: dir
+  } do
+    File.write!(Path.join(dir, "variant_test.exs"), """
+    defmodule VariantTest do
+      use ExUnit.Case, parameterize: [%{n: 1}, %{n: 2}]
+      @tag :slow
+      test "variant", %{n: n}, do: assert(n > 0)
+    end
+    """)
+
+    for exclude <- [[], [:slow]] do
+      script = """
+      ExUnit.start(autorun: false, formatters: [#{inspect(Events)}], exclude: #{inspect(exclude)})
+      Code.require_file("variant_test.exs")
+      ExUnit.run()
+      """
+
+      paths = Enum.flat_map(:code.get_path(), &["-pa", to_string(&1)])
+      {output, 0} = System.cmd("elixir", paths ++ ["-e", script], cd: dir)
+      assert {:ok, [_, _]} = Events.read(output)
+    end
   end
 
   scenario "Test suite", "capture the outcome" do

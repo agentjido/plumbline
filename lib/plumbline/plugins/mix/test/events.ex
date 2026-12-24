@@ -66,13 +66,15 @@ defmodule Plumbline.Plugins.Mix.Test.Events do
       String.replace(output, ~r/^PLUMBLINE_(EXUNIT|LINES|FILES) .*\R?/m, "")
       |> String.trim_trailing()
 
-  @doc "Accept only one complete suite with distinct case identities."
+  @doc "Accept only one complete suite in which every case that ran has a distinct identity."
   @spec read(String.t()) :: {:ok, [map()]} | {:error, String.t()}
   def read(output) do
     with [json] <- for(@prefix <> json <- String.split(output, ~r/\R/), do: json),
          {:ok, %{"total" => total, "cases" => rows}} <- JSON.decode(json),
          true <- is_list(rows) and length(rows) == total and Enum.all?(rows, &valid?/1),
-         true <- length(Enum.uniq_by(rows, &identity/1)) == total do
+         # ExUnit reports excluded and skipped cases before it sets their parameters.
+         ran = Enum.reject(rows, &(&1["outcome"] in ~w(excluded skipped))),
+         true <- length(Enum.uniq_by(ran, &identity/1)) == length(ran) do
       {:ok, rows}
     else
       _ ->
