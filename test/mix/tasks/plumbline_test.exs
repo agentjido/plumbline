@@ -349,6 +349,26 @@ defmodule Mix.Tasks.PlumblineTest do
     assert hd(report["checks"])["command"] == ["mix", "compile", "--warnings-as-errors"]
   end
 
+  test "compact output limits repairs without dropping evidence from the cache" do
+    diagnostic = "full diagnostic\n\e[1m\e[31mlib/app.ex:42\e[0m"
+    command = fn "mix", _, _ -> {diagnostic, 1} end
+    standard = Plumbline.Config.standard!("project", [:compile, :format])
+    opts = [standard: standard, mode: :climb]
+    compact = capture_io(fn -> refute Task.report(command, [compact: true, limit: 1] ++ opts) end)
+    data = JSON.decode!(compact)
+    refute Map.has_key?(data, "checks")
+    refute compact =~ "full diagnostic"
+    assert [%{"required" => true, "prompt" => _, "verify" => _} = gap] = data["gaps"]
+    assert data["summary"] == %{"passed" => 0, "total" => 2}
+
+    cached = fn _, _, _ -> flunk("expected a cached report") end
+    full = capture_io(fn -> Task.report(cached, [agent: true] ++ opts) end) |> JSON.decode!()
+    assert [first, _] = full["gaps"]
+    assert gap["next_step"] =~ "Start at lib/app.ex:42."
+    assert first == Map.delete(gap, "required")
+    assert hd(full["checks"])["output"] == diagnostic
+  end
+
   test "climb accepts help and rejects invalid limits before collection" do
     assert capture_io(fn -> Task.Climb.run(["-h"]) end) =~ "--limit"
     assert_raise Mix.Error, fn -> Task.Climb.run(["--limit", "0"]) end
@@ -406,6 +426,12 @@ defmodule Mix.Tasks.PlumblineTest do
       """)
 
       goal = capture_io(fn -> Task.run(["--agent"]) end) |> JSON.decode!()
+
+      compact =
+        capture_io(fn -> Task.Climb.run(~w(--agent --compact --limit 1)) end) |> JSON.decode!()
+
+      assert compact["passed"]
+      assert [%{"required" => false}] = compact["gaps"]
       assert goal["passed"]
       assert [%{"status" => "drift", "required" => false}] = goal["checks"]
 
@@ -422,6 +448,10 @@ defmodule Mix.Tasks.PlumblineTest do
         assert capture_io(fn -> Task.Climb.run(["--agent"]) end) |> JSON.decode!() ==
                  JSON.decode!(output)
 
+        compact =
+          capture_io(fn -> assert catch_exit(Task.run(["--compact"])) == {:shutdown, 1} end)
+
+        assert %{"passed" => false, "gaps" => [%{"status" => ^status}]} = JSON.decode!(compact)
         assert capture_io(fn -> Task.Climb.run([]) end) =~ "project."
       end
     end)

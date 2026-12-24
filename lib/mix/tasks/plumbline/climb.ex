@@ -4,13 +4,14 @@ defmodule Mix.Tasks.Plumbline.Climb do
 
   @shortdoc "Show actionable gaps in the current project"
   @moduledoc """
-  Usage: mix plumbline.climb [--fresh] [--only CHECK] [--agent] [--limit N] [--github OWNER/REPO] [--help | -h]
+  Usage: mix plumbline.climb [--fresh] [--only CHECK] [--agent] [--compact] [--limit N] [--github OWNER/REPO] [--help | -h]
 
   Reuse the latest matching local assessment. Use --fresh to run the checks again.
   Use --only for a fresh, focused run that leaves the full report intact.
   Show requirements before goals and skip blocked fixes.
   Use --limit to restrict the number of gaps. Use --agent for JSON with all measurements,
   a prompt for each gap and the verification command.
+  Use --compact for JSON with the summary and gaps, including each gap’s required flag.
   A completed climb exits 0 even when requirements fail.
   """
 

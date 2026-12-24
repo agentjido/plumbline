@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Plumbline do
 
   alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation}
 
-  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--github OWNER/REPO] [--help | -h]"
+  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--compact] [--github OWNER/REPO] [--help | -h]"
   @shortdoc "Assess the current Mix project"
   @moduledoc """
   #{@usage}
@@ -13,6 +13,7 @@ defmodule Mix.Tasks.Plumbline do
 
     --only      Verify one configured check or plugin and its prerequisites.
     --agent     Print one JSON report with checks, evidence and gaps.
+    --compact   Print JSON with the summary and gaps. Omit the full checks array.
     --github    Also read repository settings and default branch protection with gh.
     --help, -h  Show this help without running checks.
 
@@ -24,7 +25,13 @@ defmodule Mix.Tasks.Plumbline do
 
   @doc false
   def run(args, mode, help) do
-    switches = [help: :boolean, agent: :boolean, github: :string, only: [:string, :keep]]
+    switches = [
+      help: :boolean,
+      agent: :boolean,
+      compact: :boolean,
+      github: :string,
+      only: [:string, :keep]
+    ]
 
     switches =
       if mode == :climb, do: [limit: :integer, fresh: :boolean] ++ switches, else: switches
@@ -51,7 +58,7 @@ defmodule Mix.Tasks.Plumbline do
   def report(command, opts \\ []) do
     Mix.Project.get!()
     project = to_string(Mix.Project.config()[:app] || "umbrella")
-    unless opts[:agent], do: Mix.shell().info("Plumbline · #{project}")
+    unless opts[:agent] || opts[:compact], do: Mix.shell().info("Plumbline · #{project}")
 
     standard =
       Keyword.get_lazy(opts, :standard, fn -> load_standard!(opts[:github]) end)
@@ -68,8 +75,19 @@ defmodule Mix.Tasks.Plumbline do
     report =
       if limit = opts[:limit], do: Map.update!(full, "gaps", &Enum.take(&1, limit)), else: full
 
-    print(report, opts)
+    print(if(opts[:compact], do: compact(report, standard), else: report), opts)
     report["passed"]
+  end
+
+  defp compact(report, standard) do
+    required = Map.new(standard.checks, &{&1.id, &1.required})
+
+    gaps =
+      for gap <- report["gaps"] do
+        Map.put(gap, "required", Map.fetch!(required, gap["id"]))
+      end
+
+    report |> Map.delete("checks") |> Map.put("gaps", gaps)
   end
 
   defp load_standard!(github) do
@@ -80,7 +98,7 @@ defmodule Mix.Tasks.Plumbline do
 
   defp print(report, opts) do
     cond do
-      opts[:agent] ->
+      opts[:agent] || opts[:compact] ->
         IO.puts(JSON.encode!(report))
 
       opts[:mode] == :climb ->
