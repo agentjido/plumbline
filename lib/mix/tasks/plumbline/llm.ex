@@ -12,10 +12,11 @@ defmodule Mix.Tasks.Plumbline.Llm do
          mix plumbline.llm NAME --validate BASE CANDIDATE --prompt VARIANT [--agent]
          mix plumbline.llm QUESTION [--live NEW_DIR [--provider claude|amp] [--model MODEL] [--trials N] | --replay DIR] [--agent]
          mix plumbline.llm QUESTION (--confirm ID | --resolve ID | --dismiss ID) --reason TEXT [--agent]
-         mix plumbline.llm --all (--provider amp|claude [--live NEW_DIR] | --replay DIR) [--agent]
+         mix plumbline.llm --all (--live NEW_DIR --provider amp|claude | --replay DIR) [--agent]
          mix plumbline.llm --list
 
-  --all with a provider uses three live sessions and replays the replies immediately.
+  Only --live NEW_DIR starts model sessions. The directory must be new.
+  --all --live NEW_DIR with a provider runs three sessions and replays the replies immediately.
   --all --replay DIR checks a previous batch offline. No consumer trials are included.
 
   Use jido_consumer, jido_design or jido_correctness for a group. Record decisions by question.
@@ -107,20 +108,20 @@ defmodule Mix.Tasks.Plumbline.Llm do
 
   defp batch_dir!(opts) do
     Keyword.validate!(opts, [:provider, :live])
+    dir = live_dir!(opts)
     unless opts[:provider] in ["amp", "claude"], do: Mix.raise(@moduledoc)
-
-    dir =
-      opts[:live] ||
-        Path.join([
-          Evidence.directory(),
-          "reviews",
-          Base.url_encode64(:crypto.strong_rand_bytes(9))
-        ])
 
     File.mkdir_p!(Path.dirname(dir))
     File.mkdir!(dir)
     File.chmod!(dir, 0o700)
     dir
+  end
+
+  defp live_dir!(opts) do
+    if String.trim(opts[:live] || "") == "",
+      do: Mix.raise("Live reviews require --live NEW_DIR. Use --replay DIR for saved answers.")
+
+    opts[:live]
   end
 
   defp review_group(name, path, opts, invoke) do
@@ -153,9 +154,9 @@ defmodule Mix.Tasks.Plumbline.Llm do
 
   defp run_target(%{question: _} = target, opts, []) do
     Keyword.validate!(opts, [:provider, :model, :trials, :live])
-    unless opts[:live], do: Mix.raise(@moduledoc)
+    dir = live_dir!(opts)
     input = Question.prompts(target, opts)
-    collect(input, opts[:live])
+    collect(input, dir)
   end
 
   defp run_target(%{question: _}, _, _), do: Mix.raise(@moduledoc)
@@ -171,6 +172,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
   defp run_target(target, [], []), do: run_target(target, [reference: true], [])
 
   defp run_target(target, [{key, _}] = opts, []) when key in [:live, :replay, :reference] do
+    if key == :live, do: live_dir!(opts)
     Mix.Task.run("compile")
     results = Score.evaluate(target, :reference)
     unless Enum.all?(Map.values(results)), do: Mix.raise("Reference failed: #{inspect(results)}")

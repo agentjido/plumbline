@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Plumbline do
   use Mix.Task
 
-  alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation}
+  alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation, Standard}
 
   @usage "Usage: mix plumbline [--only CHECK] [--agent] [--compact] [--no-progress] [--github OWNER/REPO] [--help | -h]"
   @shortdoc "Assess the current Mix project"
@@ -36,7 +36,9 @@ defmodule Mix.Tasks.Plumbline do
     ]
 
     switches =
-      if mode == :climb, do: [limit: :integer, fresh: :boolean] ++ switches, else: switches
+      if mode == :climb,
+        do: [limit: :integer, fresh: :boolean, with_llm: :boolean] ++ switches,
+        else: switches
 
     case OptionParser.parse(args, strict: switches, aliases: [h: :help], return_separator: true) do
       {opts, [], []} ->
@@ -63,8 +65,7 @@ defmodule Mix.Tasks.Plumbline do
     project = to_string(Mix.Project.config()[:app] || "umbrella")
     unless opts[:agent] || opts[:compact], do: Mix.shell().info("Plumbline · #{project}")
 
-    standard =
-      Keyword.get_lazy(opts, :standard, fn -> load_standard!(opts[:github]) end)
+    standard = load_standard!(opts)
 
     full =
       if selector = opts[:only] do
@@ -113,8 +114,18 @@ defmodule Mix.Tasks.Plumbline do
 
   defp category(_), do: :goals
 
-  defp load_standard!(github) do
-    Config.load!(".plumbline.exs", github)
+  defp load_standard!(opts) do
+    standard =
+      Keyword.get_lazy(opts, :standard, fn -> Config.load!(".plumbline.exs", opts[:github]) end)
+
+    if opts[:with_llm] do
+      selected = MapSet.new(standard.checks, & &1.fact)
+      reviews = Config.standard!(standard.id, [:jido_llm])
+      additions = Enum.reject(reviews.checks, &MapSet.member?(selected, &1.fact))
+      Standard.validate!(%{standard | checks: standard.checks ++ additions})
+    else
+      standard
+    end
   rescue
     e in ArgumentError -> Mix.raise(Exception.message(e))
   end

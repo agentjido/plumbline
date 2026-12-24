@@ -4,15 +4,15 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 
 ## Install
 
-This checkout supports Elixir 1.18 and later 1.x releases. The published
-RC1 requires Elixir 1.20. For RC1, add this entry to `deps/0` in `mix.exs`.
+Add the release candidate to `deps/0` in `mix.exs`.
 
 ```elixir
 {:plumbline, "1.0.0-rc.1", only: [:dev, :test], runtime: false}
 ```
 
-To use the new review batch and reporting options in this checkout, replace the version string with
-`path: "../plumbline"`.
+RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
+later 1.x releases. To test a local checkout before publication, replace
+the version string with `path: "../plumbline"`.
 
 If the project already lists Credo, Doctor or Dialyxir, check each
 dependency's `:only` option. Mix rejects a dev-only declaration when
@@ -543,12 +543,19 @@ For an intentional change, review the test diff with the implementation.
 
 ## Review a question
 
-With permission for three sessions, run `mix plumbline.llm --all --provider amp`.
+Keep `[:jido]` in `.plumbline.exs`. Run `mix plumbline` in CI.
+To inspect saved evidence for the 11 Jido questions, run
+`mix plumbline.climb --with-llm --only llm --agent`. Omit `--only llm`
+to include all configured checks. A different selection can require a
+fresh assessment. Neither command starts a model, even with `--fresh`.
+
+With permission for three sessions, run
+`mix plumbline.llm --all --live NEW_DIR --provider amp` outside CI.
 This sends the Consumer, Design and Correctness questions to separate sessions
 and checks each reply immediately. It excludes consumer coding tasks and
 custom questions. Preview each group first to inspect the files you will share.
-Use `--live NEW_DIR` to choose a fresh directory. Otherwise, look under
-`plumbline/reviews` in the Mix manifest directory. Keep raw replies private.
+Every live run requires `--live NEW_DIR`. Choose a new directory outside
+version control. Keep raw replies private.
 Use `mix plumbline.llm --all --replay DIR` to check saved replies offline.
 The batch reports each failed group and retains the successful groups.
 
@@ -565,11 +572,11 @@ Only run live reviews with permission. Use a new directory for each run.
 ```sh
 mix plumbline.llm jido_docs --provider amp --live review-1 --trials 1
 mix plumbline.llm jido_docs --replay review-1 --agent
-mix plumbline.climb --agent --limit 1
+mix plumbline.climb --with-llm --only llm.jido_docs.findings --agent --limit 1
 ```
 
-Select `[:jido_llm]` for 11 advisory goals or `[:jido, :jido_llm]`
-to include the local Jido checks. The default and `:jido` omit reviews.
+To include all 11 goals permanently, add `:jido_llm` to your standard.
+The default and `:jido` omit reviews. The flag preserves existing selections.
 Select individual names in declaration order with
 `[llm: [targets: ["jido_accuracy", "jido_error_handling"]]]`.
 
@@ -645,7 +652,7 @@ Preview the exact text and check that you can share it before a session.
    leave the goal unknown. A valid answer with `complete: false` also
    leaves the goal unknown. Climb retains its cited findings. Replay rejects
    truncated responses, malformed answers and incorrect citations.
-4. Read `mix plumbline.climb --agent`. A complete review with no open findings
+4. Read `mix plumbline.climb --with-llm --only llm --agent`. A complete review with no open findings
    meets its goal for the selected files. A finding is an advisory lead.
    Verify it independently before editing. For possible unused code,
    check the public API, dynamic calls and external consumers. A source
@@ -653,7 +660,7 @@ Preview the exact text and check that you can share it before a session.
 
 ### Review individual findings
 
-Run `mix plumbline.climb --agent --limit 1`. The gap keeps its check
+Run `mix plumbline.climb --with-llm --only llm --agent --limit 1`. The gap keeps its check
 `id`. Use `finding_id` for a decision. Inspect the source, claim and
 rationale. Treat `suggested_verification` as review data. Plumbline
 selects the `verify` command independently. A dependency graph shows
