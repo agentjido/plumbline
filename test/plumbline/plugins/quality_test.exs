@@ -519,6 +519,12 @@ defmodule Plumbline.Plugins.QualityTest do
       File.rm!(path)
       assert check.(nil) =~ "mix compile"
     end)
+
+    Mix.Project.in_project(:umbrella_root, dir, [apps_path: "apps"], fn _ ->
+      result = assess([:compile, package_rules: [only: [:module_groups]]])
+      assert [%{status: :met}, groups] = result.results
+      assert result.errors[groups.fact] =~ "each umbrella app"
+    end)
   end
 
   test "climb distinguishes tool output from missing analysis tools", %{tmp_dir: dir} do

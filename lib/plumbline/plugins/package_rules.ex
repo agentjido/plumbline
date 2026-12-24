@@ -31,6 +31,9 @@ defmodule Plumbline.Plugins.PackageRules do
   end
 
   defp groups(docs) do
+    if Mix.Project.umbrella?(),
+      do: raise(ArgumentError, "Check ExDoc module groups in each umbrella app.")
+
     paths = Path.wildcard(Path.join(Mix.Project.compile_path(), "Elixir.*.beam"))
 
     if paths == [],
