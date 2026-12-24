@@ -666,6 +666,52 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
              Trials.run(%{executable: "cat", argv: [], runtime_timeout_ms: 5000}, prompt)
   end
 
+  # Shapes recorded from Process.replay/2 for `cat` on the pinned Harness and on Harness 3.
+  test "Harness output reads process events and Harness 3 Signals" do
+    bytes = "héllo" <> <<255, 0>>
+
+    event =
+      &Jido.Harness.ProcessEvent.new!(
+        process_id: "p",
+        sequence: 1,
+        timestamp: "t",
+        type: &1,
+        data: &2
+      )
+
+    events = [
+      event.(:started, %{"os_pid" => 1}),
+      event.(:stdout, "héllo"),
+      event.(:stderr, "warning"),
+      event.(:stdout, <<255, 0>>),
+      event.(:exited, %{"exit_status" => 0, "reason" => ":normal"})
+    ]
+
+    signal = fn kind, payload ->
+      %{type: "jido.harness.#{kind}", data: %{"payload" => payload, "sequence" => 1}}
+    end
+
+    signals = [
+      signal.("process.started", %{"data" => %{"os_pid" => 1}}),
+      signal.("process.stdout", %{"data" => "héllo", "stream" => "stdout"}),
+      signal.("process.stderr", %{"data" => "warning", "stream" => "stderr"}),
+      signal.("process.stdout", %{"data" => %{"data" => "/wA=", "encoding" => "base64"}}),
+      signal.("process.exited", %{"data" => %{"exit_status" => 0, "reason" => ":normal"}})
+    ]
+
+    gaps = [
+      event.(:replay_gap, nil),
+      signal.("replay.gap", %{"from" => 2, "to" => 3, "reason" => "expired_sequence"})
+    ]
+
+    for {replay, gap} <- Enum.zip([events, signals], gaps) do
+      assert Trials.stdout(replay, :exited) == {:ok, bytes}
+      assert Trials.stdout(replay, :failed) == :error
+      assert Trials.stdout(Enum.drop(replay, -1), :exited) == :error
+      assert Trials.stdout(List.insert_at(replay, 1, gap), :exited) == :error
+    end
+  end
+
   defp project(dir, run) do
     File.write!(Path.join(dir, "mix.exs"), """
     defmodule ReviewFixture.MixProject do
