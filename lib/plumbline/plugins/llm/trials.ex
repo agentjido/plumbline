@@ -288,7 +288,7 @@ defmodule Plumbline.Plugins.LLM.Trials do
   # Only explicit trials reach this path. Mix caches the pinned installation.
   @launcher """
   Mix.install([{:jido_harness, github: "agentjido/jido_harness",
-    ref: "db1f651eda2f3f27a4b27f9afd4238d10690c40a"}])
+    ref: "ada9f199acde0f267eaf3ccaf547548e0f0dcadd"}])
   {spec, input} = File.read!("request") |> :erlang.binary_to_term()
   {output, status} = Plumbline.Plugins.LLM.Trials.start(spec, input)
   File.write!("output", output)
