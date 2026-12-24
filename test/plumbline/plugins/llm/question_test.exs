@@ -1,6 +1,7 @@
 defmodule Plumbline.Plugins.LLM.QuestionTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
+  alias Jido.Harness.ProcessEvent
   alias Mix.Tasks.Plumbline, as: Task
   alias Mix.Tasks.Plumbline.{Climb, Llm}
   alias Plumbline.{Config, Evidence}
@@ -671,7 +672,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     bytes = "héllo" <> <<255, 0>>
 
     event =
-      &Jido.Harness.ProcessEvent.new!(
+      &ProcessEvent.new!(
         process_id: "p",
         sequence: 1,
         timestamp: "t",
