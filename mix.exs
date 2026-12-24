@@ -9,7 +9,7 @@ defmodule Plumbline.MixProject do
       app: :plumbline,
       name: "Plumbline",
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       description:
         "Measure Elixir code quality and verify public APIs and behavior against a project standard.",
       source_url: @source_url,

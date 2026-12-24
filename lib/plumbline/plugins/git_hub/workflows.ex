@@ -94,25 +94,26 @@ defmodule Plumbline.Plugins.GitHub.Workflows do
   # can still succeed when an upstream test fails.
   defp gate?(ci, names) do
     Enum.any?(ci["jobs"], fn {id, job} ->
+      needs = List.wrap(job["needs"])
+
       (job["name"] || id) in names and job["if"] in ["always()", "${{ always() }}"] and
-        Enum.sort(job["needs"] || []) == ["ci", "standard"] and
+        "ci" in needs and "standard" in needs and
         job["continue-on-error"] in [false, nil] and
-        Enum.any?(job["steps"] || [], &failure_step?/1)
+        Enum.any?(job["steps"] || [], &failure_step?(&1, needs))
     end)
   end
 
-  defp failure_step?(%{"if" => guard, "run" => run} = step) do
+  defp failure_step?(%{"if" => guard, "run" => run} = step, needs) do
     conditions =
       guard |> String.replace(["${{", "}}"], "") |> String.split("||") |> Enum.map(&String.trim/1)
 
-    Enum.sort(conditions) == [
-      "needs.ci.result != 'success'",
-      "needs.standard.result != 'success'"
-    ] and
+    expected = Enum.map(needs, &"needs.#{&1}.result != 'success'")
+
+    Enum.sort(conditions) == Enum.sort(expected) and
       String.trim(run) == "exit 1" and step["continue-on-error"] in [false, nil]
   end
 
-  defp failure_step?(_), do: false
+  defp failure_step?(_, _), do: false
 
   defp standard_steps(ci) do
     Enum.filter(ci["jobs"]["standard"]["steps"] || [], fn step ->

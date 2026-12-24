@@ -149,7 +149,9 @@ defmodule Plumbline.Plugins.Mix.Test do
      evidence: %{"coverage" => Map.put(info, :source, "mix test --cover")}}
   end
 
-  defp invocation(cover?, checks) do
+  @doc false
+  @spec selection_args([Plumbline.Check.t()]) :: [String.t()]
+  def selection_args(checks) do
     extra =
       for %{metadata: %{selection: %{files: files}}} <- checks,
           file <- files,
@@ -165,7 +167,11 @@ defmodule Plumbline.Plugins.Mix.Test do
           uniq: true,
           do: tag
 
-    args = Enum.flat_map(tags, &["--include", &1]) ++ paths
+    Enum.flat_map(tags, &["--include", &1]) ++ paths
+  end
+
+  defp invocation(cover?, checks) do
+    args = Enum.find_value(checks, & &1.metadata[:test_args]) || selection_args(checks)
     forward = if args == [], do: [], else: ["--" | args]
 
     if cover?,

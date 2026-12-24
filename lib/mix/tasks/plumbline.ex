@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Plumbline do
 
   alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation}
 
-  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--compact] [--github OWNER/REPO] [--help | -h]"
+  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--compact] [--no-progress] [--github OWNER/REPO] [--help | -h]"
   @shortdoc "Assess the current Mix project"
   @moduledoc """
   #{@usage}
@@ -14,6 +14,7 @@ defmodule Mix.Tasks.Plumbline do
     --only      Verify one configured check or plugin and its prerequisites.
     --agent     Print one JSON report with checks, evidence and gaps.
     --compact   Print JSON with the summary and gaps. Omit the full checks array.
+    --no-progress  Suppress progress and timing on stderr.
     --github    Also read repository settings and default branch protection with gh.
     --help, -h  Show this help without running checks.
 
@@ -29,6 +30,7 @@ defmodule Mix.Tasks.Plumbline do
       help: :boolean,
       agent: :boolean,
       compact: :boolean,
+      progress: :boolean,
       github: :string,
       only: [:string, :keep]
     ]
@@ -50,6 +52,7 @@ defmodule Mix.Tasks.Plumbline do
   end
 
   defp execute(mode, opts) do
+    opts = Keyword.put_new(opts, :progress, true)
     passed? = report(&System.cmd/3, [mode: mode] ++ opts)
     if mode == :assess and not passed?, do: exit({:shutdown, 1})
   end
@@ -87,8 +90,28 @@ defmodule Mix.Tasks.Plumbline do
         Map.put(gap, "required", Map.fetch!(required, gap["id"]))
       end
 
-    report |> Map.delete("checks") |> Map.put("gaps", gaps)
+    report
+    |> Map.delete("checks")
+    |> Map.put("gaps", gaps)
   end
+
+  defp breakdown(checks) do
+    groups = Enum.group_by(checks, &category/1)
+
+    for key <- [:required, :goals, :reviews], into: %{} do
+      rows = Map.get(groups, key, [])
+      counts = Enum.frequencies_by(rows, & &1.status)
+      {key, Map.merge(%{total: length(rows), met: 0, drift: 0, unknown: 0}, counts)}
+    end
+  end
+
+  defp category(%{required: true}), do: :required
+
+  defp category(%{fact: "llm." <> fact}) do
+    if String.ends_with?(fact, ".findings"), do: :reviews, else: :goals
+  end
+
+  defp category(_), do: :goals
 
   defp load_standard!(github) do
     Config.load!(".plumbline.exs", github)
@@ -126,6 +149,12 @@ defmodule Mix.Tasks.Plumbline do
       end
 
     Mix.shell().info("#{id} · #{step}#{detail}#{check}")
+
+    for other <- gap["related"] || [] do
+      Mix.shell().info(
+        "  Related #{other["fact"]} · #{other["finding_id"]} · #{other["finding_status"]} · #{inspect(other["claim"])}"
+      )
+    end
   end
 
   defp review_detail(%{"confirmation" => text}) when is_binary(text) and text != "",
@@ -135,17 +164,27 @@ defmodule Mix.Tasks.Plumbline do
 
   defp assess(project, standard, command, opts) do
     sources = Keyword.take(opts, [:github, :reader, :http_reader])
-    assessment = Project.assess([standard: standard, command: command, env: Mix.env()] ++ sources)
+    progress = if opts[:progress], do: &progress/2
+
+    assessment =
+      Project.assess(
+        [standard: standard, command: command, env: Mix.env(), progress: progress] ++ sources
+      )
+
     checks = Enum.map(assessment.results, &result(&1, assessment.errors))
 
     %{
       "project" => project,
       "passed" => Assessment.passed?(assessment),
       "summary" => %{passed: Enum.count(checks, &(&1.status == :met)), total: length(checks)},
+      "breakdown" => breakdown(checks),
       "checks" => checks,
       "gaps" => Recommendation.gaps(assessment, standard, opts[:github])
     }
   end
+
+  defp progress(id, :start), do: IO.puts(:stderr, "Running #{id}")
+  defp progress(id, ms), do: IO.puts(:stderr, "Finished #{id} in #{ms} ms")
 
   defp result(%{blocked_by: _} = row, _errors), do: row
 

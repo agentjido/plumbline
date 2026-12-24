@@ -35,6 +35,7 @@ defmodule Plumbline.Project do
         :github,
         :reader,
         :http_reader,
+        :progress,
         command: &System.cmd/3
       ])
 
@@ -105,7 +106,11 @@ defmodule Plumbline.Project do
       state
     else
       keys = keys(provider, group, state)
-      reading = Plugin.combine([state.reading, collect(provider, keys, opts)])
+      progress = opts[:progress]
+      if progress, do: progress.(check.id, :start)
+      {us, observation} = :timer.tc(fn -> collect(provider, keys, opts) end)
+      if progress, do: progress.(check.id, div(us, 1000))
+      reading = Plugin.combine([state.reading, observation])
       %{state | reading: reading, seen: Enum.into(keys, state.seen)}
     end
   end

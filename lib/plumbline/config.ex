@@ -155,8 +155,15 @@ defmodule Plumbline.Config do
         )
 
     ids = include_required(Enum.map(selected, & &1.id), by_id, %{})
-    %{standard | checks: Enum.filter(checks, &Map.has_key?(ids, &1.id))}
+
+    focused = for check <- checks, Map.has_key?(ids, check.id), do: focus_check(check, checks)
+    %{standard | checks: focused}
   end
+
+  defp focus_check(%{fact: "coverage", metadata: %{provider: {Test, _}}} = check, checks),
+    do: put_in(check.metadata[:test_args], Test.selection_args(checks))
+
+  defp focus_check(check, _), do: check
 
   defp plugin_checks(checks, selector) do
     plugin =

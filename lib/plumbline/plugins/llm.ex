@@ -52,7 +52,7 @@ defmodule Plumbline.Plugins.LLM do
     with {:ok, raw} <- File.read(path),
          {:ok, %{"fingerprint" => hash, "trials" => rows} = report} <- JSON.decode(raw),
          nil <- report["prompt"],
-         true <- hash == Evidence.project_key(),
+         true <- hash == Evidence.eval_key(target),
          plan = Trials.plan(Trials.prompts(target)),
          true <- valid?(rows, plan, target.scenarios) do
       summaries = summaries(target, rows)

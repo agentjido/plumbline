@@ -401,6 +401,100 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     end)
   end
 
+  test "one batch runs three sessions and replay never calls the provider", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!(".plumbline.exs", "[:jido_llm]")
+      before = climb(["--compact"])
+
+      assert before["breakdown"]["reviews"] == %{
+               "total" => 11,
+               "unknown" => 11,
+               "met" => 0,
+               "drift" => 0
+             }
+
+      assert before["breakdown"]["goals"]["total"] == 0
+
+      invoke = fn "amp-default", text ->
+        [group | _] = String.split(text, "\n")
+        send(self(), {:review, group})
+        names = Map.fetch!(Map.new(JidoLLM.groups()), group)
+        reviews = Map.new(names, &{&1, answer([])})
+        {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
+      end
+
+      result = Llm.review_all([provider: "amp"], invoke)
+      for {name, _} <- JidoLLM.groups(), do: assert_received({:review, ^name})
+      refute_received {:review, _}
+      assert length(result.groups) == 3
+      assert Enum.map(result.groups, &map_size(&1.reviews)) == [4, 4, 3]
+      assert length(agent(["--all", "--replay", result.directory])["groups"]) == 3
+      assert climb(["--compact"])["breakdown"]["reviews"]["met"] == 11
+      assert_raise Mix.Error, fn -> Llm.run(~w(--all)) end
+      assert_raise Mix.Error, fn -> Llm.run(~w(--all --provider fake)) end
+      assert_raise Mix.Error, fn -> Llm.run(~w(--all --replay missing --provider amp)) end
+
+      assert_raise Mix.Error, fn ->
+        Llm.run(["--all", "--live", result.directory, "--provider", "amp"])
+      end
+    end)
+  end
+
+  test "a failed batch member becomes unknown without losing the other groups", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!(".plumbline.exs", "[:jido_llm]")
+      reviews = Map.new(JidoLLM.questions(), fn {name, _} -> {name, answer([])} end)
+      collect("jido_design", %{"reviews" => reviews})
+      agent(~w(jido_design --replay saved))
+
+      result =
+        Llm.review_all([provider: "amp"], fn "amp-default", prompt ->
+          if String.starts_with?(prompt, "jido_design") do
+            {"", 1}
+          else
+            {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
+          end
+        end)
+
+      assert [%{reviews: _}, %{error: true}, %{reviews: _}] = result.groups
+      assert [%{"review" => "jido_design"}] = climb()["gaps"]
+
+      assert capture_io(fn ->
+               assert catch_exit(Llm.run(["--all", "--replay", result.directory])) ==
+                        {:shutdown, 1}
+             end) =~ "Incomplete review"
+
+      assert climb(["--compact"])["breakdown"]["reviews"]["unknown"] == 4
+    end)
+  end
+
+  test "related API claims share a recommendation but retain their evidence", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!(".plumbline.exs", ~S([llm: [targets: ["jido_docs", "jido_accuracy"]]]))
+
+      a = %{
+        finding("README.md", "Public example")
+        | "claim" => "Check Sample.get/1 in the example"
+      }
+
+      b = %{a | "claim" => "Sample.get/1 returns a tuple"}
+
+      for {name, item} <- [{"jido_docs", a}, {"jido_accuracy", b}] do
+        collect(name, answer([item]), name)
+        agent([name, "--replay", name])
+      end
+
+      assert [gap] = climb()["gaps"]
+      assert [related] = gap["related"]
+      assert related["claim"] == b["claim"]
+      assert related["finding_id"] != gap["finding_id"]
+      assert capture_io(fn -> Climb.run([]) end) =~ related["finding_id"]
+      assert [^gap] = climb(~w(--limit 1))["gaps"]
+      agent(["jido_docs", "--dismiss", gap["finding_id"], "--reason", "The example passes"])
+      assert hd(climb()["gaps"])["finding_id"] == related["finding_id"]
+    end)
+  end
+
   test "three grouped inputs supply eleven independent goals and one request per missing group",
        %{tmp_dir: dir} do
     project(dir, fn ->
@@ -437,6 +531,21 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       File.write!("usage-rules.md", "New constraints")
       assert [%{"review" => "jido_consumer"}, %{"review" => "jido_correctness"}] = climb()["gaps"]
       assert_raise Mix.Error, ~r/stale/, fn -> agent(~w(jido_consumer --replay jido_consumer)) end
+      statuses = Map.new(climb()["checks"], &{&1["fact"], &1["status"]})
+      assert statuses["llm.jido_unused.findings"] == "met"
+      assert statuses["llm.jido_test_quality.findings"] == "unknown"
+    end)
+  end
+
+  test "a member remains bound to a cited file from another question", %{tmp_dir: dir} do
+    project(dir, fn ->
+      File.write!(".plumbline.exs", ~S([llm: [targets: ["jido_unused"]]]))
+      item = finding("README.md", "Public example")
+      collect("jido_correctness", %{"reviews" => %{"jido_unused" => answer([item])}})
+      agent(~w(jido_correctness --replay saved))
+      assert [%{"status" => "drift"}] = climb()["checks"]
+      File.write!("README.md", "Public example\nNew content")
+      assert [%{"status" => "unknown"}] = climb()["checks"]
     end)
   end
 
@@ -471,6 +580,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       refute result["jido_docs"]["complete"]
       assert Enum.map(climb()["checks"], & &1["status"]) == ~w(unknown drift unknown unknown)
       assert [^lead] = climb(~w(--limit 1))["gaps"]
+      assert [%{"fact" => "llm.jido_discoverability.findings"}] = lead["related"]
 
       [other] = result["jido_discoverability"]["findings"]
 
@@ -600,5 +710,5 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
   defp agent(args), do: capture_io(fn -> Llm.run(["--agent" | args]) end) |> JSON.decode!()
 
   defp climb(args \\ []),
-    do: capture_io(fn -> Climb.run(["--agent" | args]) end) |> JSON.decode!()
+    do: capture_io(fn -> Climb.run(["--no-progress", "--agent" | args]) end) |> JSON.decode!()
 end
