@@ -55,4 +55,12 @@ mix plumbline.llm --list | grep jido_consumer
 jq -es '
   map(.checks[] | select(.fact == "coverage").actual) |
   length == 2 and .[0] == .[1] and .[0] > 0
-' full.json focused.json
+' full.json focused.json || {
+  # Show what precedes the JSON when a report fails to parse.
+  for report in full.json focused.json; do
+    echo "--- $report"
+    head -c 600 "$report"
+    echo
+  done
+  exit 1
+}
