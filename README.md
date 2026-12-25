@@ -158,7 +158,9 @@ missing evidence before changing the implementation.
 
 [CI](guides/ci-and-locks.md) uses the exit status of `mix plumbline`.
 A pass returns 0. An unmet requirement or missing required evidence
-returns 1. Goals are advisory. A completed climb returns 0 in either case.
+returns 1. Goals are advisory. A lesson the project
+[skips on this platform](guides/getting-started.md#share-test-evidence)
+reports as skipped and does not fail the run. A completed climb returns 0 in either case.
 Use `--help` or `-h` with each command for all options.
 
 ### Evidence and stale results

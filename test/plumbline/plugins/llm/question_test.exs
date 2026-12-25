@@ -471,7 +471,8 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
                "total" => 11,
                "unknown" => 10,
                "drift" => 1,
-               "met" => 0
+               "met" => 0,
+               "skipped" => 0
              }
 
       assert [gap] = report["gaps"]
@@ -500,7 +501,8 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
                "total" => 11,
                "unknown" => 11,
                "met" => 0,
-               "drift" => 0
+               "drift" => 0,
+               "skipped" => 0
              }
 
       assert before["breakdown"]["goals"]["total"] == 0

@@ -102,7 +102,7 @@ defmodule Mix.Tasks.Plumbline do
     for key <- [:required, :goals, :reviews], into: %{} do
       rows = Map.get(groups, key, [])
       counts = Enum.frequencies_by(rows, & &1.status)
-      {key, Map.merge(%{total: length(rows), met: 0, drift: 0, unknown: 0}, counts)}
+      {key, Map.merge(%{total: length(rows), met: 0, drift: 0, unknown: 0, skipped: 0}, counts)}
     end
   end
 
@@ -187,7 +187,11 @@ defmodule Mix.Tasks.Plumbline do
     %{
       "project" => project,
       "passed" => Assessment.passed?(assessment),
-      "summary" => %{passed: Enum.count(checks, &(&1.status == :met)), total: length(checks)},
+      "summary" => %{
+        passed: Enum.count(checks, &(&1.status == :met)),
+        skipped: Enum.count(checks, &(&1.status == :skipped)),
+        total: length(checks)
+      },
       "breakdown" => breakdown(checks),
       "checks" => checks,
       "gaps" => Recommendation.gaps(assessment, standard, opts[:github])
@@ -217,6 +221,10 @@ defmodule Mix.Tasks.Plumbline do
     do: " #{percent(value)} (minimum #{min}%)"
 
   defp detail(%{blocked_by: ids}), do: " (blocked by #{Enum.join(ids, ", ")})"
+
+  defp detail(%{status: :skipped, skip: skip}),
+    do: " (skipped on #{skip[:platform] || "this platform"}: #{skip.reason})"
+
   defp detail(%{status: :met}), do: ""
   defp detail(%{status: :unknown}), do: " (unknown)"
   defp detail(%{exit_code: code}), do: " (exit #{code})"
@@ -229,7 +237,7 @@ defmodule Mix.Tasks.Plumbline do
 
       label = if check.required, do: label, else: "goal · #{label}"
 
-      mark = %{met: "✓", drift: "✗", unknown: "?"}[check.status]
+      mark = %{met: "✓", drift: "✗", unknown: "?", skipped: "-"}[check.status]
       Mix.shell().info("  #{mark} #{label}#{detail(check)}")
       if check.status != :met and check[:output], do: Mix.shell().info(check.output)
     end
@@ -244,6 +252,9 @@ defmodule Mix.Tasks.Plumbline do
 
     verdict = if report["passed"], do: "PASS", else: "FAIL"
     summary = report["summary"]
-    Mix.shell().info("#{verdict} · #{summary.passed}/#{summary.total} checks")
+    Mix.shell().info("#{verdict} · #{summary.passed}/#{summary.total} checks#{skipped(summary)}")
   end
+
+  defp skipped(%{skipped: 0}), do: ""
+  defp skipped(%{skipped: n}), do: " · #{n} skipped"
 end
