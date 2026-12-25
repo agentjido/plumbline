@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Prepare a release PR or publish its merged version
+        description: Prepare a release PR, or publish its merged version and finish it after Hex approval
         type: choice
         options: [prepare, publish]
         default: prepare
@@ -136,26 +136,26 @@ jobs:
           set -euo pipefail
           test "$HAS_HEX_KEY" = true
           bash .github/scripts/verify-release.sh
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hex.pm/api/packages/plumbline/releases/${TAG_NAME#v}")
-          test "$code" = 404
           if ! git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST \
               -f ref="refs/tags/$TAG_NAME" -f sha="$GITHUB_SHA"
           fi
-      - name: Publish to Hex
-        env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
-        run: |
-          test -n "$HEX_API_KEY"
-          mix hex.publish --yes
-      - name: Confirm the version is public on Hex
-        run: mix hex.info plumbline "${TAG_NAME#v}"
-      - name: Create the GitHub release
+      # A rerun after Hex approval skips the upload and only completes the release.
+      - name: Publish to Hex once, then verify it and create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
         run: |
-          args=(--verify-tag --generate-notes)
-          if [[ "$TAG_NAME" == *-* ]]; then
-            args+=(--prerelease)
+          set -euo pipefail
+          test -n "$HEX_API_KEY"
+          action=$(bash .github/scripts/hex-release.sh plan)
+          if [ "$action" = upload ]; then
+            log="$RUNNER_TEMP/hex-publish.log"
+            status=0
+            {
+              mix hex.publish --yes
+            } >"$log" 2>&1 || status=$?
+            cat "$log"
+            bash .github/scripts/hex-release.sh record "$log" "$status"
           fi
-          gh release create "$TAG_NAME" "${args[@]}"
+          bash .github/scripts/hex-release.sh complete
