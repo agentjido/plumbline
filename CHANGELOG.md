@@ -2,6 +2,27 @@
 
 <!-- changelog -->
 
+## [v1.0.0-rc.3](https://github.com/agentjido/plumbline/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-25)
+
+
+
+
+### Features:
+
+* examples: skip a numbered lesson on platforms that cannot run it by Amp
+
+### Bug Fixes:
+
+* release: finish a staged Hex release on a later run without uploading again by Amp
+
+* record decisions on stale reviews, review load-crashing mutants, and move checks under test/plumbline by Amp
+
+* test: accept excluded parameterized variants with equal identities by Amp
+
+* package_rules: leave module groups unknown at an umbrella root by Amp
+
+* llm: read Harness 3 process Signals in the review runner by Amp
+
 ## [v1.0.0-rc.2](https://github.com/agentjido/plumbline/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-12-24)
 
 

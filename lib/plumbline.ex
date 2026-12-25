@@ -11,21 +11,32 @@ defmodule Plumbline do
   Supply string keys and scalar values or samples with an `:actual`, optional
   `:previous` and `:confidence`. Use `:errors` and `:evidence` maps keyed by
   fact. For expiring evidence or dated exceptions, pass a DateTime as `:at`.
+
+  Pass `:skips` keyed by check ID with a map holding a nonblank `:reason` to
+  report checks that do not apply here. A skipped check is never met, does
+  not fail the assessment and does not satisfy checks that require it.
   """
   @spec assess(Standard.t(), map(), keyword()) :: Assessment.t()
   def assess(standard, facts, opts \\ [])
 
   def assess(%Standard{id: id, checks: checks}, facts, opts)
       when is_binary(id) and is_non_struct_map(facts) do
-    opts = Keyword.validate!(opts, at: nil, errors: %{}, evidence: %{}, exceptions: %{})
+    opts =
+      Keyword.validate!(opts, at: nil, errors: %{}, evidence: %{}, exceptions: %{}, skips: %{})
+
     errors = opts[:errors]
     evidence = opts[:evidence]
     exceptions = exceptions!(opts[:exceptions], checks, opts[:at])
+    skips = skips!(opts[:skips], checks)
     validate_sources!(checks, errors, evidence)
 
     {results, _} =
       Enum.map_reduce(checks, %{}, fn check, met ->
-        row = Result.evaluate(check, {facts, opts}, met)
+        row =
+          if skip = skips[check.id],
+            do: Result.skip(check, skip),
+            else: Result.evaluate(check, {facts, opts}, met)
+
         met = if row.status == :met, do: Map.put(met, check.id, true), else: met
         {Assessment.annotate(row, exceptions[check.id]), met}
       end)
@@ -44,6 +55,20 @@ defmodule Plumbline do
   end
 
   defp validate_sources!(_, _, _), do: raise(ArgumentError, "expected fact-keyed maps")
+
+  defp skips!(skips, checks) when is_non_struct_map(skips) do
+    ids = MapSet.new(checks, & &1.id)
+
+    for {id, skip} <- skips do
+      unless MapSet.member?(ids, id) and match?(%{reason: reason} when is_binary(reason), skip) and
+               String.trim(skip.reason) != "",
+             do: raise(ArgumentError, "expected skips keyed by check ID with a reason")
+    end
+
+    skips
+  end
+
+  defp skips!(_, _), do: raise(ArgumentError, "expected skips keyed by check ID")
 
   defp exceptions!(exceptions, _, _) when exceptions == %{}, do: %{}
 

@@ -68,8 +68,11 @@ defmodule Plumbline.Project do
         end
       end
 
-    {facts, sources} = readings(standard.checks, selected, opts)
-    Plumbline.assess(standard, facts, sources)
+    # Never read a check that the project skips on this platform.
+    {skipped, checks} = Enum.split_with(standard.checks, & &1.metadata[:skip])
+    {facts, sources} = readings(checks, selected, opts)
+    skips = Map.new(skipped, &{&1.id, &1.metadata.skip})
+    Plumbline.assess(standard, facts, [skips: skips] ++ sources)
   end
 
   defp readings(checks, selected, opts) do

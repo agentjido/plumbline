@@ -90,7 +90,7 @@ defmodule Mix.Tasks.PlumblineTest do
     report = JSON.decode!(output)
     assert report["project"] == "plumbline"
     assert report["passed"] == false
-    assert report["summary"] == %{"passed" => 7, "total" => 8}
+    assert report["summary"] == %{"passed" => 7, "skipped" => 0, "total" => 8}
     assert [compile, format, test, _, _, coverage, changed, missing] = report["checks"]
     assert test["command"] == ["mix" | @coverage]
     assert test["source"] == "mix test --cover"
@@ -392,13 +392,14 @@ defmodule Mix.Tasks.PlumblineTest do
     refute Map.has_key?(data, "checks")
     refute compact =~ "full diagnostic"
     assert [%{"required" => true, "prompt" => _, "verify" => _} = gap] = data["gaps"]
-    assert data["summary"] == %{"passed" => 0, "total" => 2}
+    assert data["summary"] == %{"passed" => 0, "skipped" => 0, "total" => 2}
 
     assert data["breakdown"]["required"] == %{
              "total" => 2,
              "met" => 0,
              "drift" => 2,
-             "unknown" => 0
+             "unknown" => 0,
+             "skipped" => 0
            }
 
     assert data["breakdown"]["goals"]["total"] == 0
@@ -454,6 +455,77 @@ defmodule Mix.Tasks.PlumblineTest do
       assert length(String.split(output, "test/api_test.exs:3")) == 2
       assert output =~ "FAIL"
       assert capture_io(fn -> Task.Climb.run(["--limit", "1"]) end) =~ "test/api_test.exs:3"
+    end)
+  end
+
+  test "a lesson skipped on this platform shows its reason, passes and never runs", %{
+    tmp_dir: dir
+  } do
+    File.cd!(dir, fn ->
+      cart = "examples/01_intro/01_01_cart/cart_test.exs"
+      device = "examples/01_intro/01_02_device/device_test.exs"
+
+      for path <- [cart, device] do
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, "")
+      end
+
+      here = if match?({:unix, :darwin}, :os.type()), do: :macos, else: :linux
+      other = if here == :linux, do: :macos, else: :linux
+      passing = %{TestHelper.row(:passed) | file: cart}
+
+      command = fn "mix", ["test" | args], _ ->
+        send(self(), {:args, args})
+        {TestHelper.encode([passing]), 0}
+      end
+
+      skip = fn platforms, reason ->
+        lesson = %{"examples/01_intro/01_02_device" => [on: platforms, reason: reason]}
+        File.write!(".plumbline.exs", inspect([:test, {:examples, skip: lesson}]))
+      end
+
+      skip.([:windows, here], "Needs a device")
+      human = capture_io(fn -> assert Task.report(command) end)
+      assert human =~ "  - examples.lesson_01_02_device (skipped on #{here}: Needs a device)"
+      assert human =~ "PASS · 2/3 checks · 1 skipped"
+      assert_received {:args, args}
+      assert cart in args
+      refute device in args
+
+      report = capture_io(fn -> Task.report(command, agent: true) end) |> JSON.decode!()
+      assert_received {:args, _}
+      assert %{"passed" => true, "gaps" => [], "summary" => summary} = report
+      assert summary == %{"passed" => 2, "skipped" => 1, "total" => 3}
+      assert %{"skipped" => 1, "met" => 2} = report["breakdown"]["required"]
+
+      assert %{"status" => "skipped", "skip" => %{"reason" => "Needs a device"}} =
+               List.last(report["checks"])
+
+      # On another platform the lesson stays a requirement and runs.
+      skip.([other], "Needs a device")
+      report = capture_io(fn -> refute Task.report(command, agent: true) end) |> JSON.decode!()
+      assert_received {:args, args}
+      assert device in args
+      assert [%{"id" => "project.examples.lesson_01_02_device"}] = report["gaps"]
+      assert %{"status" => "drift"} = List.last(report["checks"])
+
+      for {platforms, reason, message} <- [
+            {[here], " ", ~r/give a :reason/},
+            {[], "Needs a device", ~r/:on a list/},
+            {[:solaris], "Needs a device", ~r/:on a list/}
+          ] do
+        skip.(platforms, reason)
+        assert_raise Mix.Error, message, fn -> Task.report(command) end
+      end
+
+      File.write!(
+        ".plumbline.exs",
+        ~S([:test, {:examples, skip: %{"examples/01_intro/01_03_gone" => [on: [:linux], reason: "Gone"]}}])
+      )
+
+      assert_raise Mix.Error, ~r/01_03_gone. It is not a numbered lesson/, fn ->
+        Task.report(command)
+      end
     end)
   end
 

@@ -7,7 +7,7 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 Add the release candidate to `deps/0` in `mix.exs`.
 
 ```elixir
-{:plumbline, "1.0.0-rc.2", only: [:dev, :test], runtime: false}
+{:plumbline, "1.0.0-rc.3", only: [:dev, :test], runtime: false}
 ```
 
 RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
@@ -423,6 +423,31 @@ Select `:examples` to require passing ExUnit cases for each numbered
 lesson under `examples/01_topic/01_01_lesson/` and its matching path in
 `test/examples/`. Each lesson needs at least one test. Each discovered
 `*_test.exs` file needs a result. Use `:package_rules` for layout alone.
+
+A lesson that needs hardware or an operating system your CI lacks can opt
+out by platform. Name its directory, the platforms where it cannot run and
+the reason. Declare `:examples` after `:jido` or `:test`:
+
+```elixir
+[
+  :jido,
+  {:examples,
+   skip: %{
+     "examples/04_sandboxes/04_07_run_on_apple_container" => [
+       on: [:linux, :windows],
+       reason: "Needs macOS on Apple silicon with the container CLI"
+     ]
+   }}
+]
+```
+
+Platforms are `:linux`, `:macos` and `:windows`. On a listed platform,
+Plumbline does not run that lesson's tests under `examples/`. The report
+shows the lesson as skipped with its reason. It never counts as met and
+never appears as a gap, and it does not fail the assessment. On other
+platforms the lesson remains a requirement. Plumbline rejects a skip for a
+directory that is not a numbered lesson, so remove the entry when you
+remove the lesson.
 
 The Credo checks report the finding count in `actual`, the process result
 in `exit_code`, and individual locations and counts by rule in

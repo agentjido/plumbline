@@ -8,8 +8,18 @@ defmodule Plumbline.Result do
 
   @doc "Assess one check from its reading or explain why it was skipped."
   @spec evaluate(Check.t(), {map(), keyword()}, map()) :: map()
-  def evaluate(check, reading, met) do
-    outcome(check, reading, blocked_by(check, met))
+  def evaluate(check, reading, met),
+    do: row(check, outcome(check, reading, blocked_by(check, met)))
+
+  @doc "Report a check that does not apply here, with the reason the project declared."
+  @spec skip(Check.t(), map()) :: map()
+  def skip(check, skip) do
+    skipped = %{status: :skipped, reason: :skipped, action: :none, skip: skip, evidence: %{}}
+    row(check, Map.merge(Measurement.evaluate(nil, check.rule), skipped))
+  end
+
+  defp row(check, outcome) do
+    outcome
     |> Map.merge(%{
       id: check.id,
       fact: check.fact,
