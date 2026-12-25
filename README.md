@@ -29,7 +29,7 @@ with `Plumbline.assess/3` without running Mix.
 Add the release candidate to `deps/0` in `mix.exs`.
 
 ```elixir
-{:plumbline, "1.0.0-rc.2", only: [:dev, :test], runtime: false}
+{:plumbline, "1.0.0-rc.3", only: [:dev, :test], runtime: false}
 ```
 
 RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
