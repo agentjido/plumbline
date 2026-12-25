@@ -152,6 +152,8 @@ defmodule Plumbline.Plugins.Mix.Test do
   @doc false
   @spec selection_args([Plumbline.Check.t()]) :: [String.t()]
   def selection_args(checks) do
+    checks = Enum.reject(checks, & &1.metadata[:skip])
+
     extra =
       for %{metadata: %{selection: %{files: files}}} <- checks,
           file <- files,
