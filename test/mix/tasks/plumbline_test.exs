@@ -30,6 +30,16 @@ defmodule Mix.Tasks.PlumblineTest do
     Task.report(command, Keyword.put(opts, :standard, standard))
   end
 
+  test "a Latin-1 terminal still receives UTF-8 output" do
+    output =
+      capture_io(:stdio, [encoding: :latin1], fn ->
+        Task.run(["--help"])
+        IO.puts("✓ ·")
+      end)
+
+    assert output =~ "✓ ·"
+  end
+
   test "both help flags show usage without running checks" do
     help = capture_io(fn -> Task.run(["--help"]) end)
     assert capture_io(fn -> Task.run(["-h"]) end) == help

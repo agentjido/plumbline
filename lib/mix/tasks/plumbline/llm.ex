@@ -1,5 +1,6 @@
 defmodule Mix.Tasks.Plumbline.Llm do
   use Mix.Task
+  alias Mix.Tasks.Plumbline, as: CLI
   alias Plumbline.Evidence
   alias Plumbline.Plugins.LLM.{Analysis, Question, Score, Trials}
   alias Plumbline.Standards.JidoLLM
@@ -54,6 +55,8 @@ defmodule Mix.Tasks.Plumbline.Llm do
 
   @impl true
   def run(args) do
+    CLI.utf8_output()
+
     case OptionParser.parse(args, strict: @switches, aliases: [h: :help]) do
       {[help: true], [], []} ->
         Mix.shell().info(@moduledoc)

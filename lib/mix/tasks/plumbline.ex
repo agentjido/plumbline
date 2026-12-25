@@ -26,6 +26,8 @@ defmodule Mix.Tasks.Plumbline do
 
   @doc false
   def run(args, mode, help) do
+    utf8_output()
+
     switches = [
       help: :boolean,
       agent: :boolean,
@@ -51,6 +53,13 @@ defmodule Mix.Tasks.Plumbline do
       _ ->
         Mix.raise(hd(String.split(help, "\n")))
     end
+  end
+
+  # A C or POSIX locale makes the VM write Latin-1, which corrupts marks and JSON.
+  @doc false
+  def utf8_output do
+    for device <- [:standard_io, :standard_error], do: :io.setopts(device, encoding: :unicode)
+    :ok
   end
 
   defp execute(mode, opts) do

@@ -1,5 +1,6 @@
 defmodule Mix.Tasks.Plumbline.Mutate do
   use Mix.Task
+  alias Mix.Tasks.Plumbline, as: CLI
   alias Plumbline.Plugins.Mutation.{Job, Target}
 
   @shortdoc "Test single-expression mutations for a named target"
@@ -41,6 +42,7 @@ defmodule Mix.Tasks.Plumbline.Mutate do
 
   @impl true
   def run(args) do
+    CLI.utf8_output()
     {opts, targets, invalid} = OptionParser.parse(args, strict: @switches, aliases: [h: :help])
 
     case {opts[:help], targets, invalid} do
