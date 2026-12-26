@@ -46,18 +46,26 @@ echo '[:test, Plumbline.Plugins.Mix.Test.coverage(1), test_suite: [integration: 
 mix deps.get
 mix compile --warnings-as-errors
 MIX_ENV=test mix compile --warnings-as-errors
-mix plumbline --agent >full.json || { cat full.json; exit 1; }
-mix plumbline --only coverage --agent >focused.json || { cat focused.json; exit 1; }
+# Mix prints build output to stdout before the task starts whenever it
+# compiles a dependency, so the report is the last line of stdout (#47).
+# Remove the app file so this run compiles Plumbline first on every Elixir.
+rm _build/dev/lib/plumbline/ebin/plumbline.app
+mix plumbline --agent >full.out || { cat full.out; exit 1; }
+grep -qx 'Generated plumbline app' full.out
+tail -n 1 full.out >full.json
+mix plumbline --only coverage --agent >focused.out || { cat focused.out; exit 1; }
+tail -n 1 focused.out >focused.json
 mix plumbline.climb --compact --limit 1
 echo '[:jido]' > .plumbline.exs
-mix plumbline.climb --with-llm --only llm --compact | jq -e '.passed and .breakdown.reviews.unknown == 11'
+mix plumbline.climb --with-llm --only llm --compact | tail -n 1 |
+  jq -e '.passed and .breakdown.reviews.unknown == 11'
 mix plumbline.llm --list | grep jido_consumer
 jq -es '
   map(.checks[] | select(.fact == "coverage").actual) |
   length == 2 and .[0] == .[1] and .[0] > 0
 ' full.json focused.json || {
-  # Show what precedes the JSON when a report fails to parse.
-  for report in full.json focused.json; do
+  # Show the output when a report fails to parse or the coverage differs.
+  for report in full.out focused.out; do
     echo "--- $report"
     head -c 600 "$report"
     echo
