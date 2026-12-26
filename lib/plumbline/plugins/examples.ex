@@ -53,7 +53,10 @@ defmodule Plumbline.Plugins.Examples do
     end
   end
 
-  defp skip(check, %{on: platforms, reason: reason}, platform) do
+  # Record the declaration on every platform so a ratchet can compare it.
+  defp skip(check, %{on: platforms, reason: reason} = declared, platform) do
+    check = put_in(check.metadata[:exemption], declared)
+
     if platform in platforms,
       do: put_in(check.metadata[:skip], %{reason: reason, platform: platform}),
       else: check

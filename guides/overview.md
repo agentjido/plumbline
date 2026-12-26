@@ -60,7 +60,9 @@ Run `mix plumbline --only github`. All GitHub operations are read-only.
    A file replaces the application default.
 3. Move API declarations and named behavior requirements into
    [ExUnit contracts](contracts.md). The new checks do not read standard,
-   API or behavior locks. Review thresholds and contract coverage in the PR.
+   API or behavior locks. Delete `standard.lock` and run the
+   [ratchet](ci-and-locks.md#ratchet-the-standard-against-the-base-branch)
+   from the base branch instead.
 4. Replace `mix plumbline.ci` with `mix plumbline`. Remove the base-lock
    extraction and `PLUMBLINE_BASE_LOCK`. Keep `mix deps.get --check-locked`.
    Inspect the [exit status](ci-and-locks.md) and the JSON schema before

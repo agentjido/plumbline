@@ -132,6 +132,7 @@ missing evidence before changing the implementation.
 | Run the full standard locally or in CI | `mix plumbline` |
 | Get the assessment as JSON | `mix plumbline --agent` |
 | Verify a configured check and its prerequisites | `mix plumbline --only credo` |
+| Compare the standard with the base branch | `mix plumbline.ratchet --base origin/main --pr 42` |
 | List available actions | `mix plumbline.climb` |
 | Get one action and the summary as JSON | `mix plumbline.climb --compact --limit 1` |
 | Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |

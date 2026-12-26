@@ -142,6 +142,7 @@ defmodule Plumbline.Plugins.PublicAPITest do
 
     assert API.changes(Plumbline.Plugins.PublicAPI, contract) == [
              "! denied function check/0",
+             "! denied function contracts/0",
              "! denied function observe/2",
              "! denied function options!/1",
              "! denied function recommend/1"
