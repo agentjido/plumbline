@@ -1,0 +1,33 @@
+name: Release status
+
+# Read-only: reports each stage of one release and the safe next step.
+# It needs no hex environment and no HEX_API_KEY. GitHub lists draft
+# releases only to tokens with push access, so the token has
+# contents: write. The script sends only GET requests.
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Version to inspect, including the v prefix
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  status:
+    name: Report the release status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: bash .github/scripts/hex-release.sh status
