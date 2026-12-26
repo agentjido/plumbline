@@ -1,7 +1,7 @@
 ---
 title: Release Plumbline
 status: current
-last-reviewed: 2026-12-24
+last-reviewed: 2026-12-26
 ---
 
 # Release Plumbline
@@ -9,6 +9,25 @@ last-reviewed: 2026-12-24
 Start the [release workflow](../../.github/workflows/release.yml) manually
 on `main`. A push or merge does not publish a release. The default run
 checks the package and previews the version and changelog.
+
+## Check the state first
+
+Before you publish, approve or recover a release, read its status. Replace
+`vX.Y.Z` with the version. Run it locally with read access, or start the
+[status workflow](../../.github/workflows/release-status.yml). Neither
+needs the `hex` approval or `HEX_API_KEY`.
+
+```sh
+TAG_NAME=vX.Y.Z GITHUB_REPOSITORY=agentjido/plumbline bash .github/scripts/hex-release.sh status
+gh workflow run release-status.yml --ref main -f tag_name=vX.Y.Z
+```
+
+It reports the release PR and push CI, the tag, `main` against the
+release commit, the upload record, Hex, the staged and public checksums,
+HexDocs and the GitHub release. It ends with one next step from this
+runbook and who can take it. Add `--json` for a JSON report. It exits
+non-zero only when it cannot read a stage, and names that stage.
+A local run sees a draft release only with push access to the repository.
 
 ## Prepare a pull request
 
@@ -83,3 +102,11 @@ never uploads while that draft exists, and the job never moves a tag.
 - **Checksum, docs or tag mismatch:** the job stops before the GitHub
   release. Investigate before you change anything. Never replace a public
   version to make a checksum match.
+- **`main` moved after Hex approval:** the job checks that the release
+  commit is the tip of `main`, so no run can finish the release. Do not
+  run publish again. Check that the tag points to the release commit and
+  that `mix hex.build` of the tagged source gives the public Hex checksum.
+  Then publish the GitHub release by hand. If a draft exists, update it
+  with `tag_name` set to the tag, `draft` false and `prerelease` true for
+  a tag with a suffix, so exactly one release remains. v1.0.0-rc.3 was
+  finished this way.
