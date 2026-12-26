@@ -61,11 +61,19 @@ defmodule Plumbline.ReleaseWorkflowTest do
     assert [%{"draft" => true}] = releases(dir)
 
     assert {_, 0} = publish(dir)
-    assert [%{"draft" => true}] = releases(dir)
+    assert [%{"draft" => true, "tag_name" => "untagged-" <> _}] = releases(dir)
 
     approve(dir)
     assert {_, 0} = publish(dir)
-    assert [%{"draft" => false, "prerelease" => true, "name" => "v1.0.0-rc.2"}] = releases(dir)
+
+    assert [
+             %{
+               "draft" => false,
+               "prerelease" => true,
+               "name" => "v1.0.0-rc.2",
+               "tag_name" => "v1.0.0-rc.2"
+             }
+           ] = releases(dir)
 
     assert {output, 0} = publish(dir)
     assert output =~ "already exists"
@@ -112,6 +120,127 @@ defmodule Plumbline.ReleaseWorkflowTest do
       assert output =~ message
       assert [%{"draft" => true}] = releases(dir)
     end
+  end
+
+  describe "status" do
+    test "reports nothing uploaded and only reads", %{tmp_dir: dir} do
+      stub(dir, publish: {@published, 0, :public})
+      File.rm!(Path.join(dir, "tag_sha"))
+
+      assert {output, 0} = status(dir, [])
+      assert output =~ "- tag: none"
+      assert output =~ "- Hex: not public (1.0.0-rc.2)"
+      assert output =~ "Next: Run the publish operation with dry_run=false"
+      assert output =~ "Who: @mikehostetler"
+
+      calls = File.read!(Path.join(dir, "calls")) |> String.split("\n", trim: true)
+      assert Enum.all?(calls, &String.starts_with?(&1, ["gh api ", "curl "]))
+      refute Enum.any?(calls, &(&1 =~ ~r/--method|-X\b|--data|\s-[dfF]\s/))
+
+      File.write!(Path.join(dir, "main_unreadable"), "")
+      assert {output, 1} = status(dir, [])
+      assert output =~ "Cannot read the main stage for v1.0.0-rc.2."
+    end
+
+    test "reports a staged upload before approval and after expiry", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+
+      report = status!(dir)
+      assert stage(report, "upload record") == {"staged", "expires 2026-12-31T17:42:34Z"}
+
+      assert stage(report, "GitHub release") ==
+               {"draft", "tag_name untagged-1f3a9, prerelease false"}
+
+      assert report["next_step"]["action"] =~ "Approve the staged release on Hex at #{@approval}"
+      assert report["next_step"]["who"] == "@mikehostetler"
+
+      report = status!(dir, now: "2027-01-01T00:00:00Z")
+      assert stage(report, "upload record") == {"staged, expired", "expires 2026-12-31T17:42:34Z"}
+      assert report["next_step"]["action"] =~ "delete the draft release for v1.0.0-rc.2 and run"
+    end
+
+    test "reports a failed upload", %{tmp_dir: dir} do
+      stub(dir, publish: {"Publishing failed\n", 1, :none})
+      assert {_, 1} = publish(dir)
+
+      report = status!(dir)
+      assert stage(report, "upload record") == {"failed", ""}
+      assert report["next_step"]["action"] =~ "Check Hex for a staged or public version"
+      refute report["next_step"]["workflow_can_finish"]
+    end
+
+    test "says whether a run can finish once Hex is public", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      approve(dir)
+
+      report = status!(dir)
+      assert stage(report, "main") == {"on release commit", @sha}
+      assert stage(report, "staged checksum") == {"matches", @package}
+      assert stage(report, "HexDocs") == {"served", "https://plumbline.hexdocs.pm/1.0.0-rc.2/"}
+      assert report["next_step"]["action"] =~ "Run the publish operation with dry_run=false"
+      assert report["next_step"]["workflow_can_finish"]
+
+      # The rc.3 state: main moved after Hex approval.
+      moved = String.duplicate("e", 40)
+      File.write!(Path.join(dir, "main_sha"), moved)
+      report = status!(dir)
+      assert stage(report, "main") == {"moved", moved}
+      assert report["next_step"]["action"] =~ "No workflow run can finish v1.0.0-rc.2"
+      assert report["next_step"]["action"] =~ "Do not run publish again."
+      refute report["next_step"]["action"] =~ "Run the publish operation"
+      refute report["next_step"]["workflow_can_finish"]
+      assert report["next_step"]["who"] == "a maintainer with write access"
+    end
+
+    test "reports a full release", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      approve(dir)
+      assert {_, 0} = publish(dir)
+
+      report = status!(dir)
+      assert stage(report, "release PR") == {"merged", "#39 at #{@sha}"}
+      assert stage(report, "push CI") == {"success", @sha}
+      assert stage(report, "tag") == {"on release commit", @sha}
+      assert stage(report, "Hex") == {"public", "1.0.0-rc.2, checksum #{@package}"}
+
+      assert stage(report, "GitHub release") ==
+               {"published", "tag_name v1.0.0-rc.2, prerelease true"}
+
+      assert report["next_step"]["who"] == "nobody"
+      assert length(releases(dir)) == 1
+    end
+  end
+
+  defp status(dir, args, opts \\ []) do
+    now = DateTime.to_unix(elem(DateTime.from_iso8601(opts[:now] || "2026-12-25T00:00:00Z"), 1))
+
+    env = [
+      {"PATH", Path.join(dir, "bin") <> ":" <> System.get_env("PATH")},
+      {"STUB_DIR", dir},
+      {"TAG_NAME", "v1.0.0-rc.2"},
+      {"GITHUB_REPOSITORY", "agentjido/plumbline"},
+      {"GITHUB_SHA", nil},
+      {"HEX_API_KEY", nil},
+      {"GITHUB_STEP_SUMMARY", Path.join(dir, "summary")},
+      {"NOW", to_string(now)}
+    ]
+
+    File.write!(Path.join(dir, "calls"), "")
+    args = [".github/scripts/hex-release.sh", "status" | args]
+    System.cmd("bash", args, env: env, stderr_to_stdout: true)
+  end
+
+  defp status!(dir, opts \\ []) do
+    {output, 0} = status(dir, ["--json"], opts)
+    JSON.decode!(output)
+  end
+
+  defp stage(report, name) do
+    %{"state" => state, "value" => value} = Enum.find(report["stages"], &(&1["stage"] == name))
+    {state, value}
   end
 
   # Hex and the tagged build agree with each other but not with the staged upload.
@@ -177,6 +306,8 @@ defmodule Plumbline.ReleaseWorkflowTest do
     File.mkdir_p!(bin)
     File.write!(Path.join(dir, "releases.json"), "[]")
     File.write!(Path.join(dir, "tag_sha"), @sha)
+    File.write!(Path.join(dir, "release_sha"), @sha)
+    File.write!(Path.join(dir, "main_sha"), @sha)
     File.write!(Path.join(dir, "build_checksum"), @package)
     File.write!(Path.join(dir, "calls"), "")
     File.write!(Path.join(dir, "publish_output"), output)
@@ -232,11 +363,23 @@ defmodule Plumbline.ReleaseWorkflowTest do
       "POST repos/agentjido/plumbline/releases")
         jq -c --argjson o "$obj" '. + [{id: (length + 1), draft: false, prerelease: false} + $o]' "$store" >"$store.new"
         mv "$store.new" "$store"; echo '{}' | out ;;
+      # Like GitHub, an updated draft for a missing tag loses its tag_name.
       "PATCH repos/agentjido/plumbline/releases/"*)
-        jq -c --argjson id "${path##*/}" --argjson o "$obj" 'map(if .id == $id then . + $o else . end)' "$store" >"$store.new"
+        jq -c --argjson id "${path##*/}" --argjson o "$obj" '
+          map(if .id == $id then . + $o | if .draft then .tag_name = "untagged-\(.id)f3a9" else . end
+            else . end)' "$store" >"$store.new"
         mv "$store.new" "$store"; echo '{}' | out ;;
       "GET repos/agentjido/plumbline/git/ref/tags/v1.0.0-rc.2")
+        [ -f "$STUB_DIR/tag_sha" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         jq -n --arg sha "$(cat "$STUB_DIR/tag_sha")" '{object: {sha: $sha}}' | out ;;
+      "GET repos/agentjido/plumbline/pulls?state=closed&base=main&head=agentjido:release/v1.0.0-rc.2&per_page=1")
+        jq -n --arg sha "$(cat "$STUB_DIR/release_sha")" \
+          '[{number: 39, merged_at: "2026-12-25T20:00:00Z", merge_commit_sha: $sha}]' | out ;;
+      "GET repos/agentjido/plumbline/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha="*)
+        echo '{"workflow_runs":[{"status":"completed","conclusion":"success"}]}' | out ;;
+      "GET repos/agentjido/plumbline/branches/main")
+        [ ! -f "$STUB_DIR/main_unreadable" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+        jq -n --arg sha "$(cat "$STUB_DIR/main_sha")" '{commit: {sha: $sha}}' | out ;;
       *) echo "unexpected gh $method $path" >&2; exit 1 ;;
     esac
     """)
