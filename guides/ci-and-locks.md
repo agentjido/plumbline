@@ -27,12 +27,17 @@ to decide whether the job passes.
 ## Read the result
 
 `mix plumbline --agent` writes one JSON report with the same exit status.
-Compile the project before capturing stdout so Mix build messages stay
-outside the report. To preserve the report on failure, redirect stdout.
+The report is always the last line of stdout. Do not parse all of stdout
+as JSON: Mix prints build messages such as `==> plumbline` to stdout
+before the task starts whenever it compiles a dependency. Compiling
+first does not prevent this. Elixir 1.18 can regenerate a path
+dependency's `.app` on the next command. To preserve the output on
+failure, redirect stdout and read its last line.
 
 ```sh
 mix compile --warnings-as-errors
-mix plumbline --agent > plumbline.json
+mix plumbline --agent > plumbline.out
+tail -n 1 plumbline.out > plumbline.json
 ```
 
 `mix plumbline.climb --agent --limit 1` lists the first available repair
