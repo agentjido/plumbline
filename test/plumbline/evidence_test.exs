@@ -83,6 +83,13 @@ defmodule Plumbline.EvidenceTest do
       refute_received :format
       assert report(mode: :climb, fresh: true) == full
       assert_received :format
+
+      for _ <- 1..2 do
+        report(mode: :climb, only: "format")
+        assert_received :format
+      end
+
+      assert JSON.decode!(File.read!(path))["report"] == full
     end)
   end
 
@@ -125,6 +132,47 @@ defmodule Plumbline.EvidenceTest do
       refute_received :format
       report(mode: :climb, standard: Config.standard!("project", [:format]))
       assert_received :format
+    end)
+  end
+
+  test "root files, workflows and toolchain variables invalidate reuse", %{tmp_dir: dir} do
+    project(dir, fn _ ->
+      File.mkdir_p!(".github/workflows")
+      File.write!("LICENSE", "MIT")
+      report(mode: :assess)
+      assert_received :format
+
+      for file <- ~w(LICENSE .tool-versions data.json .github/workflows/release.yml) do
+        File.write!(file, "\n", [:append])
+        report(mode: :climb)
+        assert_received :format
+      end
+
+      File.rm!("LICENSE")
+      report(mode: :climb)
+      assert_received :format
+
+      path = dir <> ":" <> System.get_env("PATH", "")
+      variables = %{"PATH" => path, "LANG" => "C", "ERL_AFLAGS" => "+S 1", "INVOCATION_ID" => "1"}
+
+      for {name, value} <- variables do
+        old = System.get_env(name)
+
+        # Shells and sandboxes change some variables on every command.
+        climb = fn ->
+          report(mode: :climb)
+          if name == "INVOCATION_ID", do: refute_received(:format), else: assert_received(:format)
+        end
+
+        try do
+          System.put_env(name, value)
+          climb.()
+        after
+          if old, do: System.put_env(name, old), else: System.delete_env(name)
+        end
+
+        climb.()
+      end
     end)
   end
 
