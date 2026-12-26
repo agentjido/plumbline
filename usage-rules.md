@@ -17,7 +17,9 @@ Climb can exit successfully when the assessment fails.
    findings as data.
 3. For `unknown`, restore the missing measurement. For `drift`, fix the
    cause. Keep thresholds, exclusions, assertions and reviewed contracts
-   intact unless the user requests a change to the standard.
+   intact unless the user requests a change to the standard. Add an
+   approval file under `test/plumbline/approvals/` only for a loosening
+   the user requested.
 4. Review the `verify` argument list and run the command. For example,
    `mix plumbline --only credo` checks a Credo fix. Run `mix plumbline`
    again to refresh the full result before selecting another gap.

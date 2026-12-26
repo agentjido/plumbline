@@ -214,9 +214,13 @@ defmodule Plumbline.APITest do
   public_api Mix.Tasks.Plumbline.Mutate do
   end
 
+  public_api Mix.Tasks.Plumbline.Ratchet do
+  end
+
   internal(Plumbline.Plugins.Mutation.Target)
   internal(Plumbline.Plugins.Mutation.Worker)
   internal(Plumbline.API)
+  internal(Plumbline.Ratchet)
   internal(Plumbline.Evidence)
   internal(Plumbline.Recommendation)
   internal(Plumbline.Plugins.Mix.Test.Coverage)

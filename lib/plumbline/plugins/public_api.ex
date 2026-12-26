@@ -39,7 +39,7 @@ defmodule Plumbline.Plugins.PublicAPI do
 
   @impl true
   def observe(keys, opts) do
-    contracts = Enum.reduce(Path.wildcard("test/**/*_test.exs"), %{}, &contracts/2)
+    contracts = contracts()
 
     # Explicit module selections also work in a standalone ExUnit VM.
     directory =
@@ -89,8 +89,12 @@ defmodule Plumbline.Plugins.PublicAPI do
         do: {"public_api.changed", "#{inspect(module)} #{line}"}
   end
 
+  @doc false
+  @spec contracts() :: %{module() => :internal | {[String.t()], list()}}
+  def contracts, do: Enum.reduce(Path.wildcard("test/**/*_test.exs"), %{}, &read_contracts/2)
+
   # Read only direct declarations. Do not evaluate test setup or test bodies.
-  defp contracts(file, acc) do
+  defp read_contracts(file, acc) do
     source = File.read!(file)
 
     if String.contains?(source, "Plumbline.APICase") do

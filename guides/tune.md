@@ -15,7 +15,7 @@ for [opt-in reviews](getting-started.md#review-a-question).
 | `mix plumbline.behavior` | Select `:behavior` and run `mix plumbline --only behavior`. |
 | `mix plumbline.challenge` | Define a [target](getting-started.md#test-a-mutation) and run `mix plumbline.mutate NAME`. |
 | `mix plumbline.github` | Configure [read-only GitHub checks](github.md). Apply settings changes separately. |
-| `mix plumbline.init` and `mix plumbline.lock` | Review and commit the list in `.plumbline.exs` and the contract tests. |
+| `mix plumbline.init` and `mix plumbline.lock` | Review and commit the list in `.plumbline.exs` and the contract tests. Run [`mix plumbline.ratchet`](ci-and-locks.md#ratchet-the-standard-against-the-base-branch) from the base branch to block loosening. |
 | `mix plumbline.tune` | Use the measurements and recommendations in `mix plumbline.climb --agent`. Historical comparisons have no direct replacement. |
 
 ## Verify one change
