@@ -57,9 +57,13 @@ mix plumbline.climb --agent --limit 1
 
 `mix plumbline` always runs the checks and saves the full report, including
 failures. Climb reuses that report when the local inputs and standard match.
-Missing, unreadable or stale evidence causes a new assessment. Use
-`mix plumbline.climb --fresh` to repeat the checks after a tool or environment
-change. The limit affects only the list of repairs in the output.
+Missing, unreadable or stale evidence causes a new assessment. The inputs
+include every root file, the source and test directories, `.github`, the
+Elixir and OTP versions, `PATH`, the locale and variables that start with
+`MIX_`, `ERL_`, `ELIXIR_`, `HEX_`, `REBAR`, `ASDF_`, `MISE_`, `ELAN` or
+`LEAN`. Use `mix plumbline.climb --fresh` to repeat the checks after any
+other tool or environment change, such as a variable or data directory
+your tests read. The limit affects only the list of repairs in the output.
 
 Use `--compact` on either command for JSON without the `checks` array.
 The `breakdown` separates `required`, `goals` and `reviews`. Each reports

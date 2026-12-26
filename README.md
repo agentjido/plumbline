@@ -167,8 +167,10 @@ Use `--help` or `-h` with each command for all options.
 
 A full assessment saves its report under `Mix.Project.manifest_path()`
 in `plumbline/assessment.json`. Climb reuses a matching local report.
-If the report is missing or stale, climb runs the checks. Use `--fresh`
-after a tool or environment change.
+If the report is missing or stale, climb runs the checks. A change to any
+root file, `.github`, `PATH`, the locale or a Mix, Erlang, Elixir, Hex or
+version manager variable makes the report stale. Use `--fresh` after
+other tool or environment changes, such as a variable your tests read.
 
 Both commands accept `--only` with a configured check ID, unique suffix
 or built-in plugin name. A focused run collects fresh evidence and leaves

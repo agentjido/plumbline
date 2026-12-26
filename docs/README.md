@@ -30,6 +30,8 @@ Read the [contributor instructions](../AGENTS.md) before you change a check.
   the acceptance criteria for replacing the Covenant integration.
 - [LLMDB mutation parity](lessons/llmdb-mutation-parity.md) shows how to
   repeat the comparison of all 591 changes and their test results.
+- [Reuse of evidence for focused checks](lessons/focused-evidence-reuse.md)
+  measures prerequisite reuse and lists the inputs that invalidate climb.
 - [Write a plugin](../README.md#add-a-project-plugin) explains how to add a project
   check. See the [project license](../LICENSE) for reuse terms.
 

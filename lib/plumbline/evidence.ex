@@ -91,17 +91,28 @@ defmodule Plumbline.Evidence do
     if Enum.all?(standard.checks, &Config.local?/1) do
       context =
         {File.cwd!(), Mix.Project.config()[:app], Mix.env(), Mix.target(), System.version(),
-         System.otp_release()}
+         System.otp_release(), toolchain_env()}
 
       files = file_hashes(standard)
 
-      {7, context, standard, files}
+      {8, context, standard, files}
       |> :erlang.term_to_binary()
       |> :erlang.md5()
       |> Base.encode16()
     end
   rescue
     File.Error -> nil
+  end
+
+  # Hashing every variable would prevent reuse: some sandboxes change one per command.
+  defp toolchain_env do
+    prefixes = ~w(MIX_ ERL_ ELIXIR_ HEX_ REBAR ASDF_ MISE_ ELAN LEAN LC_)
+
+    System.get_env()
+    |> Enum.filter(fn {name, _} ->
+      name in ~w(PATH LANG) or String.starts_with?(name, prefixes)
+    end)
+    |> Enum.sort()
   end
 
   @doc "Identify local inputs shared by native test runs and assessments."
@@ -173,7 +184,7 @@ defmodule Plumbline.Evidence do
     evals = if evals == [], do: [], else: [findings() | evals]
 
     paths =
-      ~w(*.{ex,exs,md,livemd} mix.lock lean-toolchain {lib,src,config,test,features,priv,guides,docs,examples,bench,checks}/**/*)
+      ~w(* {lib,src,config,test,features,priv,guides,docs,examples,bench,checks,.github}/**/*)
       |> Enum.flat_map(&Path.wildcard(&1, match_dot: true))
 
     tests =
