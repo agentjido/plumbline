@@ -22,7 +22,15 @@ marker='<!-- plumbline-hex-release '
 
 say() { echo "$*" >&2; echo "$*" >>"$summary"; }
 fail() { echo "::error::$*" >&2; echo "**Stopped:** $*" >>"$summary"; exit 1; }
-now() { echo "${NOW:-$(date -u +%s)}"; }
+
+# Parse Hex's UTC timestamps with jq on macOS and Linux. A failed parse is
+# neither an expired approval nor permission to upload another package.
+expiry_state() {
+  jq -ner --arg expires "$1" --argjson clock "${NOW:-null}" '
+    ($expires | fromdateiso8601) as $epoch |
+    select(($epoch | todateiso8601) == $expires) |
+    if $epoch <= ($clock // now) then "expired" else "pending" end'
+}
 
 # Print the public release JSON, or nothing when Hex has no public version.
 hex_release() {
@@ -122,11 +130,12 @@ complete() {
   if [[ -z "$public" ]]; then
     case "$(field state)" in
       staged)
-        local url expires
+        local url expires expiry
         url=$(field url)
         expires=$(field expires)
-        if (($(date -u -d "$expires" +%s) <= $(now))); then
-          fail "The staged release expired at $expires. Delete the draft release for $TAG_NAME, then publish again."
+        expiry=$(expiry_state "$expires") || fail "Cannot read the staged release expiry. Check the upload record."
+        if [[ "$expiry" == expired ]]; then
+          fail "The staged release expired at $expires. Confirm on Hex that nothing is pending or public before deleting the draft for $TAG_NAME."
         fi
         {
           echo "### Hex approval needed for $TAG_NAME"
@@ -213,7 +222,7 @@ stage() {
 # runbook. Sends only GET requests and needs neither HEX_API_KEY nor approval.
 status() {
   local pr merged="" commit="" ci="" tag_sha main_sha release state="" public="" checksum="" docs="" kind
-  local next who finish=true expires=""
+  local next who="a maintainer" finish=false expires="" expiry="" upload package
 
   pr=$(read_gh "$repo/pulls?state=closed&base=main&head=${GITHUB_REPOSITORY%%/*}:release/$TAG_NAME&per_page=1") ||
     unreadable "release PR"
@@ -229,8 +238,9 @@ status() {
   tag_sha=$(read_gh "$repo/git/ref/tags/$TAG_NAME" --jq .object.sha) || unreadable tag
   commit=${commit:-$tag_sha}
   if [[ -n "$commit" ]]; then
-    ci=$(read_gh "$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$commit&per_page=1" \
-      --jq '.workflow_runs[0] | .conclusion // .status // empty') || unreadable "push CI"
+    ci=$(read_gh "$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$commit&per_page=1" |
+      jq -r --arg sha "$commit" '.workflow_runs[0] | select(.head_sha == $sha) |
+        if .status == "completed" then .conclusion else .status end // empty') || unreadable "push CI"
   fi
   stage "push CI" "${ci:-none}" "$commit"
   if [[ -z "$tag_sha" ]]; then
@@ -244,29 +254,34 @@ status() {
 
   release=$(github_release) || unreadable "GitHub release"
   [[ -z "$release" ]] || state=$(state_of "$release")
-  expires=$(field expires)
+  upload=$(field state) || unreadable "upload record"
+  expires=$(field expires) || unreadable "upload record"
+  package=$(field package) || unreadable "upload record"
+  if [[ "$upload" == staged ]]; then
+    expiry=$(expiry_state "$expires") || unreadable "upload record"
+  fi
   if [[ -z "$state" ]]; then
     stage "upload record" none ""
-  elif [[ -n "$expires" ]] && (($(date -u -d "$expires" +%s) <= $(now))); then
-    stage "upload record" "$(field state), expired" "expires $expires"
+  elif [[ "$expiry" == expired ]]; then
+    stage "upload record" "$upload, expired" "expires $expires"
   else
-    stage "upload record" "$(field state)" "${expires:+expires $expires}"
+    stage "upload record" "$upload" "${expires:+expires $expires}"
   fi
 
   public=$(hex_release) || unreadable Hex
   if [[ -n "$public" ]]; then
-    checksum=$(jq -r .checksum <<<"$public")
+    checksum=$(jq -er '.checksum | select(type == "string" and length > 0)' <<<"$public") || unreadable Hex
     stage Hex public "$version, checksum $checksum"
   else
     stage Hex "not public" "$version"
   fi
 
-  if [[ -z "$(field package)" || -z "$checksum" ]]; then
-    stage "staged checksum" "not compared" "$(field package)"
-  elif [[ "$(field package)" == "$checksum" ]]; then
+  if [[ -z "$package" || -z "$checksum" ]]; then
+    stage "staged checksum" "not compared" "$package"
+  elif [[ "$package" == "$checksum" ]]; then
     stage "staged checksum" matches "$checksum"
   else
-    stage "staged checksum" differs "$(field package)"
+    stage "staged checksum" differs "$package"
   fi
 
   if [[ -n "$public" ]]; then
@@ -289,50 +304,51 @@ status() {
     stage "GitHub release" "$kind" "$(jq -r '"tag_name \(.tag_name), prerelease \(.prerelease)"' <<<"$release")"
   fi
 
-  # The publish job runs only while the release commit is the tip of main.
-  local runnable=false
-  [[ -n "$commit" && "$main_sha" == "$commit" && (-z "$tag_sha" || "$tag_sha" == "$commit") ]] && runnable=true
+  # Check the public artifacts before reporting success. Once publication
+  # finishes, main can advance without invalidating the release.
   local publish="Run the publish operation with dry_run=false and approve the hex deployment."
-  local stuck="No workflow run can finish $TAG_NAME: publish needs the release commit ${commit:-(none)} at the tip of main and under the tag, and main is at $main_sha. Do not run publish again."
+  local stuck="No workflow run can finish $TAG_NAME. The release commit is $commit, but main is at $main_sha. Do not run publish again."
 
-  if [[ -n "$public" && "$kind" == published ]]; then
-    next="Nothing. $TAG_NAME is released on Hex, HexDocs and GitHub." who=nobody finish=false
-  elif [[ -n "$public" && "$(field package)" != "" && "$(field package)" != "$checksum" ]]; then
-    next="Investigate the checksum difference before changing anything. Never replace a public version." who="a maintainer"
-    finish=false
-  elif [[ -n "$public" && -z "$docs" ]]; then
-    next="Wait for HexDocs to serve $version, then run status again." who="a maintainer"
-  elif [[ -n "$public" && "$runnable" == true ]]; then
-    next="$publish It verifies Hex and publishes the GitHub release without uploading." who=@mikehostetler
-  elif [[ -n "$public" ]]; then
-    next="$stuck Check that $TAG_NAME points to the release commit and that its build matches checksum $checksum, then publish the GitHub release by hand with tag_name $TAG_NAME. Update the draft if one exists, so exactly one release remains."
-    who="a maintainer with write access" finish=false
-  elif [[ "$(field state)" == staged && -n "$expires" ]] && (($(date -u -d "$expires" +%s) > $(now))); then
-    next="Approve the staged release on Hex at $(field url) before $expires and compare the package SHA-256 $(field package). Then run status again."
-    who=@mikehostetler
-  elif [[ "$(field state)" == staged ]]; then
-    next="Confirm on Hex that nothing is pending or public. Then delete the draft release for $TAG_NAME"
-    if [[ "$runnable" == true ]]; then
-      next+=" and run the publish operation again to upload once more."
+  if [[ -n "$public" && -n "$package" && "$package" != "$checksum" ]]; then
+    next="Investigate the checksum difference before changing anything. Never replace a public version."
+  elif [[ -n "$tag_sha" && "$tag_sha" != "$commit" ]]; then
+    next="No workflow run can finish $TAG_NAME. Investigate the tag at $tag_sha and the release commit $commit. Do not move the tag."
+  elif [[ "$kind" == published && -z "$tag_sha" ]]; then
+    next="Investigate the missing tag for the published GitHub release $TAG_NAME."
+  elif [[ -z "$merged" ]]; then
+    if [[ -n "$public" || -n "$release" || -n "$tag_sha" ]]; then
+      next="Verify the merged release PR for $TAG_NAME before changing anything."
     else
-      next+=". $stuck Prepare a new release."
-      finish=false
+      next="Prepare the release PR and merge it after its checks pass."
     fi
-    who="a maintainer"
+  elif [[ -n "$public" && -z "$docs" ]]; then
+    next="Check why HexDocs does not serve $version, then run status again."
+  elif [[ -n "$public" && "$kind" == published ]]; then
+    next="Nothing. $TAG_NAME is released on Hex, HexDocs and GitHub." who=nobody
+  elif [[ -z "$public" && "$kind" == published ]]; then
+    next="GitHub lists $TAG_NAME but Hex has no public $version. Investigate before you publish."
+  elif [[ "$ci" != success ]]; then
+    next="Check push CI on $commit. Run status again after it passes."
+    if [[ "$main_sha" != "$commit" ]]; then next="$stuck $next"; fi
+  elif [[ "$main_sha" != "$commit" && -n "$public" ]]; then
+    next="$stuck Check that $TAG_NAME points to the release commit and that its build matches checksum $checksum, then publish the GitHub release by hand with tag_name $TAG_NAME. Update the draft if one exists, so exactly one release remains."
+    who="a maintainer with write access"
+  elif [[ "$main_sha" != "$commit" ]]; then
+    next="$stuck Check Hex for a pending upload before preparing a new release from main."
+  elif [[ -n "$public" ]]; then
+    next="$publish It verifies Hex and publishes the GitHub release without uploading." who=@mikehostetler finish=true
+  elif [[ "$expiry" == pending ]]; then
+    next="Compare the package SHA-256 $package. Approve the staged release on Hex at $(field url) before $expires. Then run status again."
+    who=@mikehostetler finish=true
+  elif [[ "$expiry" == expired ]]; then
+    next="Confirm on Hex that nothing is pending or public. Then delete the draft release for $TAG_NAME and run the publish operation again to upload once more."
+    finish=true
   elif [[ -n "$state" ]]; then
-    next="The recorded upload is $(field state). Check Hex for a staged or public version. Delete the draft release for $TAG_NAME only if Hex has neither."
-    who="a maintainer" finish=false
+    next="The recorded upload is $upload. Check Hex for a staged or public version. Delete the draft release for $TAG_NAME only if Hex has neither."
   elif [[ -n "$release" ]]; then
     next="A GitHub release for $TAG_NAME exists without an upload record, but Hex has no public $version. Investigate before you publish."
-    who="a maintainer" finish=false
-  elif [[ -z "$merged" ]]; then
-    next="Prepare the release PR and merge it after its checks pass." who="a maintainer" finish=false
-  elif [[ "$ci" != success ]]; then
-    next="Wait for push CI to pass on $commit, then run status again." who="a maintainer"
-  elif [[ "$runnable" == true ]]; then
-    next="$publish" who=@mikehostetler
   else
-    next="$stuck Prepare a new release from main." who="a maintainer" finish=false
+    next="$publish" who=@mikehostetler finish=true
   fi
 
   local report
