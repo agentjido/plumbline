@@ -327,6 +327,66 @@ the declarations that `mix.exs` returns in the current Mix environment.
 This includes optional entries and entries with an `:only` option.
 It does not inspect transitive dependencies or runtime calls.
 
+## Check isolation and compare fixed seeds
+
+Enable either option independently in `.plumbline.exs`. Both are advisory
+in this example. Plain `[:jido]` keeps its current checks.
+
+```elixir
+[
+  jido: [test_hygiene: true],
+  test_evidence: [files: ["test/cart_test.exs"], seeds: [17, 41], max_age: 3600]
+]
+```
+
+Run `mix plumbline --only plumbline_credo` to check for global writes
+in explicit async ExUnit cases, sleeps, process liveness checks and direct
+OTP starts. The three local rules replace the two overlapping LexCredo
+rules in the same pass. Review intentional delays and process tests.
+
+For isolation, register one application key first in each serial test.
+For example, put this setup before the other callbacks in the case.
+
+```elixir
+setup context do
+  Plumbline.Plugins.TestEvidence.watch(context, :shop, :currency)
+end
+```
+
+The observation runs after cleanup callbacks that you register later.
+It counts surviving direct child processes and checks whether the key
+changed. It ignores shared processes, grandchildren and ETS tables.
+Use serial, non-parameterized tests. Other writers can affect this key.
+The helper does no work outside capture except to check the formatter.
+
+```sh
+mix plumbline.capture
+mix plumbline --only test_evidence --agent
+```
+
+Only the first command starts repeat runs. It runs each seed in a separate
+test VM for the specified files. A completed failure is a valid observation.
+Keep the normal test check to catch tests that fail on every seed.
+
+- `--only test_isolation` checks cleanup records from the first seed.
+  Missing or duplicate observations give `unknown`.
+- `--only test_reliability` compares each case across all configured seeds.
+  A change from pass to fail or fail to pass gives `drift`. The seeds can
+  help you reproduce a failure. They do not establish its cause.
+
+To enable just one goal, add `only: [:reliability]` or `only: [:isolation]`
+to `test_evidence`. Reliability needs at least two distinct seeds and no
+cleanup helper. Isolation alone runs only the first seed. Defaults are
+seeds 17 and 41 and a maximum age of 3,600 seconds.
+
+Use the same Mix environment and working directory for both commands.
+The local Mix manifest stores test identities, outcomes, seeds, cleanup
+counts, a change flag, time and a project fingerprint. It omits test logs,
+tags and environment values. Missing, expired or mismatched evidence gives
+`unknown`. Select complete files without skipped, excluded or invalid cases.
+Run capture again after a source change. Keep redirected reports under
+`tmp/` to avoid a change to the project fingerprint.
+
 ## Share test evidence
 
 Coverage, `:test_suite`, `:behavior` and `:examples` require `:test`.

@@ -109,6 +109,11 @@ missing or misplaced prerequisite before it runs a command. If a prerequisite
 fails or has no usable evidence, Plumbline skips the dependent check and
 continues with independent checks.
 
+To check test hygiene, use `[jido: [test_hygiene: true]]`. This adds three
+[local rules](docs/credo.md#check-test-hygiene) to the advisory Credo pass.
+You can also [check isolation and compare fixed seeds](guides/getting-started.md#check-isolation-and-compare-fixed-seeds)
+from saved ExUnit results.
+
 ## Inspect the gaps
 
 Run `mix plumbline.climb --limit 1` for the first available action.
@@ -132,6 +137,8 @@ missing evidence before changing the implementation.
 | Run the full standard locally or in CI | `mix plumbline` |
 | Get the assessment as JSON | `mix plumbline --agent` |
 | Verify a configured check and its prerequisites | `mix plumbline --only credo` |
+| Save ExUnit results for the configured test files and seeds | `mix plumbline.capture` |
+| Assess saved isolation and reliability results | `mix plumbline --only test_evidence` |
 | Compare the standard with the base branch | `mix plumbline.ratchet --base origin/main --pr 42` |
 | List available actions | `mix plumbline.climb` |
 | Get one action and the summary as JSON | `mix plumbline.climb --compact --limit 1` |

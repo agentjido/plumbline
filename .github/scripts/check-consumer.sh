@@ -72,3 +72,45 @@ jq -es '
   done
   exit 1
 }
+
+# The sample has no optional Credo packages. Exercise both explicit opt-ins.
+cat >.plumbline.exs <<'EOF2'
+[jido: [test_hygiene: true], test_evidence: [files: ["test/probe_test.exs"]]]
+EOF2
+cat >test/probe_test.exs <<'EOF2'
+defmodule ProbeTest do
+  use ExUnit.Case, async: false
+
+  setup context do
+    Plumbline.Plugins.TestEvidence.watch(context, :sample, :probe)
+  end
+
+  setup_all do
+    shared = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(shared, :kill) end)
+    %{shared: shared}
+  end
+
+  test "shared worker and restored setting", %{shared: shared} do
+    assert is_pid(shared)
+    Application.put_env(:sample, :probe, :temporary)
+    on_exit(fn -> Application.delete_env(:sample, :probe) end)
+  end
+
+  test "direct child survives the test" do
+    spawn(fn -> Process.sleep(:infinity) end)
+  end
+
+  test "outcome changes with the seed" do
+    refute ExUnit.configuration()[:seed] == 41
+  end
+end
+EOF2
+mix plumbline --only plumbline_credo --agent | tail -n 1 |
+  jq -e '.passed and (.checks[0].evidence.rules["Plumbline.Credo.NoProcessSleepInTests"] == 2)'
+mix plumbline.capture
+mix plumbline --only test_evidence --agent | tail -n 1 |
+  jq -e '.passed and .breakdown.goals.drift == 2 and
+    (.checks | map(.actual)) == [1, 1] and
+    .checks[0].evidence.findings[0].children == 1 and
+    .checks[1].evidence.findings[0].outcomes == ["passed", "failed"]'

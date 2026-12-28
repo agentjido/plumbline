@@ -71,6 +71,8 @@ defmodule Plumbline.Credo.TestHygieneTest do
     DynamicSupervisor.start_link([])
     start_supervised!(Server)
     start_supervised(Server)
+    Supervisor.start([])
+    :other.sleep(10)
     Other.start_link([])
     """
 
@@ -127,7 +129,7 @@ defmodule Plumbline.Credo.TestHygieneTest do
 
     for issue <- rule.run(file, []) do
       assert issue.filename == path
-      assert is_binary(issue.message)
+      assert issue.message =~ ~r/^(Run this case|Wait for|Use )/
       {issue.line_no, issue.trigger}
     end
   end
