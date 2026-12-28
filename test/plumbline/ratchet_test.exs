@@ -81,10 +81,44 @@ defmodule Plumbline.RatchetTest do
 
       assert [{:loosened, "check project.coverage became a goal"}] =
                verdict(base, snap([:test, goal])).findings
+
+      assert verdict(snap([:test, goal]), base).findings == [
+               {:tightened, "check project.coverage became required"}
+             ]
     end
   end
 
   describe "recorded exceptions" do
+    test "the test snapshot and the separate coverage read agree on exclusions", %{tmp_dir: dir} do
+      File.cd!(dir, fn ->
+        File.write!("mix.exs", """
+        defmodule RatchetSnapshot.MixProject do
+          use Mix.Project
+          def project do
+            [app: :ratchet_snapshot, version: "1.0.0-rc.4",
+             test_coverage: [ignore_modules: [Generated, ~r/Proto/, Generated]]]
+          end
+        end
+        """)
+
+        File.write!(
+          ".plumbline.exs",
+          "if Mix.Project.config()[:app] == :ratchet_snapshot, do: [:jido]"
+        )
+
+        File.write!(".doctor.exs", ~s|%{ignore_modules: [Generated], ignore_paths: ["priv"]}|)
+
+        assert :ok = Ratchet.dump("snapshot.json")
+        assert :ok = Ratchet.dump_coverage("coverage.json")
+        snapshot = JSON.decode!(File.read!("snapshot.json"))
+        assert snapshot["version"] == "1.0.0-rc.4"
+        assert snapshot["checks"]["project.coverage"]["required"]
+        assert snapshot["ignores"]["doctor"] == [~s|"priv"|, "Generated"]
+        assert snapshot["ignores"]["coverage"] == ["Generated", "~r/Proto/"]
+        assert JSON.decode!(File.read!("coverage.json")) == snapshot["ignores"]["coverage"]
+      end)
+    end
+
     test "an added lesson skip fails and a removed one passes", %{tmp_dir: dir} do
       plain = lesson_standard(dir, nil)
       skipped = lesson_standard(dir, @skip)
@@ -122,6 +156,75 @@ defmodule Plumbline.RatchetTest do
     defp suite(scenarios),
       do: snap(test_suite: [m: [file: "test/m_test.exs", scenarios: scenarios]])
 
+    test "raising a suite minimum cannot mask the removal of a scenario" do
+      base = suite(%{"bounds" => 1})
+      raised = snap(test_suite: [m: [file: "test/m_test.exs", min: 2]])
+      result = verdict(base, raised)
+      refute result.passed
+
+      assert result.findings == [
+               {:tightened, "check project.test_suite.m: min 1 -> 2"},
+               {:loosened, ~s|check project.test_suite.m: scenario "bounds" removed|}
+             ]
+
+      refute verdict(raised, base).passed
+    end
+
+    test "the first scenario minimum tightens a suite and removing the last loosens it" do
+      plain = snap(test_suite: [m: [file: "test/m_test.exs"]])
+      named = suite(%{"bounds" => 1})
+
+      assert verdict(plain, named).findings == [
+               {:tightened, ~s|check project.test_suite.m: scenario "bounds" added with min 1|}
+             ]
+
+      assert verdict(named, plain).findings == [
+               {:loosened, ~s|check project.test_suite.m: scenario "bounds" removed|}
+             ]
+    end
+
+    test "extending a single file selection compares the actual files" do
+      one = snap(test_suite: [m: [file: "test/m_test.exs"]])
+      two = snap(test_suite: [m: [files: ["test/m_test.exs", "test/n_test.exs"]]])
+
+      assert verdict(one, two).findings == [
+               {:tightened, "check project.test_suite.m: file test/n_test.exs added"}
+             ]
+
+      assert verdict(two, one).findings == [
+               {:loosened, "check project.test_suite.m: file test/n_test.exs removed"}
+             ]
+    end
+
+    test "inserting a Gherkin scenario moves another scenario without weakening it", %{
+      tmp_dir: dir
+    } do
+      File.cd!(dir, fn ->
+        scenario = """
+        Scenario: Empty
+          Given a cart
+          When I remove all items
+          Then the cart is empty
+        """
+
+        feature = fn body ->
+          File.write!("cart.feature", "Feature: Cart\n" <> body)
+          snap(behavior: [features: ["cart.feature"]])
+        end
+
+        base = feature.(scenario)
+        added = feature.(String.replace(scenario, "Empty", "Cleared") <> scenario)
+
+        assert verdict(base, added).findings == [
+                 {:tightened, "check project.behavior.scenario_cart_cleared added"}
+               ]
+
+        refute verdict(added, base).passed
+        assert verdict(base, feature.("\n" <> scenario)).findings == []
+        refute verdict(base, feature.(String.replace(scenario, "is empty", "exists"))).passed
+      end)
+    end
+
     test "adding or raising a scenario passes and lowering one fails" do
       base = suite(%{"bounds" => 1})
       raised = suite(%{"bounds" => 2, "trend" => 1})
@@ -147,6 +250,30 @@ defmodule Plumbline.RatchetTest do
       assert verdict(api(%{Cart => @cart}), api(%{Cart => wider})).passed
     end
 
+    test "making a contract internal needs a breaking bump but removing a deny rule only needs approval" do
+      public = api(%{Cart => @cart})
+      hidden = api(%{Cart => :internal})
+      restricted = api(%{Cart => {elem(@cart, 0), [debug: 1]}})
+      assert verdict(public, public).findings == []
+
+      assert verdict(public, restricted).findings == [
+               {:tightened, "contract Cart: deny debug/1 added"}
+             ]
+
+      assert verdict(restricted, public).findings == [
+               {:loosened, "contract Cart: deny debug/1 removed"}
+             ]
+
+      approval = "reason: Allow diagnostics.\nchange: contract Cart: deny debug/1 removed"
+      assert verdict(restricted, public, approval).passed
+
+      approval = "reason: Make Cart private.\nchange: contract Cart became internal"
+      refute verdict(public, hidden, approval, {"1.0.0-rc.3", nil}).passed
+      refute verdict(public, hidden, approval, {"1.0.0-rc.3", "1.0.1"}).passed
+      assert verdict(public, hidden, approval, {"1.0.0-rc.3", "1.0.0-rc.4"}).passed
+      assert verdict(hidden, public).findings == [{:tightened, "contract Cart became public"}]
+    end
+
     test "a breaking change needs an approval and a breaking version bump" do
       base = api(%{Cart => @cart})
       head = api(%{Cart => {[], []}})
@@ -165,6 +292,23 @@ defmodule Plumbline.RatchetTest do
       assert verdict(base, head, approval, {"0.9.0", "0.10.0"}).passed
       assert verdict(base, head, approval, {"1.0.0-rc.3", "1.0.0-rc.4"}).passed
       refute verdict(base, head, approval, {"0.9.0", "0.9.1"}).passed
+    end
+
+    test "only a later prerelease of the same new major qualifies for the prerelease exception" do
+      before = api(%{Cart => @cart})
+      after_change = api(%{})
+      approval = "reason: Retire Cart.\nchange: contract Cart removed"
+      base = "1.0.0-rc.3"
+
+      for version <- ~w(1.0.0-rc.2 1.0.0-rc.3 1.0.0 1.0.1 1.1.0 1.1.0-rc.4) do
+        refute verdict(before, after_change, approval, {base, version}).passed, version
+      end
+
+      for version <- ~w(1.0.0-rc.4 2.0.0-rc.1 2.0.0) do
+        assert verdict(before, after_change, approval, {base, version}).passed, version
+      end
+
+      refute verdict(before, after_change, approval, {"1.2.0-rc.1", "1.2.0-rc.2"}).passed
     end
   end
 
@@ -193,17 +337,110 @@ defmodule Plumbline.RatchetTest do
       git.(["commit", "--quiet", "-m", "base"])
     end
 
-    defp ratchet(dir, args) do
+    defp ratchet(dir, args), do: with_shell(dir, fn -> Task.check(args) end)
+
+    defp with_shell(dir, run) do
+      shell = Mix.shell()
       Mix.shell(Mix.Shell.Process)
 
       try do
-        File.cd!(dir, fn -> Task.check(args) end)
+        File.cd!(dir, run)
       after
-        Mix.shell(Mix.Shell.IO)
+        Mix.shell(shell)
       end
     end
 
     @floor ~s|[{:test, []}, Plumbline.Plugins.Mix.Test.coverage(FLOOR)]|
+
+    test "the CLI reports the environment and rejects an unapproved default change", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      File.mkdir_p!(Path.join(dir, "config"))
+      path = Path.join(dir, "config/config.exs")
+      File.write!(path, "import Config\nconfig :plumbline, default: :jido")
+      commit(git)
+
+      with_shell(dir, fn ->
+        Task.run(["--help"])
+        assert_received {:mix_shell, :info, ["Usage: mix plumbline.ratchet" <> help]}
+        assert help =~ "test environment"
+        assert_raise Mix.Error, ~r/Usage:/, fn -> Task.run([]) end
+        assert :ok = Task.run(~w(--base main))
+        assert_received {:mix_shell, :info, ["Ratchet passed"]}
+        File.write!(path, "import Config\nconfig :plumbline, default: :plumbline_default")
+        assert catch_exit(Task.run(~w(--base main))) == {:shutdown, 1}
+        assert_received {:mix_shell, :info, ["  ↓ check project.coverage removed"]}
+        assert_received {:mix_shell, :info, ["Ratchet failed"]}
+      end)
+    end
+
+    test "each side loads its application default, including imported settings", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      File.mkdir_p!(Path.join(dir, "config"))
+
+      File.write!(
+        Path.join(dir, "config/config.exs"),
+        ~s|import Config\nimport_config "checks.exs"|
+      )
+
+      settings = Path.join(dir, "config/checks.exs")
+      File.write!(settings, "import Config\nconfig :plumbline, default: :jido")
+      commit(git)
+      File.write!(settings, "import Config\nconfig :plumbline, default: :plumbline_default")
+      commit(git)
+
+      result = ratchet(dir, base: "HEAD^", head: "HEAD")
+      refute result.passed
+      assert {:loosened, "check project.coverage removed"} in result.findings
+
+      config(dir, "[:jido]")
+      assert ratchet(dir, base: "HEAD^").findings == []
+
+      File.write!(settings, ~s|raise "unreadable config"|)
+
+      assert_raise Mix.Error, ~r/Cannot read the standard of head/, fn ->
+        ratchet(dir, base: "HEAD")
+      end
+    end
+
+    test "a dev ratchet reads the dev standard and test-only coverage ignores", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      env = Mix.env()
+      previous = System.get_env("MIX_ENV")
+
+      on_exit(fn ->
+        Mix.env(env)
+        if previous, do: System.put_env("MIX_ENV", previous), else: System.delete_env("MIX_ENV")
+      end)
+
+      Mix.env(:dev)
+      System.put_env("MIX_ENV", "dev")
+
+      config(dir, "if Mix.env() == :dev, do: [jido: [coverage: 95]], else: [:test]")
+      commit(git)
+
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule RatchetFixture.MixProject do
+        use Mix.Project
+        @ignored if Mix.env() == :test, do: [Generated], else: [DevOnly]
+        def project, do: [app: :ratchet_fixture, version: "0.1.0", test_coverage: [ignore_modules: @ignored]]
+      end
+      """)
+
+      config(dir, "if Mix.env() == :dev, do: [:jido], else: [:test]")
+      result = ratchet(dir, base: "main")
+      refute result.passed
+
+      assert result.findings == [
+               {:loosened, "check project.coverage: min 95 -> min 90"},
+               {:loosened, "ignore coverage Generated added"}
+             ]
+    end
 
     test "compares the checkout with the base commit in separate BEAMs", %{tmp_dir: dir, git: git} do
       config(dir, String.replace(@floor, "FLOOR", "90"))

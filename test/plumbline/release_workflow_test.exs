@@ -134,8 +134,11 @@ defmodule Plumbline.ReleaseWorkflowTest do
       assert output =~ "Who: @mikehostetler"
 
       calls = File.read!(Path.join(dir, "calls")) |> String.split("\n", trim: true)
-      assert Enum.all?(calls, &String.starts_with?(&1, ["gh api ", "curl "]))
-      refute Enum.any?(calls, &(&1 =~ ~r/--method|-X\b|--data|\s-[dfF]\s/))
+
+      for call <- calls do
+        assert String.starts_with?(call, ["gh api ", "curl "])
+        refute call =~ ~r/--method|-X\b|--data|\s-[dfF]\s/
+      end
 
       File.write!(Path.join(dir, "main_unreadable"), "")
       assert {output, 1} = status(dir, [])
@@ -144,9 +147,11 @@ defmodule Plumbline.ReleaseWorkflowTest do
 
     test "reports a staged upload before approval and after expiry", %{tmp_dir: dir} do
       stub(dir, publish: {@staged, 0, :staged})
+      # Simulate a host without GNU date. NOW supplies the clock for both commands.
+      script(Path.join(dir, "bin"), "date", "echo 'unexpected date invocation' >&2; exit 1")
       assert {_, 0} = publish(dir)
 
-      report = status!(dir)
+      report = status!(dir, now: "2026-12-31T17:42:33Z")
       assert stage(report, "upload record") == {"staged", "expires 2026-12-31T17:42:34Z"}
 
       assert stage(report, "GitHub release") ==
@@ -155,9 +160,69 @@ defmodule Plumbline.ReleaseWorkflowTest do
       assert report["next_step"]["action"] =~ "Approve the staged release on Hex at #{@approval}"
       assert report["next_step"]["who"] == "@mikehostetler"
 
-      report = status!(dir, now: "2027-01-01T00:00:00Z")
+      report = status!(dir, now: "2026-12-31T17:42:34Z")
       assert stage(report, "upload record") == {"staged, expired", "expires 2026-12-31T17:42:34Z"}
       assert report["next_step"]["action"] =~ "delete the draft release for v1.0.0-rc.2 and run"
+      assert {output, 1} = publish(dir, now: "2026-12-31T17:42:34Z")
+      assert output =~ "expired at 2026-12-31T17:42:34Z"
+    end
+
+    test "an unreadable expiry stops status and completion without advice to delete", %{
+      tmp_dir: dir
+    } do
+      broken = String.replace(@staged, "2026-12-31T17:42:34Z", "invalid")
+      stub(dir, publish: {broken, 0, :staged})
+      assert {output, 1} = publish(dir)
+      assert output =~ "expiry"
+      refute output =~ "Delete the draft"
+      assert {output, 1} = status(dir, ["--json"])
+      assert output =~ "Cannot read the upload record stage"
+      refute output =~ "delete the draft"
+      assert [%{"draft" => true}] = releases(dir)
+    end
+
+    test "a draft for another commit blocks approval and publication", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      [draft] = releases(dir)
+      stale = Map.put(draft, "target_commitish", String.duplicate("b", 40))
+      File.write!(Path.join(dir, "releases.json"), JSON.encode!([stale]))
+
+      for phase <- [:pending, :public] do
+        if phase == :public, do: approve(dir)
+        assert_blocked(status!(dir), "draft target")
+        assert {output, 1} = publish(dir)
+        assert output =~ "draft target"
+        assert [^stale] = releases(dir)
+      end
+    end
+
+    test "approval needs a valid staged package checksum", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      [draft] = releases(dir)
+
+      for checksum <- ["", "abc", String.duplicate("z", 64)] do
+        broken = Map.update!(draft, "body", &String.replace(&1, @package, checksum))
+        File.write!(Path.join(dir, "releases.json"), JSON.encode!([broken]))
+        assert {output, 1} = status(dir, ["--json"])
+        assert output =~ "Cannot read the upload record stage"
+        assert {output, 1} = publish(dir)
+        assert output =~ "checksum"
+      end
+    end
+
+    test "a malformed Hex checksum cannot confirm a published release", %{tmp_dir: dir} do
+      stub(dir, publish: {@published, 0, :public})
+      assert {_, 0} = publish(dir)
+
+      for checksum <- ["abc", String.duplicate("z", 64), @package <> "a"] do
+        File.write!(Path.join(dir, "hex.json"), hex_release(checksum: checksum))
+        assert {output, 1} = status(dir, ["--json"])
+        assert output =~ "Cannot read the Hex stage"
+        assert {output, 1} = publish(dir)
+        assert output =~ "Invalid Hex checksum"
+      end
     end
 
     test "reports a failed upload", %{tmp_dir: dir} do
@@ -194,6 +259,72 @@ defmodule Plumbline.ReleaseWorkflowTest do
       assert report["next_step"]["who"] == "a maintainer with write access"
     end
 
+    test "a staged upload cannot proceed once main moves", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      File.write!(Path.join(dir, "main_sha"), String.duplicate("e", 40))
+
+      for now <- ["2026-12-25T00:00:00Z", "2027-01-01T00:00:00Z"] do
+        step = status!(dir, now: now)["next_step"]
+        refute step["workflow_can_finish"]
+        assert step["action"] =~ "No workflow run can finish"
+        refute step["action"] =~ "Approve the staged release"
+        refute step["action"] =~ "Run the publish operation"
+      end
+    end
+
+    test "push CI must pass before approval or publication", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      File.write!(Path.join(dir, "ci.json"), ~s|{"status":"completed","conclusion":"failure"}|)
+
+      for state <- [:staged, :public] do
+        if state == :public, do: approve(dir)
+        report = status!(dir)
+        assert stage(report, "push CI") == {"failure", @sha}
+        assert_blocked(report, "push CI")
+      end
+
+      File.write!(Path.join(dir, "ci.json"), ~s|{"status":"in_progress","conclusion":null}|)
+      assert_blocked(status!(dir), "push CI")
+
+      File.write!(
+        Path.join(dir, "ci.json"),
+        ~s|{"status":"completed","conclusion":"success","head_sha":"other"}|
+      )
+
+      File.write!(Path.join(dir, "main_sha"), String.duplicate("e", 40))
+      report = status!(dir)
+      assert_blocked(report, "push CI")
+      refute report["next_step"]["action"] =~ "publish the GitHub release by hand"
+      File.rm!(Path.join(dir, "ci.json"))
+      File.rm!(Path.join(dir, "release_sha"))
+      assert_blocked(status!(dir), "release PR")
+    end
+
+    test "a published release still requires served docs and the correct tag", %{tmp_dir: dir} do
+      stub(dir, publish: {@published, 0, :public})
+      assert {_, 0} = publish(dir)
+      File.rm!(Path.join(dir, "docs_ok"))
+      report = status!(dir)
+      assert stage(report, "HexDocs") == {"not served", ""}
+      assert_blocked(report, "HexDocs")
+
+      approve(dir)
+      File.write!(Path.join(dir, "tag_sha"), String.duplicate("e", 40))
+      assert_blocked(status!(dir), "tag")
+      File.rm!(Path.join(dir, "tag_sha"))
+      assert_blocked(status!(dir), "tag")
+    end
+
+    test "a public package with a staged checksum mismatch must be investigated", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      approve(dir)
+      rebuild(dir, String.duplicate("b", 64))
+      assert_blocked(status!(dir), "checksum")
+    end
+
     test "reports a full release", %{tmp_dir: dir} do
       stub(dir, publish: {@staged, 0, :staged})
       assert {_, 0} = publish(dir)
@@ -210,8 +341,19 @@ defmodule Plumbline.ReleaseWorkflowTest do
                {"published", "tag_name v1.0.0-rc.2, prerelease true"}
 
       assert report["next_step"]["who"] == "nobody"
+      File.write!(Path.join(dir, "main_sha"), String.duplicate("e", 40))
+      assert status!(dir)["next_step"]["who"] == "nobody"
       assert length(releases(dir)) == 1
     end
+  end
+
+  defp assert_blocked(report, message) do
+    step = report["next_step"]
+    refute step["workflow_can_finish"]
+    refute step["who"] == "nobody"
+    assert step["action"] =~ message
+    refute step["action"] =~ "Run the publish operation"
+    refute step["action"] =~ "Approve the staged release"
   end
 
   defp status(dir, args, opts \\ []) do
@@ -373,10 +515,15 @@ defmodule Plumbline.ReleaseWorkflowTest do
         [ -f "$STUB_DIR/tag_sha" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         jq -n --arg sha "$(cat "$STUB_DIR/tag_sha")" '{object: {sha: $sha}}' | out ;;
       "GET repos/agentjido/plumbline/pulls?state=closed&base=main&head=agentjido:release/v1.0.0-rc.2&per_page=1")
+        [ -f "$STUB_DIR/release_sha" ] || { echo '[]' | out; exit; }
         jq -n --arg sha "$(cat "$STUB_DIR/release_sha")" \
           '[{number: 39, merged_at: "2026-12-25T20:00:00Z", merge_commit_sha: $sha}]' | out ;;
       "GET repos/agentjido/plumbline/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha="*)
-        echo '{"workflow_runs":[{"status":"completed","conclusion":"success"}]}' | out ;;
+        ci='{"status":"completed","conclusion":"success"}'
+        if [ -f "$STUB_DIR/ci.json" ]; then ci=$(cat "$STUB_DIR/ci.json"); fi
+        sha=${path##*head_sha=}
+        jq -n --argjson ci "$ci" --arg sha "${sha%%&*}" \
+          '{workflow_runs: [{head_sha: $sha} + $ci]}' | out ;;
       "GET repos/agentjido/plumbline/branches/main")
         [ ! -f "$STUB_DIR/main_unreadable" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
         jq -n --arg sha "$(cat "$STUB_DIR/main_sha")" '{commit: {sha: $sha}}' | out ;;

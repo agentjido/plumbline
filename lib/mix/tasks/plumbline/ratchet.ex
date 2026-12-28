@@ -19,14 +19,13 @@ defmodule Mix.Tasks.Plumbline.Ratchet do
     --pr     The pull request number that names the approval file.
     --help, -h  Show this help.
 
-  Each side runs in a separate BEAM with this project's code paths. This
-  process only compares their JSON. Exit 1 on an unapproved loosening or
-  when either side cannot be read.
+  Each side loads its own Mix configuration in a separate BEAM. The
+  standard uses the current Mix environment. Coverage exclusions always
+  use the test environment. Exit 1 on an unapproved loosening or when
+  either side cannot be read.
   """
 
   @switches [base: :string, head: :string, pr: :integer, help: :boolean]
-  # Never hand credentials to the process that evaluates a pull request's files.
-  @secrets ~w(GITHUB_TOKEN GH_TOKEN ACTIONS_RUNTIME_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN HEX_API_KEY)
 
   @impl true
   def run(args) do
@@ -51,8 +50,11 @@ defmodule Mix.Tasks.Plumbline.Ratchet do
     try do
       base_dir = extract!(opts[:base], Path.join(tmp, "base"))
       head_dir = if head = opts[:head], do: extract!(head, Path.join(tmp, "head")), else: "."
-      base = snapshot!(base_dir, "base #{opts[:base]}", Path.join(tmp, "base.json"))
-      head = snapshot!(head_dir, "head #{opts[:head] || "checkout"}", Path.join(tmp, "head.json"))
+      base = Ratchet.read!(base_dir, "base #{opts[:base]}", Path.join(tmp, "base.json"))
+
+      head =
+        Ratchet.read!(head_dir, "head #{opts[:head] || "checkout"}", Path.join(tmp, "head.json"))
+
       path = opts[:pr] && Ratchet.approval_path(opts[:pr])
 
       result =
@@ -88,28 +90,6 @@ defmodule Mix.Tasks.Plumbline.Ratchet do
   end
 
   defp git(args), do: System.cmd("git", args, stderr_to_stdout: true)
-
-  defp snapshot!(dir, label, out) do
-    paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
-    env = [{"PLUMBLINE_RATCHET_OUT", Path.expand(out)} | Enum.map(@secrets, &{&1, nil})]
-    code = ~s|Plumbline.Ratchet.dump(System.fetch_env!("PLUMBLINE_RATCHET_OUT"))|
-
-    {output, status} =
-      System.cmd(System.find_executable("elixir"), paths ++ ["-e", code],
-        cd: dir,
-        env: env,
-        stderr_to_stdout: true
-      )
-
-    with 0 <- status,
-         {:ok, json} <- File.read(out),
-         {:ok, %{"checks" => %{}, "contracts" => %{}, "ignores" => %{}} = snapshot} <-
-           JSON.decode(json) do
-      snapshot
-    else
-      _ -> Mix.raise("Cannot read the standard of #{label}:\n#{String.trim(output)}")
-    end
-  end
 
   defp approval(_, nil), do: nil
 

@@ -64,6 +64,12 @@ mix plumbline.ratchet --base origin/main --pr 42
 The ratchet evaluates each side and compares the required checks, the
 recorded exceptions and the API contracts. Goals never bind.
 
+Each side loads its own Mix configuration in the current environment.
+If `.plumbline.exs` is absent, the ratchet uses the
+[application default](getting-started.md#configure-the-default).
+It reads `test_coverage[:ignore_modules]` in the test environment,
+the same environment that collects coverage.
+
 | Change | Result |
 | --- | --- |
 | Add a required check, raise a floor, lower a maximum, add a scenario, test file or API contract, make a goal required | Passes |
@@ -72,6 +78,11 @@ recorded exceptions and the API contracts. Goals never bind.
 | Add a lesson skip, a coverage `ignore_modules` entry or a Doctor ignore | Needs an approval |
 | Change a check's provider, options, fact or selection in a way the ratchet cannot order | Needs an approval |
 | Remove or change an API declaration, a contract or an `@deny` rule | Needs an approval. A breaking change also needs a version bump |
+
+Adding a scenario before an existing one can change its line number.
+The ratchet ignores the line number and compares the scenario title
+and steps. Adding the first scenario minimum strengthens a test suite.
+Removing the last minimum needs approval.
 
 Each loosening fails unless the pull request adds
 `test/plumbline/approvals/<PR number>.standard`. Copy each `↓` and `!` line
@@ -85,7 +96,9 @@ change: check project.coverage: min 90 -> min 85
 
 The file must name every loosening and nothing else. A breaking API change
 needs a new major version, a new minor version before 1.0, or a later
-prerelease of the same unreleased major version.
+prerelease of the same unreleased major version. For example, a breaking
+change after `1.0.0-rc.3` can go into `1.0.0-rc.4` or `2.0.0`. It cannot
+go directly into `1.0.0`, `1.0.1` or `1.1.0`.
 
 ### Run it from the base branch
 
@@ -132,8 +145,9 @@ Pin each action to a commit. Do not restore or save caches in this job.
 Give it no secrets. Without a merge commit, for example during a conflict,
 the job fails.
 
-The ratchet reads `mix.exs`, `.plumbline.exs` and `.doctor.exs` from each
-side. That runs the pull request's code. Each side runs in a separate BEAM
+The ratchet reads `mix.exs`, the Mix configuration, `.plumbline.exs`
+and `.doctor.exs` from each side. That runs the pull request's code.
+Each side runs in a separate BEAM
 without GitHub or Hex tokens. The process that decides the verdict loads
 the comparison from the base branch first and reads only JSON from each
 side. A configuration written to detect the ratchet and report a different

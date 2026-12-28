@@ -1,7 +1,7 @@
 ---
 title: Release Plumbline
 status: current
-last-reviewed: 2026-12-26
+last-reviewed: 2026-12-27
 ---
 
 # Release Plumbline
@@ -28,6 +28,20 @@ HexDocs and the GitHub release. It ends with one next step from this
 runbook and who can take it. Add `--json` for a JSON report. It exits
 non-zero only when it cannot read a stage, and names that stage.
 A local run sees a draft release only with push access to the repository.
+
+The status command uses `jq` to read the UTC expiry on macOS and Linux.
+If it cannot read the expiry, check the upload record on Hex. Keep the
+draft until you confirm the release state.
+
+Before approval or publication, check that the release PR merged, its
+push CI passed, and `main` still points to its merge commit. If the tag
+exists, it must point to that commit. A staged draft must also target
+that commit. Check that each package checksum has 64 hexadecimal digits.
+If the staged or public checksum is missing or invalid, keep the draft
+and check the upload on Hex.
+
+After publication, `main` can advance. The report still checks the tag,
+package and HexDocs before it reports that the release is complete.
 
 ## Prepare a pull request
 
@@ -92,7 +106,9 @@ tag with a suffix. Later runs find the release and change nothing.
 The job records each upload in a draft GitHub release for the tag. A retry
 never uploads while that draft exists, and the job never moves a tag.
 
-- **Not yet approved:** approve on Hex, then run publish again.
+- **Awaiting approval** — Run status again. If `main` moved or push CI
+  failed, keep the draft and investigate before approval. Otherwise,
+  follow the approval instructions above.
 - **Expired or rejected:** the job cannot see a rejection, so it reports the
   release as waiting until the expiry passes. Confirm on Hex that nothing is
   pending or public. Delete the draft release for the tag, then run publish

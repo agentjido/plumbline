@@ -16,29 +16,88 @@ defmodule Plumbline.Ratchet do
   @spec approval_path(pos_integer()) :: Path.t()
   def approval_path(pr), do: Path.join(@approvals, "#{pr}.standard")
 
+  # Never hand credentials to the process that evaluates a pull request's files.
+  @secrets ~w(GITHUB_TOKEN GH_TOKEN ACTIONS_RUNTIME_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN HEX_API_KEY)
+
+  @doc "Read a complete project snapshot without loading its code into the comparison process."
+  @spec read!(Path.t(), String.t(), Path.t()) :: map()
+  def read!(dir, label, out), do: read_in_vm!(dir, label, out, :dump, Mix.env())
+
+  defp read_in_vm!(dir, label, out, operation, mix_env) do
+    paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
+
+    env = [
+      {"PLUMBLINE_RATCHET_OUT", Path.expand(out)},
+      {"MIX_ENV", to_string(mix_env)} | Enum.map(@secrets, &{&1, nil})
+    ]
+
+    code = ~s|Plumbline.Ratchet.#{operation}(System.fetch_env!("PLUMBLINE_RATCHET_OUT"))|
+
+    {output, status} =
+      System.cmd(System.find_executable("elixir"), paths ++ ["-e", code],
+        cd: dir,
+        env: env,
+        stderr_to_stdout: true
+      )
+
+    with 0 <- status,
+         {:ok, json} <- File.read(out),
+         {:ok, data} <- JSON.decode(json),
+         true <- valid?(operation, data) do
+      data
+    else
+      _ -> Mix.raise("Cannot read the standard of #{label}:\n#{String.trim(output)}")
+    end
+  end
+
+  defp valid?(:dump, %{"checks" => %{}, "contracts" => %{}, "ignores" => %{"coverage" => entries}}),
+       do: valid?(:dump_coverage, entries)
+
+  defp valid?(:dump_coverage, entries) when is_list(entries), do: Enum.all?(entries, &is_binary/1)
+  defp valid?(_, _), do: false
+
   @doc """
   Write the snapshot of the project in the current directory to `out`.
 
   Run it in a separate BEAM with the project as its working directory. It
-  evaluates `mix.exs`, `.plumbline.exs` and `.doctor.exs` from that project.
+  loads the project's Mix configuration before resolving the standard.
   """
   @spec dump(Path.t()) :: :ok
   def dump(out) do
     Mix.start()
-    project = Mix.Project.in_project(:plumbline_ratchet, ".", fn _ -> Mix.Project.config() end)
+    # Coverage runs under MIX_ENV=test, even when the standard runs in dev.
+    # Load mix.exs afresh so module attributes also see the test environment.
+    coverage =
+      if Mix.env() != :test, do: read_in_vm!(".", "test coverage", out, :dump_coverage, :test)
 
-    snapshot =
+    dump_project(out, fn project ->
       snapshot(Config.load!(".plumbline.exs"),
         version: project[:version],
         contracts: PublicAPI.contracts(),
-        ignores: %{
-          "coverage" => get_in(project, [:test_coverage, :ignore_modules]) || [],
-          "doctor" => doctor_ignores()
-        }
+        ignores: %{"doctor" => doctor_ignores()}
       )
-
-    File.write!(out, JSON.encode!(snapshot))
+      |> put_in(["ignores", "coverage"], coverage || coverage_ignores(project))
+    end)
   end
+
+  @doc "Read coverage exclusions from a project loaded in a separate test VM."
+  @spec dump_coverage(Path.t()) :: :ok
+  def dump_coverage(out) do
+    Mix.start()
+    dump_project(out, &coverage_ignores/1)
+  end
+
+  defp dump_project(out, read) do
+    Mix.Project.in_project(:plumbline_ratchet, ".", fn _ ->
+      Mix.Task.run("loadconfig")
+      File.write!(out, JSON.encode!(read.(Mix.Project.config())))
+    end)
+  end
+
+  defp coverage_ignores(project),
+    do: ignore_entries(get_in(project, [:test_coverage, :ignore_modules]) || [])
+
+  defp ignore_entries(entries), do: entries |> Enum.map(&term/1) |> Enum.uniq() |> Enum.sort()
 
   defp doctor_ignores do
     if File.regular?(".doctor.exs") do
@@ -60,7 +119,7 @@ defmodule Plumbline.Ratchet do
         Map.new(opts[:contracts] || %{}, fn {module, c} -> {inspect(module), contract(c)} end),
       "ignores" =>
         Map.new(opts[:ignores] || %{}, fn {kind, entries} ->
-          {to_string(kind), entries |> Enum.map(&term/1) |> Enum.uniq() |> Enum.sort()}
+          {to_string(kind), ignore_entries(entries)}
         end)
     }
   end
@@ -188,6 +247,8 @@ defmodule Plumbline.Ratchet do
   defp selection(_, same, same), do: []
 
   defp selection(id, old, new) when is_map(old) and is_map(new) do
+    old = normalize_selection(old)
+    new = normalize_selection(new)
     keys = Enum.uniq(Map.keys(old) ++ Map.keys(new))
 
     Enum.flat_map(Enum.sort(keys), fn key ->
@@ -198,22 +259,29 @@ defmodule Plumbline.Ratchet do
   defp selection(id, old, new),
     do: [{:loosened, "check #{id}: selection #{inspect(old)} -> #{inspect(new)}"}]
 
+  # A scenario's line locates the declaration. The title and steps define it.
+  defp normalize_selection(%{"feature" => _, "steps" => _} = selection),
+    do: Map.delete(selection, "line")
+
+  defp normalize_selection(%{"file" => file} = selection) when is_binary(file),
+    do: selection |> Map.delete("file") |> Map.put("files", [file])
+
+  defp normalize_selection(selection), do: selection
+
   defp selection_key(_, _, same, same), do: []
 
   defp selection_key(id, "min", old, new) when is_number(old) and is_number(new),
     do: [{if(new < old, do: :loosened, else: :tightened), "check #{id}: min #{old} -> #{new}"}]
 
-  defp selection_key(id, "scenarios", old, new) when is_map(old) and is_map(new) do
+  defp selection_key(id, "scenarios", old, new)
+       when (is_map(old) or is_nil(old)) and (is_map(new) or is_nil(new)) do
+    old = old || %{}
+    new = new || %{}
     names = Enum.sort(Enum.uniq(Map.keys(old) ++ Map.keys(new)))
 
-    for name <- names, old[name] != new[name] do
-      case {old[name], new[name]} do
-        {nil, n} -> {:tightened, "check #{id}: scenario #{inspect(name)} added with min #{n}"}
-        {_, nil} -> {:loosened, "check #{id}: scenario #{inspect(name)} removed"}
-        {o, n} when n < o -> {:loosened, "check #{id}: scenario #{inspect(name)} #{o} -> #{n}"}
-        {o, n} -> {:tightened, "check #{id}: scenario #{inspect(name)} #{o} -> #{n}"}
-      end
-    end
+    for name <- names,
+        old[name] != new[name],
+        do: scenario_change("check #{id}: scenario #{inspect(name)}", old[name], new[name])
   end
 
   defp selection_key(id, "files", old, new) when is_list(old) and is_list(new) do
@@ -223,6 +291,12 @@ defmodule Plumbline.Ratchet do
 
   defp selection_key(id, key, old, new),
     do: [{:loosened, "check #{id}: #{key} #{inspect(old)} -> #{inspect(new)}"}]
+
+  defp scenario_change(label, nil, new), do: {:tightened, "#{label} added with min #{new}"}
+  defp scenario_change(label, _, nil), do: {:loosened, "#{label} removed"}
+
+  defp scenario_change(label, old, new),
+    do: {if(new < old, do: :loosened, else: :tightened), "#{label} #{old} -> #{new}"}
 
   defp skips(id, old, new) do
     for(platform <- new -- old, do: {:loosened, "check #{id}: skipped on #{platform}"}) ++
@@ -336,13 +410,15 @@ defmodule Plumbline.Ratchet do
   defp parse_version(version) when is_binary(version), do: Version.parse(version)
   defp parse_version(_), do: :error
 
-  # A prerelease of a new major version may still break its own API.
   defp breaking_bump?(old, new) do
     cond do
       Version.compare(new, old) != :gt -> false
-      old.pre != [] and old.minor == 0 and old.patch == 0 -> new.major >= old.major
-      old.major == 0 -> new.major > 0 or new.minor > old.minor
-      true -> new.major > old.major
+      new.major > old.major -> true
+      old.major == 0 and new.minor > old.minor -> true
+      true -> major_prerelease?(old) and major_prerelease?(new)
     end
   end
+
+  defp major_prerelease?(version),
+    do: version.minor == 0 and version.patch == 0 and version.pre != []
 end
