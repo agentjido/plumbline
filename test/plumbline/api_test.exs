@@ -147,6 +147,15 @@ defmodule Plumbline.APITest do
     @macro public_api: 2
   end
 
+  public_api Plumbline.Plugins.TestEvidence do
+    @spec watch(map(), atom(), atom()) :: :ok
+  end
+
+  internal(Plumbline.Plugins.TestEvidence.Capture)
+
+  public_api Mix.Tasks.Plumbline.Capture do
+  end
+
   public_api Plumbline.Plugins.Mix.Test do
     @spec coverage(number()) :: Plumbline.Check.t()
   end

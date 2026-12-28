@@ -27,6 +27,7 @@ defmodule Plumbline.Config do
     performance: Plumbline.Performance,
     examples: Plumbline.Plugins.Examples,
     behavior: Plumbline.Plugins.Behavior,
+    test_evidence: Plumbline.Plugins.TestEvidence,
     test_suite: Plumbline.Plugins.TestSuite,
     compile: Compile,
     credo: Credo,
@@ -52,7 +53,12 @@ defmodule Plumbline.Config do
   @spec local?(map()) :: boolean()
   def local?(%{metadata: %{provider: {plugin, _}}}),
     do:
-      plugin not in [Repository, Plumbline.Performance, Plumbline.Plugins.HTTP] and
+      plugin not in [
+        Plumbline.Plugins.TestEvidence,
+        Repository,
+        Plumbline.Performance,
+        Plumbline.Plugins.HTTP
+      ] and
         plugin in Map.values(@plugins)
 
   def local?(_), do: false
