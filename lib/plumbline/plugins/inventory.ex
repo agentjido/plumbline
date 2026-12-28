@@ -32,15 +32,15 @@ defmodule Plumbline.Plugins.Inventory do
   end
 
   @doc false
-  def links, do: component_table() |> elem(1) |> parse_links()
+  def links, do: parse_links(component_section())
 
-  defp component_table do
+  defp component_section do
     readme =
       Regex.replace(~r/^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1\h*\r?$/ms, read("README.md"), "")
 
     case Regex.run(~r/^##\h+Components\h*\r?$(.*?)(?=^##?\h|\z)/ims, readme) do
-      [_, section] -> {"README.md under ## Components", section}
-      nil -> {"components.md", read("components.md")}
+      [_, section] -> section
+      nil -> ""
     end
   end
 
@@ -53,8 +53,8 @@ defmodule Plumbline.Plugins.Inventory do
   end
 
   defp components(required) do
-    {source, text} = component_table()
-    rows = parse_links(text)
+    source = "README.md under ## Components"
+    rows = links()
     names = Enum.map(rows, &hd/1)
     missing = for name <- Enum.uniq(required) -- names, do: "Add #{name} to #{source}."
 
@@ -68,9 +68,16 @@ defmodule Plumbline.Plugins.Inventory do
           String.trim(owner) == "" or not page?(path) or String.trim(read(path)) == "",
           do: "Check the owner and linked page #{path} for #{name} in #{source}."
 
-    if rows == [],
-      do: ["Add a table of component links and owners under ## Components in README.md."],
-      else: missing ++ duplicates ++ invalid
+    cond do
+      rows != [] ->
+        missing ++ duplicates ++ invalid
+
+      File.regular?("components.md") ->
+        ["Move components.md into a README ## Components section."]
+
+      true ->
+        ["Add a table of component links and owners under ## Components in README.md."]
+    end
   end
 
   @doc false

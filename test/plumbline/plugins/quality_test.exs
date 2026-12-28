@@ -166,7 +166,7 @@ defmodule Plumbline.Plugins.QualityTest do
       entries = [inventory: [only: [:components, :load, :bench], components: ["Core"]]]
       assert Enum.map(assess(entries).results, & &1.actual) == [1, 1, 1]
       row = "| [Core](core.md) | Maintainers |\n"
-      File.write!("components.md", row <> row <> "| [Other](../away.md) | |\n")
+      File.write!("README.md", "## Components\n" <> row <> row <> "| [Other](../away.md) | |\n")
       File.mkdir_p!("test/perf")
       File.write!("test/perf/run_test.exs", "@moduletag :load")
       assert hd(assess(inventory: [only: [:load]]).results).status == :drift
@@ -184,7 +184,7 @@ defmodule Plumbline.Plugins.QualityTest do
       assert components.evidence.output =~ "Other"
       assert load.status == :met
       assert bench.status == :drift
-      File.write!("components.md", row)
+      File.write!("README.md", "## Components\n" <> row)
       File.write!("core.md", "# Core")
       File.write!("test/bench/read_bench.exs", "Benchee.run(%{})")
       assert Assessment.passed?(assess(entries))
@@ -589,7 +589,7 @@ defmodule Plumbline.Plugins.QualityTest do
     end
   end
 
-  test "only the README Components section supplies rows when present", %{tmp_dir: dir} do
+  test "only the README Components section supplies rows", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       check = fn -> hd(assess(inventory: [only: [:components], components: ["Core"]]).results) end
       row = "| [Core](core.md) | Maintainers |"
@@ -608,7 +608,9 @@ defmodule Plumbline.Plugins.QualityTest do
       File.write!("README.md", example)
       assert check.().evidence.output =~ "## Components in README.md"
       File.write!("components.md", row)
-      assert check.().status == :met
+      assert %{status: :drift, evidence: %{output: output}} = check.()
+      assert output =~ "Move components.md into a README ## Components section."
+      refute output =~ "Add Core"
 
       File.write!("README.md", example <> "## Components\n\n## More\n#{row}")
       assert check.().status == :drift
