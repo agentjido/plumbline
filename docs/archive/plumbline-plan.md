@@ -82,7 +82,7 @@ Use a disposable LLMDB checkout with the candidate Plumbline dependency. Keep ca
 3. Preview the stronger lock. In the disposable copy, disable performance and check for a named failure. Restore the setting.
 4. For `llmdb.lookup.I1`, change exact lookup to follow an alias in an isolated worker. Confirm the defect independently. The original proof must fail at the expected assertion.
 5. Remove only that assertion from the proof in the disposable copy. The clean proof should still pass. Repeat the challenge. Expect `detected` to become `survived`, delta −1. Expect the version 2 lock to identify the changed file.
-6. Reject an undeclared obligation, stale report, unmatched test, failed clean run, invalid transformation or unrelated exception. See [the runner contract](../../README.md#defect-detection).
+6. Reject an undeclared obligation, stale report, unmatched test, failed clean run, invalid transformation or unrelated exception. See [the runner contract](../../guides/getting-started.md#review-the-results).
 
 A report from a project runner gives agent feedback. CI must use an independent, trusted runner before it can require detection. A saved report alone cannot establish protection.
 

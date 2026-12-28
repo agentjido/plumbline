@@ -10,7 +10,7 @@ The written spec defines the expected behavior. The standard defines what
 CI accepts. A model can suggest a defect or a repair. Verify each claim
 independently.
 
-1. Find the rule in the [core specs](README.md#try-plumbline-on-itself)
+1. Find the rule in the [core specs](test/plumbline/specs)
    or the relevant public contract. State the input and the result a
    caller must observe. Do not invent requirements.
 2. For a core spec, trace the rule from `test/plumbline/specs/NAME.md` to
