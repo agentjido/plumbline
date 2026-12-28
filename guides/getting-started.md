@@ -261,8 +261,8 @@ page and an owner in the first two columns of each row.
 
 To require a specific row, use
 `[inventory: [only: [:components], components: ["Core"]]]`.
-Plumbline reads a legacy `components.md` only if the README has no
-Components section.
+The check reads only this README section. If a root `components.md` still
+holds the table, the check asks you to move it into the README.
 
 Include
 `usage-rules.md` in the package file list. Give it a title and a section
@@ -757,7 +757,7 @@ For example, a project with two local checks can use this file.
 ```json
 {
   "writer": ["lib/cart.ex", "lib/cart/total.ex", "test/support/cart.ex"],
-  "verify": ["checks", "examples", "components.md", "guides"],
+  "verify": ["checks", "examples", "guides"],
   "local_providers": ["Cart.Checks.Components", "Cart.Checks.Export"]
 }
 ```
