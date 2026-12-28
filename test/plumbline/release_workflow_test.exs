@@ -181,6 +181,50 @@ defmodule Plumbline.ReleaseWorkflowTest do
       assert [%{"draft" => true}] = releases(dir)
     end
 
+    test "a draft for another commit blocks approval and publication", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      [draft] = releases(dir)
+      stale = Map.put(draft, "target_commitish", String.duplicate("b", 40))
+      File.write!(Path.join(dir, "releases.json"), JSON.encode!([stale]))
+
+      for phase <- [:pending, :public] do
+        if phase == :public, do: approve(dir)
+        assert_blocked(status!(dir), "draft target")
+        assert {output, 1} = publish(dir)
+        assert output =~ "draft target"
+        assert [^stale] = releases(dir)
+      end
+    end
+
+    test "approval needs a valid staged package checksum", %{tmp_dir: dir} do
+      stub(dir, publish: {@staged, 0, :staged})
+      assert {_, 0} = publish(dir)
+      [draft] = releases(dir)
+
+      for checksum <- ["", "abc", String.duplicate("z", 64)] do
+        broken = Map.update!(draft, "body", &String.replace(&1, @package, checksum))
+        File.write!(Path.join(dir, "releases.json"), JSON.encode!([broken]))
+        assert {output, 1} = status(dir, ["--json"])
+        assert output =~ "Cannot read the upload record stage"
+        assert {output, 1} = publish(dir)
+        assert output =~ "checksum"
+      end
+    end
+
+    test "a malformed Hex checksum cannot confirm a published release", %{tmp_dir: dir} do
+      stub(dir, publish: {@published, 0, :public})
+      assert {_, 0} = publish(dir)
+
+      for checksum <- ["abc", String.duplicate("z", 64), @package <> "a"] do
+        File.write!(Path.join(dir, "hex.json"), hex_release(checksum: checksum))
+        assert {output, 1} = status(dir, ["--json"])
+        assert output =~ "Cannot read the Hex stage"
+        assert {output, 1} = publish(dir)
+        assert output =~ "Invalid Hex checksum"
+      end
+    end
+
     test "reports a failed upload", %{tmp_dir: dir} do
       stub(dir, publish: {"Publishing failed\n", 1, :none})
       assert {_, 1} = publish(dir)

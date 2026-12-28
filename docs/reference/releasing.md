@@ -35,9 +35,13 @@ draft until you confirm the release state.
 
 Before approval or publication, check that the release PR merged, its
 push CI passed, and `main` still points to its merge commit. If the tag
-exists, it must point to that commit. After publication, `main` can
-advance. The report still checks the tag, package and HexDocs before
-it reports that the release is complete.
+exists, it must point to that commit. A staged draft must also target
+that commit. Check that each package checksum has 64 hexadecimal digits.
+If the staged or public checksum is missing or invalid, keep the draft
+and check the upload on Hex.
+
+After publication, `main` can advance. The report still checks the tag,
+package and HexDocs before it reports that the release is complete.
 
 ## Prepare a pull request
 

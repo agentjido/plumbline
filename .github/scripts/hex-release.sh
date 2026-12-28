@@ -57,6 +57,15 @@ github_release() {
 # Read one field of the recorded upload state in $state.
 field() { [[ -z "${state:-}" ]] || jq -r --arg key "$1" '.[$key] // ""' <<<"$state"; }
 
+package_checksum() {
+  jq -er --arg key "$1" '.[$key] | strings |
+    select(length == 64 and test("^[0-9a-fA-F]{64}$")) | ascii_downcase'
+}
+
+draft_matches() {
+  jq -e --arg sha "$1" '.target_commitish == $sha and $sha != ""' <<<"$2" >/dev/null
+}
+
 state_of() { jq -r '.body // ""' <<<"$1" | sed -n "s/^$marker\(.*\) -->$/\1/p"; }
 
 save_state() {
@@ -127,8 +136,16 @@ complete() {
   state=""
   [[ -z "$release" ]] || state=$(state_of "$release")
 
+  local upload package
+  upload=$(field state)
+  package=$(field package)
+  if [[ "$upload" == staged ]]; then
+    draft_matches "$GITHUB_SHA" "$release" || fail "The draft target does not match $GITHUB_SHA."
+    package=$(package_checksum package <<<"$state") || fail "Invalid staged package checksum."
+  fi
+
   if [[ -z "$public" ]]; then
-    case "$(field state)" in
+    case "$upload" in
       staged)
         local url expires expiry
         url=$(field url)
@@ -142,7 +159,7 @@ complete() {
           echo
           echo "- Approve: $url"
           echo "- Expires: $expires"
-          echo "- Package SHA-256: \`$(field package)\`"
+          echo "- Package SHA-256: \`$package\`"
           echo "- Docs SHA-256: \`$(field docs)\`"
           echo
           echo "After approval, run the publish operation again. It verifies Hex and creates the GitHub release without uploading."
@@ -159,12 +176,12 @@ complete() {
   tag_sha=$(gh api "$repo/git/ref/tags/$TAG_NAME" --jq .object.sha)
   [[ "$tag_sha" == "$GITHUB_SHA" ]] || fail "$TAG_NAME points to $tag_sha, not $GITHUB_SHA."
 
-  checksum=$(jq -r .checksum <<<"$public")
+  checksum=$(package_checksum checksum <<<"$public") || fail "Invalid Hex checksum."
   local_checksum=$(mix hex.build 2>&1 | sed -n 's/^Package checksum: \([0-9a-f]\{64\}\)$/\1/p')
   [[ "$checksum" == "$local_checksum" ]] ||
     fail "Hex checksum $checksum differs from the tagged build $local_checksum."
-  if [[ -n "$(field package)" && "$(field package)" != "$checksum" ]]; then
-    fail "Hex checksum $checksum differs from the staged package $(field package)."
+  if [[ -n "$package" && "$package" != "$checksum" ]]; then
+    fail "Hex checksum $checksum differs from the staged package $package."
   fi
 
   docs_url=$(jq -r '.docs_html_url // ""' <<<"$public")
@@ -258,6 +275,7 @@ status() {
   expires=$(field expires) || unreadable "upload record"
   package=$(field package) || unreadable "upload record"
   if [[ "$upload" == staged ]]; then
+    package=$(package_checksum package <<<"$state") || unreadable "upload record"
     expiry=$(expiry_state "$expires") || unreadable "upload record"
   fi
   if [[ -z "$state" ]]; then
@@ -270,7 +288,7 @@ status() {
 
   public=$(hex_release) || unreadable Hex
   if [[ -n "$public" ]]; then
-    checksum=$(jq -er '.checksum | select(type == "string" and length > 0)' <<<"$public") || unreadable Hex
+    checksum=$(package_checksum checksum <<<"$public") || unreadable Hex
     stage Hex public "$version, checksum $checksum"
   else
     stage Hex "not public" "$version"
@@ -321,6 +339,8 @@ status() {
     else
       next="Prepare the release PR and merge it after its checks pass."
     fi
+  elif [[ "$upload" == staged ]] && ! draft_matches "$commit" "$release"; then
+    next="Investigate the draft target. It must match the release commit $commit before approval or publication."
   elif [[ -n "$public" && -z "$docs" ]]; then
     next="Check why HexDocs does not serve $version, then run status again."
   elif [[ -n "$public" && "$kind" == published ]]; then
