@@ -104,12 +104,12 @@ defmodule Plumbline.Credo.TestHygieneTest do
            ]
   end
 
-  test "Jido keeps a single advisory Credo pass with the selected configuration" do
-    for {options, config} <- [
-          {[], "plumbline_credo.exs"},
-          {[test_hygiene: true], "test_hygiene.exs"}
+  test "curated Credo checks run only when requested and use the selected configuration" do
+    for {declarations, config} <- [
+          {[:jido, :plumbline_credo], "plumbline_credo.exs"},
+          {[jido: [test_hygiene: true]], "test_hygiene.exs"}
         ] do
-      standard = Project.standard!("project", jido: options) |> Config.focus!("plumbline_credo")
+      standard = Project.standard!("project", declarations) |> Config.focus!("plumbline_credo")
 
       command = fn "mix", args, _ ->
         assert ["credo", "--strict", "--format", "json", "--config-file", path] = args
@@ -117,7 +117,7 @@ defmodule Plumbline.Credo.TestHygieneTest do
         {~s({"issues":[]}), 0}
       end
 
-      assert [%{required: false, status: :met}] =
+      assert [%{status: :met}] =
                Project.assess(standard: standard, command: command).results
     end
 

@@ -71,18 +71,18 @@ defmodule Plumbline.RatchetTest do
       refute verdict(base, head, "change: check project.coverage: min 90 -> min 85\n").passed
     end
 
-    test "removing a required check or making it a goal fails" do
+    test "removing a check fails and snapshots from earlier versions remain comparable" do
       base = snap([:test, Test.coverage(90)])
-      goal = %{Test.coverage(90) | required: false}
+      legacy = put_in(base, ["checks", "project.coverage", "required"], false)
 
       assert verdict(base, snap([:test])).findings == [
                {:loosened, "check project.coverage removed"}
              ]
 
-      assert [{:loosened, "check project.coverage became a goal"}] =
-               verdict(base, snap([:test, goal])).findings
+      assert [{:loosened, "check project.coverage became informational"}] =
+               verdict(base, legacy).findings
 
-      assert verdict(snap([:test, goal]), base).findings == [
+      assert verdict(legacy, base).findings == [
                {:tightened, "check project.coverage became required"}
              ]
     end
@@ -242,6 +242,20 @@ defmodule Plumbline.RatchetTest do
 
     defp api(contracts, version \\ "1.0.0"),
       do: snap([:format], contracts: contracts, version: version)
+
+    test "a multiline type needs an exact one-line approval and a breaking version bump" do
+      type = "@type t() :: %Cart{\n  total: integer()\n}"
+      base = api(%{Cart => {[type], []}})
+      head = api(%{Cart => {[], []}})
+      assert [{:breaking, change}] = Ratchet.compare(base, head)
+      assert change == "contract Cart: - " <> JSON.encode!(type)
+      refute String.contains?(change, "\n")
+      approval = "reason: Drop legacy type.\nchange: #{change}\n"
+      refute verdict(base, head, approval).passed
+      assert verdict(base, head, approval, {"1.0.0", "2.0.0"}).passed
+      wrong = String.replace(approval, "total", "count")
+      refute verdict(base, head, wrong, {"1.0.0", "2.0.0"}).passed
+    end
 
     test "an added contract or declaration passes" do
       assert verdict(api(%{}), api(%{Cart => @cart})).passed

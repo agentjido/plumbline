@@ -17,7 +17,7 @@ defmodule Plumbline.Contracts.Prompts.ScenarioReviewTheEvidenceForEachRuleTest d
       assert text =~ "--- #{path} ---"
     end
 
-    assert text =~ "The required minimum is 90%"
+    assert text =~ "A minimum is inclusive"
     assert text =~ "Scenario: Reject an expired reading"
     assert text =~ "assert Plumbline.met?(fresh)"
     assert text =~ "defmodule Plumbline.Result"

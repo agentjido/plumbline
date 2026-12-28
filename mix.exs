@@ -1,7 +1,7 @@
 defmodule Plumbline.MixProject do
   use Mix.Project
 
-  @version "1.0.0-rc.3"
+  @version "1.0.0-rc.4"
   @source_url "https://github.com/agentjido/plumbline"
 
   def project do

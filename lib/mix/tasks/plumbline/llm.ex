@@ -27,7 +27,7 @@ defmodule Mix.Tasks.Plumbline.Llm do
   Use jido_consumer, jido_design or jido_correctness for a group. Record decisions by question.
   With a question, preview its input offline. A live question defaults to one Sonnet session.
   For live questions, --provider amp uses the installed Amp CLI in its default mode. Omit --model.
-  Replay checks JSON and citations. A partial review leaves its goal unknown.
+  Replay checks JSON and citations. A partial review leaves the result unknown.
   Verify each claim independently. Record the result in --reason.
   With a consumer task, run the reference in a fresh BEAM. No model is called.
   --prompt selects prompts/VARIANT.txt. Only task.txt supplies the default score.

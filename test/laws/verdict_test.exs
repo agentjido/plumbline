@@ -7,8 +7,8 @@ defmodule Laws.VerdictTest do
   # Both verdicts use Enum.all? on lists. Check each valid row shape in
   # isolation. Only required checks can have an exception. The constructor
   # converts UTC dates to a boolean before it annotates a row.
-  defp verdict(status, required, exception) do
-    row = Assessment.annotate(%{status: status, required: required}, exception)
+  defp verdict(status, review, exception) do
+    row = Assessment.annotate(%{status: status, review: review}, exception)
     verdict(row)
   end
 
@@ -25,7 +25,7 @@ defmodule Laws.VerdictTest do
 
     law(failed_requirement(rows),
       requires: is_list(rows),
-      ensures: not passed?([%{required: true, status: :drift} | rows]),
+      ensures: not passed?([%{status: :drift} | rows]),
       proof: ~LEAN"""
       refine ⟨1, ?_⟩
       rintro (_ | depth) h
@@ -34,9 +34,9 @@ defmodule Laws.VerdictTest do
       """
     )
 
-    law(optional(rows, status),
-      requires: passed?([%{required: true, status: :met} | rows]),
-      ensures: passed?([%{required: false, status: status} | rows]),
+    law(informational_review(rows, status),
+      requires: passed?([%{status: :met} | rows]),
+      ensures: passed?([%{review: true, status: status} | rows]),
       proof: ~LEAN"""
       obtain ⟨n, hn⟩ := requires
       refine ⟨n + 1, ?_⟩
@@ -76,13 +76,11 @@ defmodule Laws.VerdictTest do
       requires: expired in [true, false],
       ensures:
         verdict(%{
-          required: true,
           status: :unknown,
           exception: %{applied: true, expired: expired}
         }) ==
           {false, false} and
           verdict(%{
-            required: true,
             status: :drift,
             exception: %{applied: true, expired: expired}
           }) ==
@@ -101,9 +99,9 @@ defmodule Laws.VerdictTest do
     law(dated_exception(expired),
       requires: expired in [true, false],
       ensures:
-        verdict(:unknown, true, %{expired: expired}) == {false, false} and
-          verdict(:drift, true, %{expired: expired}) == {false, not expired} and
-          verdict(:met, true, %{expired: expired}) == {true, true} and
+        verdict(:unknown, false, %{expired: expired}) == {false, false} and
+          verdict(:drift, false, %{expired: expired}) == {false, not expired} and
+          verdict(:met, false, %{expired: expired}) == {true, true} and
           not Assessment.annotate(%{status: :met, required: true}, %{expired: expired}).exception.applied,
       proof: ~LEAN"""
       have cases : expired = .atom "true" ∨ expired = .atom "false" := by
@@ -115,14 +113,14 @@ defmodule Laws.VerdictTest do
       """
     )
 
-    law(without_exception(required),
-      requires: required in [true, false],
+    law(without_exception(review),
+      requires: review in [true, false],
       ensures:
-        verdict(:unknown, required, nil) == {false, not required} and
-          verdict(:drift, required, nil) == {false, not required} and
-          verdict(:met, required, nil) == {true, true},
+        verdict(:unknown, review, nil) == {false, review} and
+          verdict(:drift, review, nil) == {false, review} and
+          verdict(:met, review, nil) == {true, true},
       proof: ~LEAN"""
-      have cases : required = .atom "true" ∨ required = .atom "false" := by
+      have cases : review = .atom "true" ∨ review = .atom "false" := by
         simpa [«without_exception:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left] using requires
       refine ⟨1, ?_⟩
       rintro (_ | depth) h

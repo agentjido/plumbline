@@ -40,7 +40,10 @@ defmodule Plumbline.Prompt do
 
   @spec gap(map(), String.t()) :: String.t()
   def gap(row, task) do
-    scope = if row.required, do: "", else: " Work on this advisory goal only when requested."
+    scope =
+      if row[:review],
+        do: " Review this evidence independently before proposing a change.",
+        else: ""
 
     """
     #{@principle} Compare the observed result with the declared rule.#{scope}

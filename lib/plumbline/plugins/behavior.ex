@@ -30,13 +30,8 @@ defmodule Plumbline.Plugins.Behavior do
   @spec features() :: [Path.t()]
   def features, do: Path.wildcard("{features,test}/**/*.feature")
 
-  @doc "Count named contracts and report any that did not run successfully."
+  @doc "Report any that did not run successfully."
   @spec measure(String.t(), [map()], map()) :: Plumbline.Plugin.reading()
-  def measure("behavior.contracts" = key, cases, _) do
-    count = Enum.count(cases, &contract?(&1["tags"]))
-    {%{key => count}, []}
-  end
-
   def measure("behavior.unverified" = key, cases, checks) do
     # Named selections already give a precise finding for their own failures.
     selected =

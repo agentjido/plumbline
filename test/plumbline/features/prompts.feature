@@ -1,4 +1,4 @@
-# plumbline-spec-sha256: b396bb0f0fad43a7ead8bb1121efe29f53a0dc600b4ca85d5d229420f1b5fb31
+# plumbline-spec-sha256: 348e129e97322bf0ea0706c0853f54dd2d85081eb05e4d962e26964e6475119a
 Feature: Prompt behavior
 
   Scenario: Review the evidence for each rule
@@ -15,10 +15,10 @@ Feature: Prompt behavior
     And Plumbline owns verification
 
   Scenario: Distinguish missing evidence from drift
-    Given a required check and a higher goal
+    Given a coverage check with a configured minimum
     When the measurement is missing, below the minimum or at the minimum
     Then only a measured violation of the minimum calls for a required repair
-    And work on the goal needs a request
+    And the passing measurement produces no repair prompt
 
   Scenario: Keep the consumer test independent
     Given a task for an external plugin

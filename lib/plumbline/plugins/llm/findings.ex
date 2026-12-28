@@ -83,7 +83,7 @@ defmodule Plumbline.Plugins.LLM.Findings do
     end
   end
 
-  @doc "Count only open findings against the advisory goal."
+  @doc "Count only open findings in the review."
   @spec open?(map()) :: boolean()
   def open?(item), do: item["status"] in ~w(unverified confirmed)
 

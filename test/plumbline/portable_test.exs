@@ -4,10 +4,9 @@ defmodule Plumbline.PortableTest do
   alias Plumbline.{Assessment, Check, Standard}
 
   # Keeper 8589e5a examples/v2 and examples/portable, after resolving local inputs.
-  defp quality(minimum, goal) do
+  defp quality(minimum) do
     Standard.new!("quality", [
-      Check.new!("coverage", "lines_pct", min: minimum, unit: "percent"),
-      Check.new!("coverage_goal", "lines_pct", min: goal, unit: "percent", required: false)
+      Check.new!("coverage", "lines_pct", min: minimum, unit: "percent")
     ])
   end
 
@@ -15,7 +14,7 @@ defmodule Plumbline.PortableTest do
 
   defp library do
     Standard.new!("library", [
-      quality(96, 98),
+      quality(96),
       Standard.new!("release", [preview(), Check.new!("package_rules", "package_exit", equals: 0)])
     ])
   end
@@ -23,16 +22,14 @@ defmodule Plumbline.PortableTest do
   defp library_facts(score),
     do: %{"lines_pct" => score, "preview_passed" => true, "package_exit" => 0}
 
-  defp row(id, fact, actual, target, fields \\ []) do
+  defp row(id, fact, actual, rule, fields \\ []) do
     Map.merge(
       %{
         id: id,
         fact: fact,
         actual: actual,
-        target: target,
-        required: true,
+        rule: rule,
         severity: :warning,
-        intent: :constraint,
         unit: nil,
         status: :met,
         action: :none,
@@ -60,14 +57,14 @@ defmodule Plumbline.PortableTest do
     assert assessment.results === rows
     assert assessment.errors == %{}
     assert Assessment.passed?(assessment) == ci_passes
-    refute Assessment.met?(assessment)
+    assert Assessment.met?(assessment) == (climb == [])
     assert Enum.map(Assessment.climb(assessment), & &1.id) == climb
   end
 
-  test "the library and dashboard share a standard with different coverage floors and goals" do
+  test "the library and dashboard share a standard with different coverage minimums" do
     dashboard =
       Standard.new!("dashboard", [
-        quality(92, 95),
+        quality(92),
         Standard.new!("release", [preview()]),
         Standard.new!("web", [Check.new!("bundle", "bundle_kib", max: 250, unit: "KiB")])
       ])
@@ -81,25 +78,15 @@ defmodule Plumbline.PortableTest do
       row("dashboard.web.bundle", "bundle_kib", 218, %{max: 250}, unit: "KiB", gap: 0)
     ]
 
-    for {standard, input, minimum, goal, gap, other} <- [
-          {library(), library_facts(96.53), 96, 98, 1.47, release_rows()},
-          {dashboard, facts, 92, 95, 0.8, extra}
+    for {standard, input, minimum, other} <- [
+          {library(), library_facts(96.53), 96, release_rows()},
+          {dashboard, facts, 92, extra}
         ] do
       id = standard.id <> ".quality.coverage"
       score = input["lines_pct"]
       floor = row(id, "lines_pct", score, %{min: minimum}, unit: "percent", gap: 0)
 
-      target =
-        row(id <> "_goal", "lines_pct", score, %{min: goal},
-          unit: "percent",
-          gap: gap,
-          intent: :target,
-          required: false,
-          status: :drift,
-          action: :review
-        )
-
-      verify(Plumbline.assess(standard, input), [floor, target | other], true, [target.id])
+      verify(Plumbline.assess(standard, input), [floor | other], true, [])
     end
   end
 
@@ -112,11 +99,10 @@ defmodule Plumbline.PortableTest do
           repairable: true
         ),
         Check.new!("repository.readme", "README.md", equals: true),
-        Check.new!("quality.coverage", "coverage", min: 96, unit: "percent", required: false),
+        Check.new!("quality.coverage", "coverage", min: 96, unit: "percent"),
         Check.new!("quality.latency", "latency_ms",
           direction: :minimize,
-          unit: "ms",
-          required: false
+          unit: "ms"
         )
       ])
 
@@ -136,9 +122,7 @@ defmodule Plumbline.PortableTest do
       ),
       row("service.repository.readme", "README.md", true, %{equals: true}),
       row("service.quality.coverage", "coverage", 94.2, %{min: 96},
-        required: false,
         unit: "percent",
-        intent: :target,
         status: :drift,
         action: :review,
         previous: 91,
@@ -147,9 +131,7 @@ defmodule Plumbline.PortableTest do
         trend: :improving
       ),
       row("service.quality.latency", "latency_ms", 103, %{direction: :minimize},
-        required: false,
         unit: "ms",
-        intent: :objective,
         previous: 120,
         trend: :improving
       )
@@ -164,10 +146,10 @@ defmodule Plumbline.PortableTest do
   test "a dated exception affects CI only for known drift through its last UTC day" do
     id = "library.quality.coverage"
 
-    for {score, expiry, expired, applied, gaps} <- [
-          {88, ~D[2026-12-22], false, true, {8, 10}},
-          {nil, ~D[2026-12-22], false, false, {nil, nil}},
-          {88, ~D[2026-12-21], true, false, {8, 10}}
+    for {score, expiry, expired, applied, gap} <- [
+          {88, ~D[2026-12-22], false, true, 8},
+          {nil, ~D[2026-12-22], false, false, nil},
+          {88, ~D[2026-12-21], true, false, 8}
         ] do
       opts = [
         at: ~U[2026-12-22 23:59:59Z],
@@ -192,20 +174,11 @@ defmodule Plumbline.PortableTest do
           "lines_pct",
           score,
           %{min: 96},
-          state ++ [unit: "percent", gap: elem(gaps, 0), exception: exception]
-        )
-
-      target =
-        row(
-          id <> "_goal",
-          "lines_pct",
-          score,
-          %{min: 98},
-          state ++ [unit: "percent", gap: elem(gaps, 1), required: false, intent: :target]
+          state ++ [unit: "percent", gap: gap, exception: exception]
         )
 
       result = Plumbline.assess(library(), library_facts(score), opts)
-      verify(result, [floor, target | release_rows()], applied, [floor.id, target.id])
+      verify(result, [floor | release_rows()], applied, [floor.id])
     end
   end
 end

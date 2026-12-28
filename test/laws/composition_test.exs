@@ -3,8 +3,8 @@ defmodule Laws.CompositionTest do
   use Lynx.Case
   alias Plumbline.{Check, Standard}
 
-  defp compose(required) do
-    a = %Check{id: "a", fact: "shared", rule: %{min: 0}, required: required}
+  defp compose(repairable) do
+    a = %Check{id: "a", fact: "shared", rule: %{min: 0}, repairable: repairable}
     b = %Check{id: "b", fact: "shared", rule: %{max: 1}, requires: ["a"]}
     inner = %Standard{id: "inner", checks: []} |> Standard.extend!([a, b])
     outer = %Standard{id: "outer", checks: []} |> Standard.extend!([inner])
@@ -24,11 +24,11 @@ defmodule Laws.CompositionTest do
     cutoff(Exception)
     cutoff(RuntimeError)
 
-    law(nested(required),
-      requires: required in [true, false],
-      ensures: compose(required),
+    law(nested(repairable),
+      requires: repairable in [true, false],
+      ensures: compose(repairable),
       proof: ~LEAN"""
-      have cases : required = .atom "true" ∨ required = .atom "false" := by
+      have cases : repairable = .atom "true" ∨ repairable = .atom "false" := by
         simpa [«nested:requires/1», Lynx.Term.true, Classical.or_iff_not_imp_left] using requires
       refine ⟨5, ?_⟩
       intro d h

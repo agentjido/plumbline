@@ -48,7 +48,7 @@ defmodule Plumbline.Standards.JidoTest do
     end
 
     standard = Config.standard!("project", declarations)
-    checks = Enum.filter(standard.checks, &(&1.required and &1.fact in ["test", "coverage"]))
+    checks = Enum.filter(standard.checks, &(&1.fact in ["test", "coverage"]))
     result = Project.assess(standard: %{standard | checks: checks}, command: command)
     assert_received :suite
     refute_received :suite
@@ -56,11 +56,18 @@ defmodule Plumbline.Standards.JidoTest do
   end
 
   test "the floor includes 90 percent and compares line counts before rounding" do
-    assert Assessment.passed?(assess({"PLUMBLINE_LINES 9 10", 0}))
+    for hits <- [90, 94, 95, 100] do
+      result = assess({"PLUMBLINE_LINES #{hits} 100", 0})
+      assert Assessment.passed?(result)
+      assert Assessment.met?(result)
+      assert [%{fact: "test"}, %{fact: "coverage", rule: %{min: 90}}] = result.results
+      assert [] == Assessment.climb(result)
+    end
+
     result = assess({"PLUMBLINE_LINES 899 1000", 0})
     refute Assessment.passed?(result)
 
-    assert [%{id: "project.coverage", actual: 89.9, gap: 0.1, target: %{min: 90}}] =
+    assert [%{id: "project.coverage", actual: 89.9, gap: 0.1, rule: %{min: 90}}] =
              Assessment.climb(result)
 
     refute Assessment.passed?(assess({"PLUMBLINE_LINES 89999 100000", 0}))
@@ -68,7 +75,7 @@ defmodule Plumbline.Standards.JidoTest do
 
   test "a project can raise the floor but cannot lower it" do
     result = assess({"PLUMBLINE_LINES 9 10", 0}, jido: [coverage: 95])
-    assert [%{target: %{min: 95}, gap: 5.0}] = Assessment.climb(result)
+    assert [%{rule: %{min: 95}, gap: 5.0}] = Assessment.climb(result)
 
     for threshold <- [89.9, 101, "90"] do
       assert_raise ArgumentError, ~r/Jido coverage/, fn ->
@@ -130,20 +137,18 @@ defmodule Plumbline.Standards.JidoTest do
   end
 
   @tag :tmp_dir
-  test "contracts are a goal until declared and every tagged case must pass", %{tmp_dir: dir} do
+  test "Jido checks every tagged case without requiring undeclared contracts", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       standard = Config.focus!(jido(), "behavior")
 
       assert Enum.map(standard.checks, & &1.fact) ==
-               ~w(test behavior.unverified behavior.contracts)
+               ~w(test behavior.unverified)
 
       ordinary = TestHelper.row(:passed)
       empty = run_cases(standard, [ordinary])
       assert Assessment.passed?(empty)
-      assert [gap] = Recommendation.gaps(empty, standard, nil)
-      assert gap["id"] == "project.goals.behavior.contracts"
-      assert gap["prompt"] =~ "Plumbline.BehaviorCase"
-      assert gap["verify"] == ~w(mix plumbline --only behavior)
+      assert Assessment.met?(empty)
+      assert Recommendation.gaps(empty, standard, nil) == []
 
       for tags <- [%{requirement: "limits"}, %{feature: "Limit", scenario: "inclusive"}] do
         contract = %{TestHelper.row(:passed, tags) | line: 23}
@@ -246,7 +251,7 @@ defmodule Plumbline.Standards.JidoTest do
       refute Assessment.passed?(required)
       assert [gap] = Recommendation.gaps(required, selection, nil)
       assert gap["next_step"] =~ "mix plumbline.mutate price"
-      assert [%{required: true, fact: "mutation.survivors"}] = Assessment.climb(required)
+      assert [%{fact: "mutation.survivors"}] = Assessment.climb(required)
     end)
   end
 end

@@ -89,7 +89,9 @@ defmodule Plumbline.Plugins.LLMTest do
     end
   end
 
-  test "saved results drive advisory goals, fresh climb and cache invalidation", %{tmp_dir: dir} do
+  test "saved results drive informational reviews, fresh climb and cache invalidation", %{
+    tmp_dir: dir
+  } do
     File.write!(Path.join(dir, "mix.exs"), """
     defmodule EvalFixture.MixProject do
       use Mix.Project

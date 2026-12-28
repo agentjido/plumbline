@@ -15,6 +15,6 @@ the spec, scenarios, tests and standard. Plumbline runs the checks. If
 the rule conflicts with the test, the writer can stop without an edit.
 
 For a missing measurement, request evidence. For measured drift, identify
-the rule and how to verify a repair. Act on goals only when requested.
+the rule and how to verify a repair. A passing check needs no repair.
 For a consumer trial, the task is the spec and the acceptance tests stay
 outside the prompt.

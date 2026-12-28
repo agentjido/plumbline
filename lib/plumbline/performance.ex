@@ -104,7 +104,7 @@ defmodule Plumbline.Performance do
   @spec recommend(map()) :: {String.t(), [String.t()]}
   def recommend(%{fact: "performance." <> tag} = row) do
     step =
-      row.error || "Reduce the slowest #{tag} case from #{row.actual} ms to #{row.target.max} ms."
+      row.error || "Reduce the slowest #{tag} case from #{row.actual} ms to #{row.rule.max} ms."
 
     {step, command(tag)}
   end

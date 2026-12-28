@@ -1,12 +1,13 @@
 # Decide whether a package passes
 
-A maintainer needs two answers from the same coverage reading. Can CI
-accept this revision? Has the package met every target?
+Apply the rule the maintainer selected. A minimum is inclusive. With a
+90% minimum, 89% fails by one percentage point. At 90% or above, coverage
+passes and contributes no gap. If the maintainer sets the minimum to 95%,
+90% fails by five points. Assess each configuration independently.
 
-The required minimum is 90%. The goal is 95%. Both limits are inclusive.
-At 90%, CI passes and the goal still needs five percentage points. At
-95%, both checks pass. Below 90%, CI fails even if all other checks pass.
+Use only valid evidence. A reading of 100% passes one second before expiry.
+At the expiry time and after it, report coverage as unknown and fail CI.
 
-Use only valid evidence. A reading of 100% meets both checks one second
-before expiry. At the expiry time and after it, report both checks as
-unknown and fail CI.
+CI accepts a declared skip or an active exception for known drift.
+Neither satisfies the check or its dependents. Full compliance requires
+every check to be met. Model reviews are informational.

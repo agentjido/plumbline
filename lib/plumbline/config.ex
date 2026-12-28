@@ -112,7 +112,7 @@ defmodule Plumbline.Config do
   end
 
   defp prerequisite(members, id, plugin, dependents) do
-    declared? = Enum.any?(members, &match?(%Check{id: ^id, fact: ^id, required: true}, &1))
+    declared? = Enum.any?(members, &match?(%Check{id: ^id, fact: ^id}, &1))
 
     index =
       Enum.find_index(members, fn
@@ -211,7 +211,7 @@ defmodule Plumbline.Config do
   # Keep its explicit provider and scope. Ordinary duplicates still fail validation.
   defp prefer_explicit(members) do
     chosen =
-      for %Check{required: true, metadata: %{provider: {mod, _}} = meta} = check <- members,
+      for %Check{metadata: %{provider: {mod, _}} = meta} = check <- members,
           !meta[:fallback_for],
           into: MapSet.new(),
           do: {mod, check.fact, meta[:selection]}

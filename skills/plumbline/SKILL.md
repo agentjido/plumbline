@@ -26,7 +26,7 @@ change. Use fresh checks to verify it and preserve previous passes.
    command. Use `mix plumbline.climb --compact --limit 1` for the next gap.
    After two failed attempts, record the blocker and continue independent work.
 
-Work on goals only when requested. For Jido, keep `[:jido]` and any stricter
+Inspect model reviews only when requested. For Jido, keep `[:jido]` and any stricter
 checks in the project. Run `mix plumbline` in CI. Keep live reviews out of CI.
 
 With approval for three Amp sessions, choose a new private directory and run

@@ -41,7 +41,7 @@ defmodule Plumbline.ConfigTest do
 
     assert "project.coverage" in ids(path)
     assert "project.doctor.specs" in ids(path)
-    assert "project.goals.coverage" in ids(path)
+    refute "project.goals.coverage" in ids(path)
     File.write!(path, "[:plumbline_default]")
     assert ids(path) == baseline
     File.write!(path, "[:format]")

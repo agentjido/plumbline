@@ -272,8 +272,8 @@ defmodule Plumbline.Plugins.LLM.Verification do
     unless is_list(cases) and cases != [] and Enum.all?(cases, &Events.valid?/1),
       do: raise(ArgumentError, "Missing full ExUnit evidence")
 
-    met = for r <- report.results, r.required, r.status == :met, do: r.id
-    gaps = for r <- Plumbline.climb(report), r.required, r.id in ids, do: r.id
+    met = for r <- report.results, r[:review] != true, r.status == :met, do: r.id
+    gaps = for r <- Plumbline.climb(report), r[:review] != true, r.id in ids, do: r.id
 
     %{
       standard: Ratchet.snapshot(standard, []),
@@ -285,7 +285,7 @@ defmodule Plumbline.Plugins.LLM.Verification do
       unassessed: [],
       scope: Enum.all?(ids, &(&1 in met)),
       suite: test.status == :met,
-      remaining: for(r <- report.results, r.required, r.status != :met, do: r.id)
+      remaining: for(r <- report.results, r[:review] != true, r.status != :met, do: r.id)
     }
   end
 

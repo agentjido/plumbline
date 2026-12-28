@@ -9,12 +9,12 @@ The reader returns {:error, reason} or {:ok, report}. Example report (an Elixir 
   %{"alias" => false, "revision" => true}
 ]}
 
-Each trial is one implementation. Each boolean says whether it passed that scenario. Expose exactly three advisory goals with these fact names:
-* "eval.complete" is the fraction of trials that passed BOTH scenarios, from 0 to 1. Target 1.
-* "eval.alias_failures" is the number that failed alias. Target 0.
-* "eval.revision_failures" is the number that failed revision. Target 0.
+Each trial is one implementation. Each boolean says whether it passed that scenario. Expose exactly three checks with these fact names:
+* "eval.complete" is the fraction of trials that passed BOTH scenarios, from 0 to 1. Require a minimum of 1.
+* "eval.alias_failures" is the number that failed alias. Require a maximum of 0.
+* "eval.revision_failures" is the number that failed revision. Require a maximum of 0.
 
-The example yields 0.5, 1 and 0. The first two goals drift and the last is met. Drift must not fail the assessment. All three are unknown if the reader returns an error or the report is incomplete or malformed. Require a positive integer expected count, exactly that many trial maps and both boolean results in each. Never compute a partial score.
+The example yields 0.5, 1 and 0. The first two checks drift and the last is met. Drift or missing evidence must fail the assessment. All three are unknown if the reader returns an error or the report is incomplete or malformed. Require a positive integer expected count, exactly that many trial maps and both boolean results in each. Never compute a partial score.
 
 Provide actionable climb recommendations of at least four words each. For a scenario failure, name the scenario (alias or revision) and say what to investigate. For unknown evidence, tell the user how to restore or regenerate the report. Include the word "report" in this instruction.
 

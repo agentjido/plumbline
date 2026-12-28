@@ -7,8 +7,6 @@ defmodule Plumbline.Plugins.Mix.Test do
   alias Plumbline.Plugins.Mix.Test.{Coverage, Events}
   alias Plumbline.Plugins.TestEvidence.Isolation
 
-  @add_contract "Add a named requirement with Plumbline.BehaviorCase or a Gherkin scenario and its test."
-
   @impl true
   def check, do: Check.new!("test", "test", equals: 0)
 
@@ -16,7 +14,7 @@ defmodule Plumbline.Plugins.Mix.Test do
   def command, do: Command.mix(["test" | Events.args()], :test)
 
   @impl true
-  def recommend(%{fact: "coverage", status: :drift, actual: value, target: %{min: min}} = row) do
+  def recommend(%{fact: "coverage", status: :drift, actual: value, rule: %{min: min}} = row) do
     percent = if is_float(value), do: Float.floor(value, 2), else: value
     step = "Raise line coverage from #{percent}% to at least #{min}%."
 
@@ -49,9 +47,6 @@ defmodule Plumbline.Plugins.Mix.Test do
     end
   end
 
-  def recommend(%{fact: "behavior.contracts", status: :drift}),
-    do: {@add_contract, ~w(mix plumbline --only behavior)}
-
   def recommend(%{fact: "behavior.unverified", evidence: %{cases: [row | _]}}),
     do: "Check the #{row["outcome"]} contract at #{row["file"]}:#{row["line"]}."
 
@@ -63,22 +58,12 @@ defmodule Plumbline.Plugins.Mix.Test do
   def recommend(_), do: nil
 
   @impl true
-  def prompt(%{fact: "coverage", status: :drift, target: %{min: _}} = row) do
-    priority = if row.required, do: "requirement", else: "advisory goal"
-
+  def prompt(%{fact: "coverage", status: :drift, rule: %{min: _}} = row) do
     Prompt.gap(
       row,
-      "#{recommend(row)} Meet this #{priority} by testing uncovered behavior with meaningful assertions. " <>
+      "#{recommend(row)} Meet this requirement by testing uncovered behavior with meaningful assertions. " <>
         "Use an input that exposes a wrong result. Keep thresholds and exclusions unchanged. " <>
         "Run `#{Enum.join(row.verify, " ")}` and report the new coverage."
-    )
-  end
-
-  def prompt(%{fact: "behavior.contracts", status: :drift} = row) do
-    Prompt.gap(
-      row,
-      "#{@add_contract} Start with a written rule. Assert an observable outcome. " <>
-        "Verify with `#{Enum.join(row.verify, " ")}`."
     )
   end
 
@@ -140,7 +125,7 @@ defmodule Plumbline.Plugins.Mix.Test do
           "coverage" ->
             coverage_reading(run.output)
 
-          key when key in ["behavior.contracts", "behavior.unverified"] ->
+          "behavior.unverified" = key ->
             Behavior.measure(key, cases, checks)
 
           key ->

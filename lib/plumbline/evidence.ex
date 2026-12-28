@@ -95,7 +95,7 @@ defmodule Plumbline.Evidence do
 
       files = file_hashes(standard)
 
-      {9, context, standard, files}
+      {10, context, standard, files}
       |> :erlang.term_to_binary()
       |> :erlang.md5()
       |> Base.encode16()

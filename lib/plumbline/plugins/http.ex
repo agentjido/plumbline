@@ -90,7 +90,7 @@ defmodule Plumbline.Plugins.HTTP do
   def recommend(%{status: :unknown, fact: key}),
     do: "Check the endpoint and response field for #{key}."
 
-  def recommend(row), do: "Check #{row.fact} against #{inspect(row.target)}."
+  def recommend(row), do: "Check #{row.fact} against #{inspect(row.rule)}."
 
   defp valid?("header." <> name),
     do:

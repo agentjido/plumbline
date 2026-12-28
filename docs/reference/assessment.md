@@ -24,11 +24,11 @@ alias Plumbline.{Check, Standard}
 
 standard = Standard.new!("service", [
   Check.new!("healthy", "status", equals: 200),
-  Check.new!("latency", "ms", max: 250, required: false)
+  Check.new!("latency", "ms", max: 250)
 ])
 
 assessment = Plumbline.assess(standard, %{"status" => 200, "ms" => 320})
-true = Plumbline.passed?(assessment)
+false = Plumbline.passed?(assessment)
 false = Plumbline.met?(assessment)
 [%{id: "service.latency", gap: 70}] = Plumbline.climb(assessment)
 ```
@@ -60,7 +60,7 @@ the subject, time and credentials. See the
 
 For example, one test run measures coverage of 92%. With the
 [Jido standard](../../lib/plumbline/standards/jido.ex), the 90% requirement
-passes and the 95% goal stays visible. A failed test command blocks its
+passes and coverage produces no gap. A failed test command blocks its
 dependent checks. Run `mix plumbline --only coverage` to verify a repair.
 
 [Evidence](../../lib/plumbline/evidence.ex) saves full assessments under

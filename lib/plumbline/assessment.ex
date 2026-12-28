@@ -24,18 +24,18 @@ defmodule Plumbline.Assessment do
   @spec passed?(t()) :: boolean()
   def passed?(%__MODULE__{results: rows}) do
     Enum.all?(rows, fn
-      %{required: false} -> true
+      %{review: true} -> true
       %{status: :drift, exception: %{applied: true, expired: false}} -> true
       row -> row.status in [:met, :skipped]
     end)
   end
 
-  @doc "Whether every check is met, including targets and excepted checks. A skipped check is not met."
+  @doc "Whether every selected result is met. Skips and exceptions do not count as met."
   @spec met?(t()) :: boolean()
   def met?(%__MODULE__{results: rows}), do: Enum.all?(rows, &(&1.status == :met))
 
   @doc """
-  List available requirements before goals, in declaration order. Investigate
+  List available checks in declaration order, followed by any reviews. Investigate
   missing evidence. Skipped checks are not gaps.
   """
   @spec climb(t(), keyword()) :: [map()]
@@ -45,10 +45,10 @@ defmodule Plumbline.Assessment do
     available =
       Enum.reject(rows, &(&1.status in [:met, :skipped] or is_map_key(&1, :blocked_by)))
 
-    {requirements, goals} = Enum.split_with(available, & &1.required)
+    {reviews, checks} = Enum.split_with(available, &match?(%{review: true}, &1))
 
     gaps =
-      for row <- requirements ++ goals do
+      for row <- checks ++ reviews do
         if row.status == :unknown, do: Map.put(row, :action, :investigate), else: row
       end
 

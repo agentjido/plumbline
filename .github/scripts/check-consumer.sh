@@ -109,8 +109,19 @@ defmodule ProbeTest do
   end
 end
 EOF2
-mix plumbline --only plumbline_credo --agent | tail -n 1 |
-  jq -e '.passed and (.checks[0].evidence.rules["Plumbline.Credo.NoProcessSleepInTests"] == 2)'
+# The sample deliberately violates each selected check. Require the CI exit
+# status as well as the evidence, so a command error cannot count as drift.
+expect_failure() {
+  local status=0
+  mix plumbline "$@" --agent > failure.out || status=$?
+  if [[ $status != 1 ]]; then
+    cat failure.out >&2
+    return 1
+  fi
+  tail -n 1 failure.out
+}
+expect_failure --only plumbline_credo |
+  jq -e '.passed == false and (.checks[0].evidence.rules["Plumbline.Credo.NoProcessSleepInTests"] == 2)'
 cat >.plumbline.exs <<'EOF2'
 [
   :test,
@@ -121,13 +132,13 @@ cat >.plumbline.exs <<'EOF2'
   ]
 ]
 EOF2
-mix plumbline --agent | tail -n 1 |
-  jq -e '.passed and .breakdown.goals.drift == 2 and
+expect_failure |
+  jq -e '.passed == false and .breakdown.required.drift == 2 and
     (.checks | map(.fact)) == ["test", "coverage", "test_isolation", "test_reliability"] and
     .checks[2].evidence.watched == 3 and .checks[2].actual == 1 and
     .checks[2].evidence.findings[0].children == 1 and
     .checks[3].evidence.findings[0].outcomes == ["passed", "failed"]'
-mix plumbline --only test_isolation --agent | tail -n 1 |
-  jq -e '.passed and (.checks | map(.fact)) == ["test", "test_isolation"] and .checks[1].actual == 1'
-mix plumbline --only test_reliability --agent | tail -n 1 |
-  jq -e '.passed and (.checks | map(.fact)) == ["test_reliability"] and .checks[0].actual == 1'
+expect_failure --only test_isolation |
+  jq -e '.passed == false and (.checks | map(.fact)) == ["test", "test_isolation"] and .checks[1].actual == 1'
+expect_failure --only test_reliability |
+  jq -e '.passed == false and (.checks | map(.fact)) == ["test_reliability"] and .checks[0].actual == 1'

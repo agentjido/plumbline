@@ -31,7 +31,6 @@ defmodule Plumbline.APITest do
             id: :required,
             metadata: :optional,
             repairable: :optional,
-            required: :optional,
             requires: :optional,
             rule: :required,
             severity: :optional,
@@ -41,13 +40,12 @@ defmodule Plumbline.APITest do
             id: String.t(),
             metadata: map(),
             repairable: boolean(),
-            required: boolean(),
             requires: [String.t()],
             rule: Plumbline.Measurement.rule(),
             severity: :critical | :warning | :info,
             unit: String.t() | nil
           }
-    @spec new!(:goal | :required | String.t(), String.t(), keyword()) :: t()
+    @spec new!(:required | String.t(), String.t(), keyword()) :: t()
   end
 
   public_api Plumbline.Standard do

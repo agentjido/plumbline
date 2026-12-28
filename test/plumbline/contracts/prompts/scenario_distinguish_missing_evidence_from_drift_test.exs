@@ -5,8 +5,7 @@ defmodule Plumbline.Contracts.Prompts.ScenarioDistinguishMissingEvidenceFromDrif
   scenario "Prompt behavior", "Distinguish missing evidence from drift" do
     standard =
       Standard.new!("package", [
-        Check.new!("minimum", "coverage", min: 90),
-        Check.new!("goal", "coverage", min: 95, required: false)
+        Check.new!("minimum", "coverage", min: 90)
       ])
 
     next = fn facts ->
@@ -23,9 +22,7 @@ defmodule Plumbline.Contracts.Prompts.ScenarioDistinguishMissingEvidenceFromDrif
     assert failure["prompt"] =~ "mix plumbline --only minimum"
     assert failure["prompt"] =~ "Fix its cause"
 
-    goal = next.(%{"coverage" => 90})
-    assert goal["id"] == "package.goal"
-    assert goal["prompt"] =~ "advisory goal only when requested"
-    refute goal["prompt"] =~ "required check"
+    passing = Plumbline.assess(standard, %{"coverage" => 90})
+    assert Recommendation.gaps(passing, standard, nil) == []
   end
 end

@@ -51,7 +51,7 @@ MIX_ENV=test mix compile --warnings-as-errors
    the test environment.
 2. Run `mix plumbline.climb --agent --limit 1`. Read `passed` and match the
    first gap to its entry in `checks` by `id`. If there is no gap, stop.
-   Work on goals only when requested.
+   Review saved model findings only when requested.
 3. For `unknown`, restore the measurement or resolve the prerequisite in
    `blocked_by`. For `drift`, reproduce the failure against the written
    rule. Use `prompt` to guide the smallest repair. Preserve thresholds,
@@ -98,7 +98,7 @@ reviewed local providers and keep remote checks out of the climb.
   Use [Test](lib/plumbline/plugins/mix/test.ex) for several facts from one
   run. Preserve the provider for each fact when composing standards.
 - Register built-in names in [Config](lib/plumbline/config.ex). Put Jido
-  requirements, goals and their order in [Jido](lib/plumbline/standards/jido.ex).
+  checks and their order in [Jido](lib/plumbline/standards/jido.ex).
   Use `requires` only for real prerequisites.
 - Follow [Plugin](lib/plumbline/plugin.ex) for `recommend/1` and `prompt/1`.
   Give a concrete next step and a command that verifies the change. Keep

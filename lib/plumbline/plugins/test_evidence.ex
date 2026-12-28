@@ -15,7 +15,7 @@ defmodule Plumbline.Plugins.TestEvidence do
   @identity ~w(file line module name parameters)
 
   @impl true
-  def check, do: Check.new!(:goal, @reliability, equals: 0)
+  def check, do: Check.new!(:required, @reliability, equals: 0)
 
   @doc false
   @spec checks(keyword()) :: [Check.t()]
@@ -25,7 +25,7 @@ defmodule Plumbline.Plugins.TestEvidence do
 
     isolation =
       if opts[:isolation] do
-        check = Check.new!(:goal, @isolation, equals: 0, requires: ["test"])
+        check = Check.new!(:required, @isolation, equals: 0, requires: ["test"])
         [%{check | metadata: %{provider: {Test, []}}}]
       else
         []

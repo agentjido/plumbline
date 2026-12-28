@@ -383,7 +383,7 @@ defmodule Plumbline.Plugins.QualityTest do
     assert_raise Mix.Error, fn -> Doctor.measure([]) end
   end
 
-  test "Jido shares measurements, keeps goals advisory and promotes configured Reach", %{
+  test "Jido uses each configured threshold once and only requires configured Reach", %{
     tmp_dir: dir
   } do
     project(dir, fn ->
@@ -408,22 +408,30 @@ defmodule Plumbline.Plugins.QualityTest do
 
       result = assess([:jido], command)
       assert Assessment.passed?(result)
-      refute Assessment.met?(result)
-      for row <- Assessment.climb(result), do: refute(row.required)
+      assert Assessment.met?(result)
+      assert Assessment.climb(result) == []
+      facts = Enum.map(result.results, & &1.fact)
+
+      for omitted <-
+            ~w(reach plumbline_credo ex_dna inventory.components inventory.load inventory.bench behavior.contracts),
+          do: refute(omitted in facts)
+
+      assert "inventory.usage_rules" in facts
+
+      for fact <- ~w(coverage doctor.function_docs doctor.specs),
+          do: assert(Enum.count(facts, &(&1 == fact)) == 1)
+
       assert_received :coverage
       refute_received :coverage
       assert_received :doctor
       refute_received :doctor
 
-      assert Enum.map(Enum.filter(result.results, &(&1.fact == "coverage")), & &1.target) == [
-               %{min: 90},
-               %{min: 95}
-             ]
+      assert [%{rule: %{min: 90}}] = Enum.filter(result.results, &(&1.fact == "coverage"))
 
       File.write!(".reach.exs", "[]")
       result = assess([:jido], command)
       refute Assessment.passed?(result)
-      assert [%{fact: "reach", required: true}] = Assessment.climb(result, limit: 1)
+      assert [%{fact: "reach"}] = Assessment.climb(result, limit: 1)
       strict = assess([jido: [coverage: 95, docs: 100, specs: 100]], command)
 
       assert Enum.map(Assessment.climb(strict, limit: 4), & &1.fact) ==

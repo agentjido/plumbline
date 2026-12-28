@@ -77,7 +77,7 @@ defmodule Plumbline.Plugins.GitHub.Repository do
     do: "Allow squash merges for #{repo}."
 
   def recommend(row),
-    do: "Review #{row.fact} at #{row.evidence.source}. Expected #{inspect(row.target.equals)}."
+    do: "Review #{row.fact} at #{row.evidence.source}. Expected #{inspect(row.rule.equals)}."
 
   @impl true
   def prompt(row) do

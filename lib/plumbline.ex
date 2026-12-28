@@ -50,12 +50,12 @@ defmodule Plumbline do
   @spec passed?(Assessment.t()) :: boolean()
   defdelegate passed?(assessment), to: Assessment
 
-  @doc "Returns true only if every check is met, including goals. Skipped checks are unmet."
+  @doc "Returns true only if every selected result is met. Skipped checks are unmet."
   @spec met?(Assessment.t()) :: boolean()
   defdelegate met?(assessment), to: Assessment
 
   @doc """
-  Lists available gaps in declaration order, with requirements before goals.
+  Lists available gaps in declaration order, followed by any selected reviews.
   Excludes blocked and skipped checks. Use `:limit` to request a positive number of gaps.
   """
   @spec climb(Assessment.t(), keyword()) :: [map()]
@@ -93,7 +93,7 @@ defmodule Plumbline do
       |> DateTime.shift_zone!("Etc/UTC", Calendar.UTCOnlyTimeZoneDatabase)
       |> DateTime.to_date()
 
-    required = for check <- checks, check.required, into: MapSet.new(), do: check.id
+    required = for check <- checks, not Result.review?(check), into: MapSet.new(), do: check.id
 
     Map.new(exceptions, fn
       {id, %{reason: reason, expires: %Date{} = expiry}} when is_binary(reason) ->

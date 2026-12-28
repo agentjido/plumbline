@@ -68,7 +68,7 @@ defmodule Plumbline.Plugins.LLM.Specs do
   defp required!(standard, feature) do
     checks =
       for c <- standard.checks,
-          c.required,
+          not Plumbline.Result.review?(c),
           get_in(c.metadata, [:selection, :feature]) == feature,
           do: c
 

@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Plumbline do
     --github    Also read repository settings and default branch protection with gh.
     --help, -h  Show this help without running checks.
 
-  Exit 0 when the assessment passes and 1 when it fails. Goals are advisory.
+  Exit 0 when the assessment passes and 1 when it fails. Saved model reviews are informational.
   """
 
   @impl true
@@ -88,40 +88,16 @@ defmodule Mix.Tasks.Plumbline do
     report =
       if limit = opts[:limit], do: Map.update!(full, "gaps", &Enum.take(&1, limit)), else: full
 
-    print(if(opts[:compact], do: compact(report, standard), else: report), opts)
+    print(if(opts[:compact], do: Map.delete(report, "checks"), else: report), opts)
     report["passed"]
   end
 
-  defp compact(report, standard) do
-    required = Map.new(standard.checks, &{&1.id, &1.required})
-
-    gaps =
-      for gap <- report["gaps"] do
-        Map.put(gap, "required", Map.fetch!(required, gap["id"]))
-      end
-
-    report
-    |> Map.delete("checks")
-    |> Map.put("gaps", gaps)
+  defp counts(rows) do
+    Map.merge(
+      %{total: length(rows), met: 0, drift: 0, unknown: 0, skipped: 0},
+      Enum.frequencies_by(rows, & &1.status)
+    )
   end
-
-  defp breakdown(checks) do
-    groups = Enum.group_by(checks, &category/1)
-
-    for key <- [:required, :goals, :reviews], into: %{} do
-      rows = Map.get(groups, key, [])
-      counts = Enum.frequencies_by(rows, & &1.status)
-      {key, Map.merge(%{total: length(rows), met: 0, drift: 0, unknown: 0, skipped: 0}, counts)}
-    end
-  end
-
-  defp category(%{required: true}), do: :required
-
-  defp category(%{fact: "llm." <> fact}) do
-    if String.ends_with?(fact, ".findings"), do: :reviews, else: :goals
-  end
-
-  defp category(_), do: :goals
 
   defp load_standard!(opts) do
     standard =
@@ -145,12 +121,20 @@ defmodule Mix.Tasks.Plumbline do
         IO.puts(JSON.encode!(report))
 
       opts[:mode] == :climb ->
-        Enum.each(report["gaps"], &print_gap/1)
+        print_gaps(report)
 
       true ->
         human(report)
     end
   end
+
+  defp print_gaps(%{"gaps" => [], "passed" => true}), do: Mix.shell().info("No gaps.")
+
+  defp print_gaps(%{"gaps" => []}) do
+    Mix.shell().info("Assessment failed. Inspect blocked_by with mix plumbline.climb --agent.")
+  end
+
+  defp print_gaps(report), do: Enum.each(report["gaps"], &print_gap/1)
 
   defp print_gap(%{"id" => id, "next_step" => step, "verify" => verify} = gap) do
     detail =
@@ -192,16 +176,18 @@ defmodule Mix.Tasks.Plumbline do
       )
 
     checks = Enum.map(assessment.results, &result(&1, assessment.errors))
+    {reviews, required} = Enum.split_with(checks, & &1[:review])
+    stats = counts(required)
 
     %{
       "project" => project,
       "passed" => Assessment.passed?(assessment),
       "summary" => %{
-        passed: Enum.count(checks, &(&1.status == :met)),
-        skipped: Enum.count(checks, &(&1.status == :skipped)),
-        total: length(checks)
+        passed: stats.met,
+        skipped: stats.skipped,
+        total: stats.total
       },
-      "breakdown" => breakdown(checks),
+      "breakdown" => %{required: stats, reviews: counts(reviews)},
       "checks" => checks,
       "gaps" => Recommendation.gaps(assessment, standard, opts[:github])
     }
@@ -226,7 +212,7 @@ defmodule Mix.Tasks.Plumbline do
   defp percent(value) when is_float(value), do: "#{Float.floor(value, 2)}%"
   defp percent(value), do: "#{value}%"
 
-  defp detail(%{unit: "percent", actual: value, target: %{min: min}}) when is_number(value),
+  defp detail(%{unit: "percent", actual: value, rule: %{min: min}}) when is_number(value),
     do: " #{percent(value)} (minimum #{min}%)"
 
   defp detail(%{blocked_by: ids}), do: " (blocked by #{Enum.join(ids, ", ")})"
@@ -244,7 +230,7 @@ defmodule Mix.Tasks.Plumbline do
       label =
         if check[:command], do: check[:source] || Enum.join(check.command, " "), else: check.fact
 
-      label = if check.required, do: label, else: "goal · #{label}"
+      label = if check[:review], do: "review · #{label}", else: label
 
       mark = %{met: "✓", drift: "✗", unknown: "?", skipped: "-"}[check.status]
       Mix.shell().info("  #{mark} #{label}#{detail(check)}")
@@ -259,9 +245,22 @@ defmodule Mix.Tasks.Plumbline do
 
     Enum.each(errors, &Mix.shell().info(&1))
 
-    verdict = if report["passed"], do: "PASS", else: "FAIL"
-    summary = report["summary"]
-    Mix.shell().info("#{verdict} · #{summary.passed}/#{summary.total} checks#{skipped(summary)}")
+    print_summary(report["passed"], report["summary"], report["breakdown"].reviews.total)
+  end
+
+  defp print_summary(passed?, summary, reviews) do
+    if reviews > 0 do
+      label = if reviews == 1, do: "review", else: "reviews"
+      Mix.shell().info("#{reviews} informational #{label}")
+    end
+
+    if summary.total > 0 or reviews == 0 do
+      verdict = if passed?, do: "PASS", else: "FAIL"
+
+      Mix.shell().info(
+        "#{verdict} · #{summary.passed}/#{summary.total} checks#{skipped(summary)}"
+      )
+    end
   end
 
   defp skipped(%{skipped: 0}), do: ""

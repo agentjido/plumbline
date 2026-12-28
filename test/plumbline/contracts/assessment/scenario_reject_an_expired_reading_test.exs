@@ -5,8 +5,7 @@ defmodule Plumbline.Contracts.Assessment.ScenarioRejectAnExpiredReadingTest do
   scenario "Package assessment", "Reject an expired reading" do
     standard =
       Standard.new!("package", [
-        Check.new!("minimum", "coverage", min: 90),
-        Check.new!("goal", "coverage", min: 95, required: false)
+        Check.new!(:required, "coverage", min: 90)
       ])
 
     expiry = ~U[2026-01-01 12:00:00Z]
@@ -22,16 +21,12 @@ defmodule Plumbline.Contracts.Assessment.ScenarioRejectAnExpiredReadingTest do
     fresh = assess.(-1)
     assert Plumbline.passed?(fresh)
     assert Plumbline.met?(fresh)
-    assert [%{actual: 100}, %{actual: 100}] = fresh.results
+    assert [%{actual: 100, status: :met}] = fresh.results
 
     for offset <- [0, 1] do
       expired = assess.(offset)
       refute Plumbline.passed?(expired)
-      assert [minimum, goal] = expired.results
-
-      for row <- [minimum, goal] do
-        assert %{status: :unknown, reason: :stale_evidence, actual: nil} = row
-      end
+      assert [%{status: :unknown, reason: :stale_evidence, actual: nil}] = expired.results
     end
   end
 end

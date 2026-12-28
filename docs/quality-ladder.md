@@ -1,16 +1,15 @@
 # Choose checks for a project
 
 The [project configuration](../.plumbline.exs) selects an ordered list
-of requirements and goals. Earlier releases used a cumulative ladder.
+of checks. Earlier releases used a cumulative ladder.
 See the [0.9 design](https://github.com/agentjido/plumbline/blob/84142ca/docs/quality-ladder.md)
 for the original proposals.
 
 ## Local Jido standard
 
 The [Jido standard](../guides/getting-started.md#use-the-jido-standard)
-combines the local baseline with required checks and goals. Core uses the
-requirement flag on each check. A group name has no effect on the verdict.
-Coverage and Doctor each supply one observation for both thresholds.
+combines the local baseline with package checks. Each check has one rule.
+A group name has no effect on the verdict.
 Coverage excludes `test/support/` from totals and file rankings. Doctor checks
 documentation on public modules and their public functions. It checks specs
 and struct types in public and hidden modules and lists public findings first.

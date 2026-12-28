@@ -37,7 +37,7 @@ defmodule Plumbline.Standards.JidoLLM do
      "Walk one extension through the contract, implementation and tests. Have a maintainer check each required edit."}
   ]
 
-  @doc "Collect related questions together while retaining one goal per question."
+  @doc "Collect related questions together while retaining one result per question."
   @spec groups() :: [{String.t(), [String.t()]}]
   def groups do
     [

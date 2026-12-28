@@ -1,11 +1,11 @@
-# plumbline-spec-sha256: 5779d33a4ed3d4b5088aa3e9d080972ee28891d82c1eeb95f54d3cfb2e74f319
+# plumbline-spec-sha256: d927235d59cfbc24deb7201687517213cc3f0ea876466209fb3aa561732351c4
 Feature: Package assessment
 
-  Scenario: Distinguish the minimum from the goal
-    Given a required coverage of 90 percent and a goal of 95 percent
-    When coverage increases from 90 to 95 percent
-    Then both readings pass CI
-    And only the second reading meets every target
+  Scenario: Apply the configured minimum
+    Given coverage of 90 percent
+    When the maintainer raises the minimum from 90 to 95 percent
+    Then the first assessment passes with no gap
+    And the second fails with a gap of five percentage points
 
   Scenario: Reject coverage below the minimum
     Given a required coverage of 90 percent
@@ -15,5 +15,5 @@ Feature: Package assessment
   Scenario: Reject an expired reading
     Given a coverage reading of 100 percent with an expiry time
     When the assessment runs one second before expiry, at expiry and one second later
-    Then both checks pass before expiry
-    And both checks are unknown and CI fails at and after expiry
+    Then coverage passes before expiry
+    And coverage is unknown and CI fails at and after expiry

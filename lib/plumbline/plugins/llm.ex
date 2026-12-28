@@ -7,7 +7,7 @@ defmodule Plumbline.Plugins.LLM do
   @impl true
   def check, do: checks([])
 
-  @doc "Declare advisory goals for complete implementations and each acceptance test."
+  @doc "Read saved reviews for complete implementations and each acceptance test."
   @spec checks(keyword()) :: [Check.t()]
   def checks(opts) do
     opts = Keyword.validate!(opts, [:targets])
@@ -16,23 +16,23 @@ defmodule Plumbline.Plugins.LLM do
     unless is_list(names) and names != [] and Enum.uniq(names) == names,
       do: raise(ArgumentError, "expected unique eval targets under test/plumbline/evals/")
 
-    Enum.flat_map(names, &goals(Trials.target!(&1)))
+    Enum.flat_map(names, &reviews(Trials.target!(&1)))
   end
 
-  defp goals(%{question: names}) when is_list(names),
-    do: Enum.flat_map(names, &goals(Trials.target!(&1)))
+  defp reviews(%{question: names}) when is_list(names),
+    do: Enum.flat_map(names, &reviews(Trials.target!(&1)))
 
-  defp goals(%{name: name, question: _}), do: [goal(name, "findings", max: 0)]
+  defp reviews(%{name: name, question: _}), do: [review(name, "findings", max: 0)]
 
-  defp goals(%{name: name, scenarios: scenarios}) do
-    complete = goal(name, "complete", min: 1)
-    [complete | Enum.map(scenarios, &goal(name, "failures." <> slug(&1), max: 0))]
+  defp reviews(%{name: name, scenarios: scenarios}) do
+    complete = review(name, "complete", min: 1)
+    [complete | Enum.map(scenarios, &review(name, "failures." <> slug(&1), max: 0))]
   end
 
   defp slug(name), do: String.replace(name, ~r/[^\w-]+/, "_")
 
-  defp goal(name, suffix, rule) do
-    check = Check.new!(:goal, "llm.#{name}.#{suffix}", rule)
+  defp review(name, suffix, rule) do
+    check = Check.new!(:required, "llm.#{name}.#{suffix}", rule)
     %{check | metadata: %{provider: {__MODULE__, [target: name]}}}
   end
 

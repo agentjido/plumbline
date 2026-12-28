@@ -1,11 +1,11 @@
-# plumbline-spec-sha256: e5f870edd2c4c1039170d927e10c15e438568036b15e2d0df4dfdb35215e8872
+# plumbline-spec-sha256: 0c293a9d4d5a0274d0d056341f12b72f978cb1e49147d3bd9d203bf2f633d4d7
 Feature: Next action
 
-  Scenario: Select requirements before goals
-    Given a missed goal followed by two failed requirements
+  Scenario: Select checks in declaration order
+    Given failed coverage, formatting and compilation checks in that order
     When the maintainer asks for one action
-    Then the first failed requirement comes first
-    And the full list keeps both requirements ahead of the goal
+    Then only coverage is selected
+    And the full list keeps all three checks in declaration order
 
   Scenario: Resolve a prerequisite first
     Given tests require successful compilation
