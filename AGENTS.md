@@ -21,6 +21,9 @@ independently.
    check that rejects every dated reading passes a test at expiry. The
    [expiry test](test/plumbline/contracts/assessment/scenario_reject_an_expired_reading_test.exs)
    also checks a valid reading one second earlier.
+   For a reviewed source change, run
+   `mix plumbline.mutate --spec NAME --counterexample FILE`. Confirm that
+   the named scenario detects the change. A compile error gives no credit.
 4. If a rule is unclear or conflicts with a reviewed test, report the
    conflict for a maintainer to decide. For a requested behavior change,
    review the spec, scenarios and assertions together before updating
@@ -83,6 +86,9 @@ built-in prompts.
 Use fixtures for offline tests. Get explicit permission before a live
 model call. Review the files that a live run will send. A spec climb
 includes this file. Keep credentials out of all inputs.
+Review `test/plumbline/specs/NAME.json` when present. Keep the writer's
+file list small. Include all inputs needed by the verifier. Trust only
+reviewed local providers and keep remote checks out of the climb.
 
 ## Change a check
 

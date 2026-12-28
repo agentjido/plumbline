@@ -1,51 +1,107 @@
 defmodule Plumbline.SpecClimbTest do
   use ExUnit.Case
-  alias Mix.Tasks.Plumbline.Llm
-  alias Plumbline.Plugins.LLM.{Climb, Specs, Verification, Workspace}
+  alias Mix.Tasks.Plumbline.{Llm, Mutate}
+  alias Plumbline.Plugins.LLM.{Climb, Inputs, Specs, Verification, Workspace}
   @moduletag :tmp_dir
   @moduletag timeout: 180_000
   @support Path.expand("../support/spec_climb", __DIR__)
 
-  setup %{tmp_dir: dir} do
-    app = Path.join(dir, "app")
+  setup {Plumbline.TestProject, :setup}
 
-    for path <-
-          ~w(lib guidance test/plumbline/features test/plumbline/specs test/plumbline/contracts/number),
-        do: File.mkdir_p!(Path.join(app, path))
+  test "a writer list never falls back to the whole project on invalid input", ctx do
+    File.cd!(ctx.app, fn ->
+      path = "test/plumbline/specs/number.json"
+      File.mkdir_p!("test/support")
+      File.write!("test/support/helper.ex", "# helper")
 
-    put = fn path, data -> File.write!(Path.join(app, path), data) end
+      for data <- [
+            %{unknown: []},
+            %{writer: nil},
+            %{writer: []},
+            %{writer: ["lib/missing.ex"]},
+            %{writer: ["lib/tiny.ex", "lib/tiny.ex"]},
+            %{writer: ["test/support/helper.ex"]},
+            %{writer: ["lib/tiny.ex", "mix.exs"]},
+            %{writer: ["lib/../lib/tiny.ex"]},
+            %{verify: [".."]},
+            %{verify: ["deps"]},
+            %{verify: ["/tmp"]},
+            %{verify: [".git"]},
+            %{local_providers: [true]}
+          ] do
+        File.write!(path, JSON.encode!(data))
+        assert_raise ArgumentError, fn -> Inputs.project!("number") end
+      end
 
-    put.(
-      "mix.exs",
-      "defmodule Tiny.MixProject do\n  use Mix.Project\n  def project, do: [app: :tiny, prune_code_paths: false, version: \"0.1.0\"]\nend\n"
-    )
+      File.write!(path, JSON.encode!(%{writer: ["lib/tiny.ex", "test/support/helper.ex"]}))
+      {_, spec, _} = Inputs.project!("number")
+      refute Inputs.editable?(spec.policy, "test/support/helper.ex")
+      refute Inputs.editable?(spec.policy, "lib/other.ex")
+      assert Inputs.editable?(spec.policy, "lib/tiny.ex")
 
-    put.(".plumbline.exs", "[:test, :behavior]\n")
-    put.("lib/tiny.ex", "defmodule Tiny do\n  def value, do: 0\nend\n")
-    put.("test/test_helper.exs", "ExUnit.start()\n")
+      File.write!(path, JSON.encode!(%{verify: ["checks"]}))
+      assert_raise File.Error, fn -> Inputs.project!("number") end
+      File.ln_s!("..", "checks")
+      assert_raise ArgumentError, ~r/Unsafe path/, fn -> Inputs.project!("number") end
+    end)
+  end
 
-    put.(
-      "test/keep_test.exs",
-      "defmodule KeepTest do\n use ExUnit.Case\n test \"keep\", do: assert(is_integer(Tiny.value()))\nend\n"
-    )
+  test "naming a remote or performance provider cannot make it local" do
+    for module <- [
+          Plumbline.Plugins.HTTP,
+          Plumbline.Plugins.GitHub.Repository,
+          Plumbline.Performance
+        ] do
+      check = %{metadata: %{provider: {module, []}}}
+      refute Plumbline.Config.local?(check, [inspect(module)])
+    end
+  end
 
-    put.("test/plumbline/specs/number.md", "One")
-    put.("guidance/dependencies.md", "Review numbers")
+  test "a malformed or stale counterexample cannot edit the project", ctx do
+    File.cd!(ctx.app, fn ->
+      base = %{scenario: "One", file: "lib/tiny.ex", before: "do: 0", after: "do: 1"}
+      original = File.read!(base.file)
 
-    put.(
-      "test/plumbline/features/number.feature",
-      "# plumbline-spec-sha256: #{Specs.sha("One")}\nFeature: Number\nScenario: One\nGiven a value\nWhen read\nThen one\n"
-    )
+      for edit <- [
+            %{},
+            Map.put(base, :extra, true),
+            %{base | file: "test/keep_test.exs"},
+            %{base | scenario: "Other"},
+            %{base | before: "absent"},
+            %{base | before: "do"},
+            %{base | after: base.before}
+          ] do
+        File.write!("case.json", JSON.encode!(edit))
+        assert_raise Mix.Error, fn -> Mutate.run(~w(--spec number --counterexample case.json)) end
+      end
 
-    put.(
-      "test/plumbline/contracts/number/01.exs",
-      "defmodule ValueTest do\n use Plumbline.BehaviorCase\n scenario \"Number\", \"One\" do\n assert 1 == Tiny.value()\n end\nend\n"
-    )
+      assert_raise Mix.Error, fn ->
+        Mutate.run(~w(--spec number --counterexample case.json --list))
+      end
 
-    lib = Path.join(dir, "beams")
-    File.mkdir!(lib)
-    File.ln_s!(Path.expand(Mix.Project.app_path()), Path.join(lib, "plumbline"))
-    {:ok, app: app, lib: lib}
+      assert File.read!(base.file) == original
+    end)
+  end
+
+  test "a broken original, compile error or unrelated assertion cannot detect a change", ctx do
+    set_env("ERL_LIBS", ctx.lib)
+
+    File.cd!(ctx.app, fn ->
+      command = ~w(--spec number --counterexample case.json)
+      edit = %{file: "lib/tiny.ex", scenario: "One", before: "do: 0", after: "do: ("}
+      File.write!("case.json", JSON.encode!(edit))
+      assert_raise Mix.Error, ~r/original scenario must pass/, fn -> Mutate.run(command) end
+
+      path = "test/plumbline/contracts/number/01.exs"
+      proof = File.read!(path) |> String.replace("1 ==", "0 <=")
+      File.write!(path, proof)
+      assert_raise Mix.Error, ~r/Missing assertion evidence/, fn -> Mutate.run(command) end
+
+      extra = " test \"another case\", do: assert(Tiny.value() == 0)\nend\n"
+      File.write!(path, String.replace_suffix(proof, "end\n", extra))
+      File.write!("case.json", JSON.encode!(%{edit | after: "do: 1"}))
+      assert_raise Mix.Error, ~r/unrelated assertion/, fn -> Mutate.run(command) end
+    end)
   end
 
   defp run(ctx, exe, name, opts \\ []) do

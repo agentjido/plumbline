@@ -50,8 +50,10 @@ defmodule Plumbline.Config do
   }
 
   @doc false
-  @spec local?(map()) :: boolean()
-  def local?(%{metadata: %{provider: {plugin, _}}}),
+  @spec local?(map(), [String.t()]) :: boolean()
+  def local?(check, trusted \\ [])
+
+  def local?(%{metadata: %{provider: {plugin, _}}}, trusted),
     do:
       plugin not in [
         Plumbline.Plugins.TestEvidence,
@@ -59,9 +61,9 @@ defmodule Plumbline.Config do
         Plumbline.Performance,
         Plumbline.Plugins.HTTP
       ] and
-        plugin in Map.values(@plugins)
+        (plugin in Map.values(@plugins) or inspect(plugin) in trusted)
 
-  def local?(_), do: false
+  def local?(_, _), do: false
 
   @doc """
   Load the project standard from a trusted Elixir file.

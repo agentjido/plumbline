@@ -1,0 +1,6 @@
+{
+  "scenario": "Reject an expired reading",
+  "file": "lib/plumbline/result.ex",
+  "before": "DateTime.compare(at, expiry) != :lt",
+  "after": "DateTime.compare(at, expiry) == :gt"
+}

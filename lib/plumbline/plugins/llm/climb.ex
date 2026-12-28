@@ -1,6 +1,6 @@
 defmodule Plumbline.Plugins.LLM.Climb do
   @moduledoc false
-  alias Plumbline.Plugins.LLM.{Codex, Specs, Verification, Workspace}
+  alias Plumbline.Plugins.LLM.{Codex, Inputs, Specs, Verification, Workspace}
 
   @spec run(keyword(), function() | nil) :: nil
   def run(opts, writer \\ nil) do
@@ -9,19 +9,25 @@ defmodule Plumbline.Plugins.LLM.Climb do
     root = File.cwd!()
     out = output!(opts[:live], root)
     {writer, sandbox} = writer!(opts[:provider], out, writer)
-    files = Workspace.source(root)
-    standard = Plumbline.Config.load!()
+    {standard, spec, files} = Inputs.project!(opts[:spec])
+    trusted = spec.policy.local_providers
 
-    if out && not Enum.all?(standard.checks, &Plumbline.Config.local?/1),
-      do: raise(ArgumentError, "Live climbs require a standard with only local built-in checks")
+    if out && not Enum.all?(standard.checks, &Plumbline.Config.local?(&1, trusted)),
+      do:
+        raise(
+          ArgumentError,
+          "Live climbs accept only local built-in checks or explicitly trusted local providers"
+        )
 
-    spec = Specs.load!(opts[:spec], standard)
     ids = Map.keys(spec.scenarios)
 
     assessment =
       if out,
-        do: Verification.full(root, files, ids, sandbox),
-        else: Verification.preview(standard, files, ids)
+        do: Verification.full(root, files, ids, sandbox, trusted),
+        else: Verification.preview(standard, files, ids, trusted)
+
+    if assessment.standard != Plumbline.Ratchet.snapshot(standard, []) and out != nil,
+      do: raise(ArgumentError, "The copy changed the project standard. Check verifier inputs")
 
     base = Verification.reviewed!(assessment, spec.scenarios)
     inputs = %{spec: spec, source: files}
@@ -53,7 +59,7 @@ defmodule Plumbline.Plugins.LLM.Climb do
         {:preview, state}
       end
 
-    ^files = Workspace.source(root)
+    ^files = Workspace.source(root, spec.policy.verify)
     if out, do: true = Workspace.manifest(final.dir) == final.files
 
     publish(status, final, start, opts[:agent])
@@ -167,12 +173,10 @@ defmodule Plumbline.Plugins.LLM.Climb do
       nil ->
         nil
 
-      prompt when not is_nil(s.writer) and is_nil(s.sandbox) ->
-        %{prompt | provider: "fixture"}
-
       prompt ->
         contracts = for {_, item} <- s.spec.scenarios, path <- [item.file, item.active], do: path
-        Codex.prepare(with_rejected_edit(prompt, s), s.dir, s.files, contracts)
+        request = Codex.prepare(with_rejected_edit(prompt, s), s.dir, s.files, contracts)
+        if s.writer && !s.sandbox, do: %{request | provider: "fixture"}, else: request
     end
   end
 
@@ -267,7 +271,7 @@ defmodule Plumbline.Plugins.LLM.Climb do
           changes == [] ->
             stop(s, entry, :invalid_output)
 
-          not Enum.all?(changes, &Workspace.editable?/1) ->
+          not Enum.all?(changes, &Inputs.editable?(s.spec.policy, &1)) ->
             stop(s, Map.put(entry, :changes, changes), :protected_edit)
 
           true ->
@@ -323,7 +327,13 @@ defmodule Plumbline.Plugins.LLM.Climb do
 
   defp verify(s, dir, files, entry, focus, changes) do
     head =
-      Verification.full(dir, files, Map.keys(s.spec.scenarios), s.sandbox)
+      Verification.full(
+        dir,
+        files,
+        Map.keys(s.spec.scenarios),
+        s.sandbox,
+        s.spec.policy.local_providers
+      )
       |> Verification.reviewed!(s.spec.scenarios)
 
     ^files = Workspace.manifest(dir)

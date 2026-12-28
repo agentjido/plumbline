@@ -51,8 +51,6 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
   (allow network-outbound (remote ip "localhost:*"))
   (deny file-write*)
   (allow file-write* (subpath (param "COPY")) (literal "/dev/null"))
-  (deny file-write* (subpath (param "TESTS")) (subpath (param "CODE"))
-    (literal (param "PROJECT")) (literal (param "STANDARD")))
   (deny file-read-data (subpath (param "HOME")) (subpath (param "SOURCE")) (subpath (param "OUTPUT")))
   (allow file-read-data (subpath (param "COPY")) (subpath (param "DEPS"))
     (subpath (param "BUILD")) (subpath (param "OTP")) (subpath (param "ELIXIR"))
@@ -76,14 +74,10 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
     params = [
       "HOME=" <> System.user_home!(),
       "COPY=" <> root,
-      "TESTS=" <> Path.join(root, "test"),
-      "CODE=" <> Path.join(root, "lib"),
-      "PROJECT=" <> Path.join(root, "mix.exs"),
-      "STANDARD=" <> Path.join(root, ".plumbline.exs"),
       "OUTPUT=" <> out,
       "SOURCE=" <> source,
       "DEPS=" <> deps,
-      "BUILD=" <> Path.join(source, "_build/test"),
+      "BUILD=" <> Path.join(source, "_build"),
       "ELIXIR=" <> elixir,
       "OTP=" <> otp,
       "ARCHIVES=" <> archives,
@@ -92,6 +86,20 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
       "MIX=" <> Path.join(package, "mix.exs")
     ]
 
+    # Protect every copied input, including scripts used by local checks.
+    inputs = File.ls!(root) -- ~w(.tmp _build deps cover tmp)
+    protected = Enum.with_index(inputs, fn path, i -> {"INPUT#{i}", Path.join(root, path)} end)
+    params = params ++ Enum.map(protected, fn {key, value} -> key <> "=" <> value end)
+
+    profile =
+      @verifier <>
+        Enum.map_join(protected, "\n", fn {key, _} ->
+          ~s|(deny file-write* (subpath (param "#{key}")))|
+        end)
+
+    build =
+      List.keyfind(env, "MIX_BUILD_PATH", 0, {nil, Path.join(root, "_build/test")}) |> elem(1)
+
     clean =
       [
         "PATH=#{elixir}/bin:#{otp}/bin:/usr/bin:/bin",
@@ -99,12 +107,12 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
         "TMPDIR=" <> home,
         "MIX_ARCHIVES=" <> archives,
         "ERL_FLAGS=+S 4:4",
-        "ERL_LIBS=" <> Path.join(root, "_build/test/lib")
+        "ERL_LIBS=" <> Path.join(build, "lib")
       ] ++ Enum.map(env, fn {key, value} -> key <> "=" <> value end)
 
     System.cmd(
       @sandbox,
-      Enum.concat([flags(params), ["-p", @verifier, "/usr/bin/env", "-i"], clean, [bin | args]]),
+      Enum.concat([flags(params), ["-p", profile, "/usr/bin/env", "-i"], clean, [bin | args]]),
       stderr_to_stdout: true
     )
   end

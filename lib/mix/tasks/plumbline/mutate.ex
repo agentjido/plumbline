@@ -1,11 +1,15 @@
 defmodule Mix.Tasks.Plumbline.Mutate do
   use Mix.Task
   alias Mix.Tasks.Plumbline, as: CLI
-  alias Plumbline.Plugins.Mutation.{Job, Target}
+  alias Plumbline.Plugins.Mutation.{Counterexample, Job, Target}
 
   @shortdoc "Test single-expression mutations for a named target"
   @moduledoc """
-  Run `mix plumbline.mutate NAME` for a target in test/plumbline/mutations/.
+  Usage: mix plumbline.mutate NAME [--list] [--only IDS]
+  Select a target in test/plumbline/mutations/.
+  Run `mix plumbline.mutate --spec NAME --counterexample FILE [--agent]`
+  to check one scenario against a reviewed JSON replacement in a copy.
+  This runs trusted code with your permissions. A survivor exits 1.
   Use --list to preview changes. --only m001,m002 selects IDs from that list.
   Use --contracts DIR to select a different target directory.
   Repeat --module, --test-path or --recompile to select sources and tests.
@@ -18,6 +22,9 @@ defmodule Mix.Tasks.Plumbline.Mutate do
   Focused and partial reports cannot replace a full assessment.
   """
   @switches [
+    spec: :string,
+    counterexample: :string,
+    agent: :boolean,
     list: :boolean,
     only: :keep,
     module: :keep,
@@ -49,13 +56,28 @@ defmodule Mix.Tasks.Plumbline.Mutate do
       {true, _, []} ->
         Mix.shell().info(@moduledoc)
 
+      {_, [], []} ->
+        unless opts[:spec] && opts[:counterexample], do: Mix.raise(@moduledoc)
+        counterexample(opts)
+
       {_, [name], []} ->
+        if Keyword.take(opts, [:spec, :counterexample, :agent]) != [], do: Mix.raise(@moduledoc)
         if run_target(name, nil, opts) == :unreviewed, do: exit({:shutdown, 1})
         :ok
 
       _ ->
         Mix.raise("Usage: mix plumbline.mutate NAME [--list] [--only IDS] [--help]")
     end
+  end
+
+  defp counterexample(opts) do
+    Keyword.validate!(opts, [:spec, :counterexample, :agent])
+    result = Counterexample.run!(opts[:spec], opts[:counterexample])
+    message = "#{result.status} · #{result.scenario} · #{result.test}"
+    Mix.shell().info(if opts[:agent], do: JSON.encode!(result), else: message)
+    if result.status != :detected, do: exit({:shutdown, 1})
+  rescue
+    e in [ArgumentError, File.Error, JSON.DecodeError] -> Mix.raise(Exception.message(e))
   end
 
   @doc false

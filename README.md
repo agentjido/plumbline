@@ -26,7 +26,7 @@ coverage passes and climb can still recommend tests for uncovered lines.
 
 ## Try Plumbline on itself
 
-This repository uses its own standard to check 13 scenarios. Start with
+This repository uses its own standard to check 16 scenarios. Start with
 one question. Can CI pass at 90% coverage when the goal is 95%?
 
 | Specification | Gherkin | Executable tests |
@@ -35,6 +35,7 @@ one question. Can CI pass at 90% coverage when the goal is 95%?
 | [Next action](test/plumbline/specs/climb.md) | [Order, prerequisites and missing evidence](test/plumbline/features/climb.feature) | [Climb tests](test/plumbline/contracts/climb) |
 | [Standard ratchet](test/plumbline/specs/ratchet.md) | [Stricter rules, removal and approval](test/plumbline/features/ratchet.feature) | [Ratchet tests](test/plumbline/contracts/ratchet) |
 | [Prompt behavior](test/plumbline/specs/prompts.md) | [Review, retry, repair and consumer tasks](test/plumbline/features/prompts.feature) | [Prompt tests](test/plumbline/contracts/prompts) |
+| [Verify a change](test/plumbline/specs/verification.md) | [Counterexamples, writer input and local checks](test/plumbline/features/verification.feature) | [Verification tests](test/plumbline/contracts/verification) |
 
 After [contributor setup](AGENTS.md#set-up-the-test-environment), run these
 commands from this checkout. They need no model or API key.
@@ -228,6 +229,7 @@ An empty `verify` list means you need human review or more evidence.
 | Compare results by model and documentation | `mix plumbline.llm custom_plugin --compare BASE CANDIDATE` |
 | Check results for a held-out task | `mix plumbline.llm custom_plugin --validate BASE CANDIDATE --prompt beginner` |
 | Inspect the mutation candidates in this checkout | `mix plumbline.mutate measurement --list` |
+| Check one scenario with a known wrong implementation | `mix plumbline.mutate --spec NAME --counterexample FILE` |
 | Run the Measurement mutation tests | `mix plumbline.mutate measurement` |
 | Check one change without replacing the full report | `mix plumbline.mutate measurement --only m001` |
 | Save verified groups and export test credit | `mix plumbline.mutate measurement --checkpoint --out tmp/measurement.json` |
@@ -318,8 +320,21 @@ preview the selected files before authorizing `--live`. Codex proposes
 changes only to `lib/**/*.ex` in a copy. Plumbline runs the focused test
 and full assessment. A retry starts from the last accepted copy with
 feedback about the rejected change. The original checkout stays intact.
+For a large project, [select writer files and local checks](guides/getting-started.md#select-writer-files-and-local-checks)
+in `test/plumbline/specs/NAME.json`. The verifier keeps the full library.
 
 ### Defect detection
+
+Try a [counterexample](test/plumbline/counterexamples/expiry.json) that
+accepts a reading at the exact instant it expires.
+
+```sh
+mix plumbline.mutate --spec assessment --counterexample test/plumbline/counterexamples/expiry.json
+```
+
+The expiry scenario should detect the changed comparison. A survivor
+means the test still passed. Inspect the change before you run it.
+It executes in a copy with your permissions.
 
 Run `mix plumbline.mutate measurement` in this checkout to compare ExUnit
 and Lynx results for one changed expression at a time. For a new target, set `sites: :auto` to find

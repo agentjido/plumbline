@@ -648,13 +648,13 @@ the package passes CI. A five-point gap remains until it reaches 95%.
 The preview runs the local project checks in the checkout. It lists
 the selected scenarios and their results. It starts no coding process.
 Add `--agent` for the JSON report and read `spec.scenarios`. Try `--spec climb`,
-`--spec ratchet` or `--spec prompts` for the other specifications.
+`--spec ratchet`, `--spec prompts` or `--spec verification` for the other specifications.
 
-If the standard includes custom or remote providers, the preview runs
+If the standard includes unlisted custom providers or remote providers, the preview runs
 only the local behavior checks and their prerequisites. In this case
 `project_passed` is `null`, `passed` is false and `unassessed` lists the
 omitted check IDs. Use `scope_passed` for the selected feature. Live
-editing requires a full standard of local built-in checks.
+editing requires a full standard of local checks.
 
 ### Add a spec to another package
 
@@ -717,6 +717,66 @@ in the question's `context.json`. See [Review a question](#review-a-question).
 The review is advisory. A maintainer decides how to resolve a conflict
 between a rule and a test before a writer changes the implementation.
 
+### Check a scenario with a counterexample
+
+Write down one specific mistake a test should catch. In this checkout,
+`test/plumbline/counterexamples/expiry.json` changes the expiration boundary.
+
+```json
+{
+  "scenario": "Reject an expired reading",
+  "file": "lib/plumbline/result.ex",
+  "before": "DateTime.compare(at, expiry) != :lt",
+  "after": "DateTime.compare(at, expiry) == :gt"
+}
+```
+
+```sh
+mix plumbline.mutate --spec assessment --counterexample test/plumbline/counterexamples/expiry.json --agent
+```
+
+Review the replacement first. It runs with your permissions in temporary
+copies. The scenario title must match one reviewed test. The literal
+`before` text must occur once in the selected library file. Plumbline
+runs the original, the replacement and the original again. Both original
+runs must pass with the same cases. Only a failed assertion in the named
+scenario counts as `detected`. A `survived` result exits 1. Check that the
+change really violates the rule before you strengthen the test. A failed
+build or unrelated failure gives an error. This command makes no model
+calls and leaves the saved mutation assessment unchanged.
+
+### Select writer files and local checks
+
+Optionally add `test/plumbline/specs/NAME.json` beside `NAME.md`.
+For example, a project with two local checks can use this file.
+
+```json
+{
+  "writer": ["lib/cart.ex", "lib/cart/total.ex", "test/support/cart.ex"],
+  "verify": ["checks", "examples", "components.md", "guides"],
+  "local_providers": ["Cart.Checks.Components", "Cart.Checks.Export"]
+}
+```
+
+- `writer` selects existing Elixir files in `lib/` and `test/support/`.
+  Select at least one library file. Only the listed library files can
+  change. Guidance and all reviewed tests for the feature stay in the prompt.
+  Omit this key to use all library and support source files and permit
+  new library files. Check `next.context`, `next.allowed` and
+  `next.input_bytes` in a preview with a pending scenario.
+- `verify` adds top-level files and directories to the verification copy.
+  Include the scripts and data your checks need, including documentation.
+  Use exact names. Links and parent paths are invalid. The verifier keeps
+  all library files, tests and project configuration. Extra verifier files
+  stay out of the writer prompt.
+- `local_providers` names trusted custom plugin modules from the standard.
+  Read their code first. Provider callbacks run with the host's permissions.
+  Only name offline checks. Commands use their declared Mix environment.
+  Built-in HTTP, GitHub and performance checks cannot opt in.
+
+Compare the full preview and the saved `baseline.json` from the copy.
+If a requirement fails only in the copy, check the input list first.
+
 ### Run a bounded Codex climb
 
 This experimental mode needs macOS with `sandbox-exec`, a trusted Mix project,
@@ -727,7 +787,7 @@ with `MIX_ENV=test mix compile` first. Use a new directory outside the
 project. Its parent must exist.
 
 Review the offline preview before you authorize a run. The prompt includes
-the specification, feature, project guidance, `lib/**/*.ex`, Elixir files
+the specification, feature, project guidance, and by default `lib/**/*.ex`, Elixir files
 under `test/support/` and **all** reviewed contract files for this feature,
 including later scenarios. It can also include failed assertions. Remove
 secrets first. The guidance limit is 100,000 bytes. The complete input

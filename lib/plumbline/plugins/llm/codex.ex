@@ -41,7 +41,12 @@ defmodule Plumbline.Plugins.LLM.Codex do
 
   @spec prepare(map(), Path.t(), map(), [Path.t()]) :: map()
   def prepare(request, dir, files, contracts) do
-    paths = files |> Map.keys() |> Enum.filter(&include?(&1, contracts)) |> Enum.sort()
+    paths =
+      if writer = request[:writer] do
+        Enum.sort(Enum.uniq(writer ++ Enum.filter(contracts, &Map.has_key?(files, &1))))
+      else
+        files |> Map.keys() |> Enum.filter(&include?(&1, contracts)) |> Enum.sort()
+      end
 
     context =
       Enum.map(paths, fn path ->
@@ -60,6 +65,7 @@ defmodule Plumbline.Plugins.LLM.Codex do
 
     Map.merge(request, %{
       provider: "codex",
+      input_bytes: byte_size(input),
       prompt: input,
       prompt_sha256: Specs.sha(input),
       budget_bytes: @budget,

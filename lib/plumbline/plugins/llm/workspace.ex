@@ -2,11 +2,11 @@ defmodule Plumbline.Plugins.LLM.Workspace do
   @moduledoc false
   alias Plumbline.Plugins.LLM.Specs
 
-  @roots ~w(mix.exs mix.lock .formatter.exs .plumbline.exs AGENTS.md README.md assets config lib test priv guidance)
-  @spec source(Path.t()) :: map()
-  def source(dir) do
-    for name <- @roots,
-        File.exists?(Path.join(dir, name)),
+  @roots ~w(mix.exs mix.lock .formatter.exs .plumbline.exs .credo.exs .reach.exs .doctor.exs AGENTS.md README.md assets config lib test priv guidance)
+  @spec source(Path.t(), [String.t()]) :: map()
+  def source(dir, extra \\ []) do
+    for name <- Enum.uniq(@roots ++ extra),
+        name in extra or File.lstat(Path.join(dir, name)) != {:error, :enoent},
         path <- paths(dir, name),
         into: %{},
         do: {path, Specs.sha(File.read!(Path.join(dir, path)))}

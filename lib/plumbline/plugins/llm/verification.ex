@@ -6,15 +6,33 @@ defmodule Plumbline.Plugins.LLM.Assertions do
   @spec handle_cast(term(), term()) :: {:noreply, term()}
   def handle_cast(
         {:test_finished,
-         %{name: name, state: {:failed, [{:error, %ExUnit.AssertionError{} = e, _}]}}},
+         %{
+           name: name,
+           tags: tags,
+           state: {:failed, [{:error, %ExUnit.AssertionError{} = e, trace}]}
+         }},
         state
       ) do
-    row = %{
-      name: to_string(name),
-      assertion: Macro.to_string(e.expr),
-      expected: inspect(e.left, limit: 8),
-      observed: inspect(e.right, limit: 8)
-    }
+    line =
+      Enum.find_value(trace, fn {_, _, _, location} ->
+        if location[:file] && Path.expand(to_string(location[:file])) == tags.file,
+          do: location[:line]
+      end)
+
+    row =
+      if e.expr == :ex_unit_no_meaningful_value do
+        # Mailbox assertions may carry only a message. Report the reviewed
+        # source location without including unrelated messages.
+        %{name: to_string(name), line: line}
+      else
+        %{
+          name: to_string(name),
+          line: line,
+          assertion: Macro.to_string(e.expr),
+          expected: inspect(e.left, limit: 8),
+          observed: inspect(e.right, limit: 8)
+        }
+      end
 
     IO.puts("\nPLUMBLINE_ASSERTION " <> JSON.encode!(row))
     {:noreply, state}
@@ -38,37 +56,50 @@ defmodule Plumbline.Plugins.LLM.Verification do
 
     deps = Path.expand("deps")
     app = to_string(Mix.Project.config()[:app])
-    build = Path.join(tmp, "_build/test")
-    paths = Path.wildcard("_build/test/lib/*") |> Enum.map(&Path.expand/1)
-    Workspace.copy(dir, tmp, files)
+    builds = Path.expand("_build")
 
     try do
-      File.mkdir_p!(build <> "/lib")
+      Workspace.copy(dir, tmp, files)
       if File.dir?(deps), do: File.ln_s!(deps, Path.join(tmp, "deps"))
 
-      for dep <- paths, Path.basename(dep) != app do
-        File.ln_s!(dep, Path.join(build <> "/lib", Path.basename(dep)))
-      end
+      env = fn environment ->
+        build = Path.join([tmp, "_build", environment])
+        unless File.dir?(build), do: prepare_build(builds, environment, app, build, sandbox)
 
-      if sandbox do
-        # A path dependency can point at the original checkout. Copy its
-        # compiled application so Mix never writes through a build link.
-        plumbline = Path.join(build, "lib/plumbline")
-        if File.dir?(plumbline), do: File.rm!(plumbline)
-        compiled = File.cd!(Application.app_dir(:plumbline), &File.cwd!/0)
-        File.cp_r!(compiled, plumbline)
+        [
+          {"MIX_ENV", environment},
+          {"HEX_OFFLINE", "1"},
+          {"MIX_BUILD_PATH", build},
+          {"MIX_DEPS_PATH", deps}
+        ]
       end
-
-      env = [
-        {"MIX_ENV", "test"},
-        {"HEX_OFFLINE", "1"},
-        {"MIX_BUILD_PATH", build},
-        {"MIX_DEPS_PATH", deps}
-      ]
 
       File.cd!(tmp, fn -> fun.(env) end)
     after
       File.rm_rf!(tmp)
+    end
+  end
+
+  # Each Mix environment has its own dependency set. Never reuse project beams.
+  defp prepare_build(builds, environment, app, build, sandbox) do
+    File.mkdir_p!(build <> "/lib")
+    paths = Path.wildcard(Path.join([builds, environment, "lib", "*"]))
+
+    for dep <- paths, name = Path.basename(dep), name not in [app, "plumbline"] do
+      File.ln_s!(dep, Path.join(build <> "/lib", name))
+    end
+
+    # Dialyxir checks the dependency cache for changes before analysis.
+    for cache <- Path.wildcard(Path.join([builds, environment, "dialyxir_*.plt*"])),
+        File.lstat!(cache).type == :regular do
+      File.cp!(cache, Path.join(build, Path.basename(cache)))
+    end
+
+    compiled = Path.join([builds, environment, "lib", "plumbline"])
+
+    if (app != "plumbline" and File.dir?(compiled)) or (sandbox != nil and environment == "test") do
+      source = if File.dir?(compiled), do: compiled, else: Application.app_dir(:plumbline)
+      File.cp_r!(source, Path.join(build, "lib/plumbline"))
     end
   end
 
@@ -85,7 +116,7 @@ defmodule Plumbline.Plugins.LLM.Verification do
   def focused(dir, files, item, sandbox) do
     {text, exit} =
       isolated(dir, files, sandbox, fn env ->
-        execute("mix", ["test", item.active | Events.args()], env, sandbox)
+        execute("mix", ["test", item.active | Events.args()], env.("test"), sandbox)
       end)
 
     with {:ok, [_ | _] = rows} <- Events.read(text),
@@ -127,13 +158,13 @@ defmodule Plumbline.Plugins.LLM.Verification do
 
   # Use the caller's normal Mix environments and complete project for a preview.
   # Only live runs execute proposed source, always in a disposable copy.
-  @spec preview(map(), map(), list()) :: map()
-  def preview(standard, files, ids) do
-    if Enum.all?(standard.checks, &Config.local?/1) do
-      assess(standard, files, ids, &System.cmd/3)
+  @spec preview(map(), map(), list(), [String.t()]) :: map()
+  def preview(standard, files, ids, trusted) do
+    if Enum.all?(standard.checks, &Config.local?(&1, trusted)) do
+      assess(standard, files, ids, trusted, &System.cmd/3)
     else
       focused = Config.focus!(standard, "behavior")
-      report = assess(focused, files, ids, &System.cmd/3)
+      report = assess(focused, files, ids, [], &System.cmd/3)
 
       omitted =
         for check <- standard.checks, not Map.has_key?(report.checks, check.id), do: check.id
@@ -142,15 +173,20 @@ defmodule Plumbline.Plugins.LLM.Verification do
     end
   end
 
-  @spec full(Path.t(), map(), list(), Path.t() | nil) :: map()
-  def full(dir, files, ids, sandbox \\ nil) do
+  @spec full(Path.t(), map(), list(), Path.t() | nil, [String.t()]) :: map()
+  def full(dir, files, ids, sandbox, trusted) do
     isolated(dir, files, sandbox, fn env ->
-      assess(Config.load!(), files, ids, fn bin, args, _ -> execute(bin, args, env, sandbox) end)
+      assess(Config.load!(), files, ids, trusted, fn bin, args, opts ->
+        environment =
+          List.keyfind(opts[:env], "MIX_ENV", 0, {nil, to_string(Mix.env())}) |> elem(1)
+
+        execute(bin, args, env.(environment), sandbox)
+      end)
     end)
   end
 
-  defp assess(standard, files, ids, command) do
-    unless Enum.all?(standard.checks, &Config.local?/1),
+  defp assess(standard, files, ids, trusted, command) do
+    unless Enum.all?(standard.checks, &Config.local?(&1, trusted)),
       do: raise(ArgumentError, "Spec climbs require local checks")
 
     report = Project.assess(standard: standard, command: command, env: Mix.env())

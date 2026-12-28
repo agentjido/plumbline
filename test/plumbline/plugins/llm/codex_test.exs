@@ -180,6 +180,15 @@ defmodule Plumbline.Plugins.LLM.CodexTest do
 
         assert denied != 0
         assert File.read!("test/proof.exs") == "original"
+
+        File.mkdir!("checks")
+        File.write!("checks/verify.exs", "original")
+
+        assert {_, protected} =
+                 Sandbox.verify(out, "/bin/sh", ["-c", "echo edit > checks/verify.exs"], env)
+
+        assert protected != 0
+        assert File.read!("checks/verify.exs") == "original"
       end)
     end
   end

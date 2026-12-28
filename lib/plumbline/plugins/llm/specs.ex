@@ -1,6 +1,7 @@
 defmodule Plumbline.Plugins.LLM.Specs do
   @moduledoc false
   alias Plumbline.Plugins.Behavior
+  alias Plumbline.Plugins.LLM.Workspace
   alias Plumbline.Prompt
   @root "test/plumbline"
   @budget 100_000
@@ -94,11 +95,18 @@ defmodule Plumbline.Plugins.LLM.Specs do
     if item do
       blocks = for input <- spec.inputs, do: "--- #{input.path} ---\n" <> read!(input)
       verify = ["mix", "test", item.active]
+      writer = get_in(spec, [:policy, :writer])
+
+      allowed =
+        if writer,
+          do: Enum.filter(writer, &Workspace.editable?/1),
+          else: ["lib/**/*.ex"]
 
       text =
         Enum.join(
           [
             Prompt.writer(),
+            "Only propose changes to " <> Enum.join(allowed, ", "),
             "Spec #{@root}/specs/#{spec.name}.md",
             "Scenario " <> item.selection.tags["scenario"],
             Enum.join(item.selection.steps, "\n"),
@@ -120,7 +128,8 @@ defmodule Plumbline.Plugins.LLM.Specs do
         spec_sha256: spec.digest,
         provider: "codex",
         target: target,
-        allowed: ["lib/**/*.ex"],
+        writer: writer,
+        allowed: allowed,
         verify: verify,
         feedback: feedback,
         budget_bytes: @budget

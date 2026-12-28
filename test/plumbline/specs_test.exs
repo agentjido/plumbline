@@ -3,7 +3,13 @@ defmodule Plumbline.SpecsTest do
   alias Plumbline.Config
   alias Plumbline.Plugins.LLM.Specs
 
-  for {name, count} <- [{"assessment", 3}, {"climb", 3}, {"prompts", 4}, {"ratchet", 3}] do
+  for {name, count} <- [
+        {"assessment", 3},
+        {"climb", 3},
+        {"prompts", 4},
+        {"ratchet", 3},
+        {"verification", 3}
+      ] do
     test "#{name} binds the Markdown, required scenarios and active proofs in order" do
       spec = Specs.load!(unquote(name), Config.load!())
       assert map_size(spec.scenarios) == unquote(count)
