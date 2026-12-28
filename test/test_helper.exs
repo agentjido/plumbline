@@ -1,4 +1,4 @@
-Code.require_file("support/spec_climb/project.ex", __DIR__)
+Code.require_file("plumbline/test_project.ex", __DIR__)
 ExUnit.start()
 
 defmodule TestHelper do

@@ -27,7 +27,7 @@ defmodule Plumbline.MixProject do
       ],
       docs: docs(),
       test_ignore_filters: [
-        "test/support/spec_climb/project.ex",
+        "test/plumbline/test_project.ex",
         "test/support/spec_climb/writer.exs",
         "test/plumbline/standard.exs",
         "test/plumbline/evals/custom_plugin/reference.ex",

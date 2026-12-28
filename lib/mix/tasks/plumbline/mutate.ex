@@ -74,7 +74,7 @@ defmodule Mix.Tasks.Plumbline.Mutate do
     Keyword.validate!(opts, [:spec, :counterexample, :agent])
     result = Counterexample.run!(opts[:spec], opts[:counterexample])
     message = "#{result.status} · #{result.scenario} · #{result.test}"
-    Mix.shell().info(if opts[:agent], do: JSON.encode!(result), else: message)
+    if opts[:agent], do: IO.puts(JSON.encode!(result)), else: Mix.shell().info(message)
     if result.status != :detected, do: exit({:shutdown, 1})
   rescue
     e in [ArgumentError, File.Error, JSON.DecodeError] -> Mix.raise(Exception.message(e))
