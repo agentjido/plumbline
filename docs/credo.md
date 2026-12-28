@@ -22,6 +22,30 @@ to Credo with `--config-file`. It selects the local rule and rules from the
 project's direct dependencies. Each selected rule uses `exit_status: 1`.
 If a selected rule cannot load, Credo reports the missing module.
 
+## Check test hygiene
+
+Set `[jido: [test_hygiene: true]]` in `.plumbline.exs`. Run
+`mix plumbline --only plumbline_credo`. The existing advisory pass selects
+three local rules even if the project has no LexCredo dependency. It omits
+the two equivalent LexCredo rules in this mode. The project's own Credo
+configuration and the default Jido selection stay the same.
+
+| Rule and source | What to review |
+| --- | --- |
+| [NoGlobalEnvInAsyncTests](../lib/plumbline/credo/no_global_env_in_async_tests.ex) | Move direct Application and System environment writes to a serial case. Restore the previous value on exit. Cleanup alone cannot prevent concurrent readers. |
+| [NoProcessSleepInTests](../lib/plumbline/credo/no_process_sleep_in_tests.ex) | Replace Process.sleep and :timer.sleep with a message. Use a monitor to check for process exit instead of polling Process.alive?. |
+| [PreferSupervisedProcesses](../lib/plumbline/credo/prefer_supervised_processes.ex) | Use the test supervisor for direct Agent, GenServer, Task, Supervisor and DynamicSupervisor starts. |
+
+Plumbline contributors wrote the environment rule under the [project license](../LICENSE).
+The file selection, sleep and supervision rules adapt [LexCredo 0.5.0](#lex_credo-050)
+by Sippy BV and Timothy Vanderaerden under the [MIT license](../LICENSES/LexCredo-MIT.txt).
+See the upstream sources below.
+
+These checks inspect test paths and files that end in `_test.exs`.
+They skip quoted code. The environment rule requires an explicit
+`use ExUnit.Case, async: true`. Wrappers, aliases and computed options can
+hide violations. Review intentional delays and tests of process lifetimes.
+
 ## Add a local rule
 
 1. Implement a `Credo.Check` under `lib/plumbline/credo/`. Include the

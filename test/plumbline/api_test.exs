@@ -160,6 +160,17 @@ defmodule Plumbline.APITest do
   public_api Plumbline.Plugins.Mix.PlumblineCredo do
   end
 
+  internal(Plumbline.Credo.TestCalls)
+
+  public_api Plumbline.Credo.NoGlobalEnvInAsyncTests do
+  end
+
+  public_api Plumbline.Credo.NoProcessSleepInTests do
+  end
+
+  public_api Plumbline.Credo.PreferSupervisedProcesses do
+  end
+
   public_api Plumbline.Credo.MaxFileLength do
   end
 

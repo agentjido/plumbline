@@ -23,7 +23,7 @@ defmodule Plumbline.MixProject do
           "Issues" => "#{@source_url}/issues"
         },
         files:
-          ~w(lib skills/plumbline/SKILL.md guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md usage-rules.md LICENSE LICENSES/Covenant-MIT.txt CHANGELOG.md)
+          ~w(lib skills/plumbline/SKILL.md guides docs/credo.md docs/quality-ladder.md mix.exs .formatter.exs README.md usage-rules.md LICENSE LICENSES/Covenant-MIT.txt LICENSES/LexCredo-MIT.txt CHANGELOG.md)
       ],
       docs: docs(),
       test_ignore_filters: [

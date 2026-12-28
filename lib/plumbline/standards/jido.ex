@@ -10,14 +10,25 @@ defmodule Plumbline.Standards.Jido do
   @doc "Build the local standard, including any declared scenarios and numbered lessons."
   @spec checks(keyword()) :: list()
   def checks(opts \\ []) do
-    opts = Keyword.validate!(opts, max_cycles: 0, coverage: 90, docs: 90, specs: 90)
+    opts =
+      Keyword.validate!(opts,
+        test_hygiene: false,
+        max_cycles: 0,
+        coverage: 90,
+        docs: 90,
+        specs: 90
+      )
+
+    unless is_boolean(opts[:test_hygiene]),
+      do: raise(ArgumentError, "expected boolean test_hygiene")
 
     for name <- [:coverage, :docs, :specs] do
       unless is_number(opts[name]) and opts[name] >= 90 and opts[name] <= 100,
         do: raise(ArgumentError, "Jido #{name} must be between 90 and 100 percent")
     end
 
-    build(opts) ++ quality() ++ testing(opts) ++ documentation(opts) ++ advanced()
+    build(opts) ++
+      quality() ++ testing(opts) ++ documentation(opts) ++ advanced(opts[:test_hygiene])
   end
 
   defp build(opts) do
@@ -59,9 +70,9 @@ defmodule Plumbline.Standards.Jido do
       ] ++ targets(doctor, 100)
   end
 
-  defp advanced do
+  defp advanced(hygiene?) do
     [
-      Config.bind(PlumblineCredo),
+      Config.bind(PlumblineCredo, if(hygiene?, do: [test_hygiene: true], else: [])),
       Config.bind(ExDNA),
       Inventory.checks(only: [:components, :load, :bench])
     ]
