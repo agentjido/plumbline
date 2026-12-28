@@ -4,9 +4,64 @@ Plumbline checks an Elixir project against a standard you choose. Run
 `mix plumbline` locally and in CI. Run `mix plumbline.climb` to see what
 to fix next and how to verify the change.
 
+## What counts as evidence
+
+**The written spec defines the expected behavior.** A scenario gives a
+concrete example. A test must distinguish the expected result from a
+plausible wrong result. The standard determines what CI accepts.
+
+1. Write the rule. Give an input and an observable outcome.
+2. Ask what wrong implementation could still pass. Add the missing example
+   or assertion. If the rule is unclear or conflicts with a reviewed test,
+   ask the maintainer to decide.
+3. Fix the implementation. Keep the agreed rule and existing checks intact.
+4. Run the focused test and the full standard. Preserve previous passes.
+
+A model can suggest a gap or propose a change. Verify its claim with an
+independent check. If evidence is missing, restore the measurement first.
+
 CI enforces **requirements**. **Goals** are advisory. For example, the
 Jido standard requires 90% line coverage and sets a goal of 95%. At 92%,
 coverage passes and climb can still recommend tests for uncovered lines.
+
+## Try Plumbline on itself
+
+This repository uses its own standard to check 13 scenarios. Start with
+one question. Can CI pass at 90% coverage when the goal is 95%?
+
+| Specification | Gherkin | Executable tests |
+| --- | --- | --- |
+| [Package assessment](test/plumbline/specs/assessment.md) | [Minimum, goal and expiry](test/plumbline/features/assessment.feature) | [Assessment tests](test/plumbline/contracts/assessment) |
+| [Next action](test/plumbline/specs/climb.md) | [Order, prerequisites and missing evidence](test/plumbline/features/climb.feature) | [Climb tests](test/plumbline/contracts/climb) |
+| [Standard ratchet](test/plumbline/specs/ratchet.md) | [Stricter rules, removal and approval](test/plumbline/features/ratchet.feature) | [Ratchet tests](test/plumbline/contracts/ratchet) |
+| [Prompt behavior](test/plumbline/specs/prompts.md) | [Review, retry, repair and consumer tasks](test/plumbline/features/prompts.feature) | [Prompt tests](test/plumbline/contracts/prompts) |
+
+After [contributor setup](AGENTS.md#set-up-the-test-environment), run these
+commands from this checkout. They need no model or API key.
+
+```sh
+mix test test/plumbline/contracts
+mix plumbline.llm assessment_alignment
+mix plumbline.llm --climb --spec assessment
+```
+
+1. The **tests** show that 90% passes the
+   minimum and leaves a five-point gap to the goal.
+2. The **review preview** prints the
+   [question](test/plumbline/evals/assessment_alignment/question.md)
+   and [selected files](test/plumbline/evals/assessment_alignment/context.json).
+   It performs no review. For example, a function that rejects every dated
+   reading could pass a test at expiry. The
+   [expiry test](test/plumbline/contracts/assessment/scenario_reject_an_expired_reading_test.exs)
+   also checks that the same reading passes one second earlier.
+3. The **climb preview** runs local checks and reports the three assessment
+   scenarios. It shows a writer prompt only when the test suite passes
+   and the next available scenario has status `drift`.
+   With `--agent`, read `scope_passed` for the feature and `project_passed`
+   for the project. A null project result means some checks did not run.
+
+See [how to write a spec](guides/getting-started.md#add-a-spec-to-another-package)
+and [how to check an assertion](guides/getting-started.md#check-what-an-assertion-proves).
 
 ## Start with a coding agent
 
@@ -15,14 +70,19 @@ from `deps/plumbline/skills/plumbline/SKILL.md` in your agent, or give
 your agent this instruction in the project root.
 
 > Run `mix plumbline.climb --compact --limit 1`. If `passed` is true,
-> report any remaining goal and stop. Otherwise, read the first gap
-> and use its `prompt` to fix the cause. Preserve the
-> standard and existing assertions. Run the command in `verify`, then
-> run `mix plumbline`. Report what changed and what still fails.
+> report any remaining gap and stop. Otherwise, compare the first required
+> gap with the written rule. Restore missing evidence first. Reproduce
+> the failure. Use the `prompt` to guide the smallest repair. Preserve the
+> spec, standard and existing assertions. Inspect the `verify` arguments
+> and run the authorized check. If the list is empty, report what needs
+> review. Run `mix plumbline` and report what changed and what still fails.
 
-Plumbline supplies the prompt and command arguments. The agent makes the
-change. You can also [assess facts you already have](guides/overview.md#assess-supplied-facts)
-with `Plumbline.assess/3` without running Mix.
+`mix plumbline.climb` reports actions. The agent makes the change.
+You can also [assess supplied facts](guides/overview.md#assess-supplied-facts)
+with `Plumbline.assess/3` without running Mix. In this checkout, use
+`Plumbline.passed?/1` for the CI verdict, `Plumbline.met?/1` for all checks
+and `Plumbline.climb(assessment, limit: 1)` for the first available gap.
+In RC3, call these three functions on `Plumbline.Assessment`.
 
 ## Install
 
@@ -32,9 +92,14 @@ Add the release candidate to `deps/0` in `mix.exs`.
 {:plumbline, "1.0.0-rc.3", only: [:dev, :test], runtime: false}
 ```
 
-RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
-later 1.x releases. To test a local checkout before publication, replace
-the version string with `path: "../plumbline"`.
+RC1 requires Elixir 1.20. RC2, RC3 and this checkout support Elixir 1.18
+and later 1.x releases.
+
+Use **this source checkout** for `mix plumbline.llm --climb` and for
+reviews that include Markdown specs and Gherkin features. To try these
+features in a neighboring project, replace the version string with
+`path: "../plumbline"`. The examples under `test/plumbline/` belong to
+this repository.
 
 ```sh
 mix deps.get
@@ -104,10 +169,11 @@ You can also name groups, for example `[build: [:compile, :format], suite: [:tes
 A reusable standard is a module whose `checks/1` returns a list.
 See [individual checks and reusable standards](guides/getting-started.md#select-individual-checks).
 
-Put each prerequisite before the check that needs it. Plumbline rejects a
-missing or misplaced prerequisite before it runs a command. If a prerequisite
-fails or has no usable evidence, Plumbline skips the dependent check and
-continues with independent checks.
+Put each prerequisite before the check that needs it. Plumbline can add
+an omitted `:test` or `:compile` for built-in checks. It rejects unresolved
+or misplaced prerequisites before it runs a command. If a prerequisite
+fails, the dependent check stays `unknown`. Its `blocked_by` list names
+the prerequisites. Independent checks continue.
 
 To check test hygiene, use `[jido: [test_hygiene: true]]`. This adds three
 [local rules](docs/credo.md#check-test-hygiene) to the advisory Credo pass.
@@ -117,9 +183,9 @@ during assessment. Only configured reliability seeds start extra runs.
 ## Inspect the gaps
 
 Run `mix plumbline.climb --limit 1` for the first available action.
-Climb lists requirements before goals and keeps declaration order in
-each group. It waits for unmet prerequisites and combines repeated
-recommendations before applying the limit.
+Climb lists requirements before goals. It keeps declaration order within
+each group, with confirmed review findings first among reviews. It omits
+blocked checks and combines repeated recommendations before applying the limit.
 
 With Jido, 43 covered lines out of 50 give 86% coverage. To reach 90%,
 you need to cover two more lines. Climb points to uncovered ranges.
@@ -127,8 +193,8 @@ After adding tests, run `mix plumbline --only coverage` to check the result.
 
 With `--agent`, `checks` contains the measurements and evidence. Each entry in
 `gaps` includes a short `next_step`, an agent `prompt` and a `verify`
-argument list. A check can be `met`, `drift` or `unknown`. Investigate
-missing evidence before changing the implementation.
+argument list. A check can be `met`, `drift`, `unknown` or `skipped`.
+An empty `verify` list means you need human review or more evidence.
 
 ## Current command reference
 
@@ -140,6 +206,8 @@ missing evidence before changing the implementation.
 | Check isolation in one normal test run | `mix plumbline --only test_isolation` |
 | Compare the configured ExUnit seeds | `mix plumbline --only test_reliability` |
 | Compare the standard with the base branch | `mix plumbline.ratchet --base origin/main --pr 42` |
+| Preview a reviewed feature offline | `mix plumbline.llm --climb --spec NAME` |
+| [Allow one Codex attempt on macOS](guides/getting-started.md#run-a-bounded-codex-climb) | `mix plumbline.llm --climb --spec NAME --provider codex --live ../run-1` |
 | List available actions | `mix plumbline.climb` |
 | Get one action and the summary as JSON | `mix plumbline.climb --compact --limit 1` |
 | Get one action and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |
@@ -165,10 +233,11 @@ missing evidence before changing the implementation.
 | Save verified groups and export test credit | `mix plumbline.mutate measurement --checkpoint --out tmp/measurement.json` |
 
 [CI](guides/ci-and-locks.md) uses the exit status of `mix plumbline`.
-A pass returns 0. An unmet requirement or missing required evidence
-returns 1. Goals are advisory. A lesson the project
-[skips on this platform](guides/getting-started.md#share-test-evidence)
-reports as skipped and does not fail the run. A completed climb returns 0 in either case.
+A pass returns 0. A failed requirement or missing required evidence
+returns 1. An active exception can excuse known drift. Goals are advisory.
+Plumbline reports a [platform-specific skip](guides/getting-started.md#share-test-evidence)
+as `skipped`. It does not fail the run. A completed `mix plumbline.climb`
+returns 0 in either case.
 Use `--help` or `-h` with each command for all options.
 
 ### Evidence and stale results
@@ -240,8 +309,15 @@ end
 
 For Gherkin, put a `.feature` file under `features/` or `test/`. Use the
 exact feature and scenario titles in the `scenario` test. Plumbline reads
-the steps as text. ExUnit runs the assertions. See
+the steps as text. ExUnit runs the assertions. Matching titles link the
+two. Review the assertions to check that they cover the written rule. See
 [behavior contracts and examples](guides/getting-started.md#share-test-evidence).
+
+For an [experimental spec climb](guides/getting-started.md#run-a-bounded-codex-climb),
+preview the selected files before authorizing `--live`. Codex proposes
+changes only to `lib/**/*.ex` in a copy. Plumbline runs the focused test
+and full assessment. A retry starts from the last accepted copy with
+feedback about the rejected change. The original checkout stays intact.
 
 ### Defect detection
 
@@ -268,10 +344,13 @@ Use `--all --replay DIR` to check the saved replies offline.
 For permanent review goals, include `:jido_llm` in the standard or select
 individual questions with `[llm: [targets: ["jido_accuracy", "jido_test_quality"]]]`.
 
-Add a package question in `test/plumbline/evals/NAME/question.md` and select it with
-`[llm: [targets: ["NAME"]]]`.
+Add a package question in `test/plumbline/evals/NAME/question.md`.
+List the spec, feature, tests and relevant source in `context.json`
+beside the question. Preview with `mix plumbline.llm NAME`. To include its
+saved results as a goal, add `{:llm, targets: ["NAME"]}` to the standard.
 Plumbline [checks citations](guides/getting-started.md#review-a-question)
-in saved answers. A partial review stays unknown. Climb still shows
+in saved answers. A valid citation confirms the source line. Check the
+claim independently. A partial review stays unknown. Climb still shows
 its cited findings and puts confirmed issues first among reviews. Verify each
 claim and [record the decision](guides/getting-started.md#review-individual-findings)
 in the local Mix manifest.

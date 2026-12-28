@@ -1,5 +1,12 @@
 # Plumbline usage rules
 
+## Start with the written rule
+
+Use the written spec to determine the expected behavior. Trace the rule
+to a scenario and an assertion. Name a wrong result that the assertion
+would catch. Report conflicts for review. Verify model claims with an
+independent check before changing the implementation.
+
 ## Check the project
 
 Run `mix plumbline` from the Mix project root. It runs the full standard

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+test "$*" = "exec --ephemeral --ignore-user-config --skip-git-repo-check --sandbox read-only --disable shell_tool --disable shell_snapshot --json --output-schema $TMPDIR/schema.json -" || exit 16
+grep -q '"additionalProperties":false' "$TMPDIR/schema.json" || exit 17
+test -z "${CLIMB_SECRET:-}" || exit 18
+test ! -e lib/tiny.ex || exit 19
+input=$(cat)
+case "$input" in
+  *"Scenario One"*"def value, do: 0"*"assert 1 == Tiny.value()"*) ;;
+  *) exit 15 ;;
+esac
+echo '{"type":"thread.started"}'
+echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"type":"reasoning"}}'
+case "$input" in
+  *no_test_evidence*"Rejected edit"*"def value, do: ("*) value=1 ;;
+  *) value='(' ;;
+esac
+cat <<END
+{"type":"item.completed","item":{"type":"agent_message","text":"{\\"files\\":[{\\"path\\":\\"lib/tiny.ex\\",\\"content\\":\\"defmodule Tiny do\\\\n  def value, do: $value\\\\nend\\"}]}"}}
+{"type":"turn.completed","usage":{"input_tokens":123,"output_tokens":45}}
+END

@@ -107,7 +107,7 @@ defmodule Plumbline.Plugins.LLM do
           "Check the reference, then replay reviewed replies with mix plumbline.llm #{name} --replay DIR."
 
         %{evidence: %{scenario: title, failed_trials: [first | _]}} ->
-          "Compare trial #{first} with the #{title} acceptance test. Clarify the public example."
+          "Compare trial #{first} with the task and the #{title} acceptance test. Identify the first mismatch."
 
         _ ->
           "Compare the failed scenarios with the reference and the documentation for #{name}."
@@ -118,11 +118,14 @@ defmodule Plumbline.Plugins.LLM do
 
   @impl true
   def prompt(%{verify: args} = row) do
-    if String.ends_with?(row[:fact] || "", ".findings") do
-      Question.advice(row)
-    else
-      "Run the offline reference with `#{Enum.join(args, " ")}`. Review the scenario evidence and public docs. " <>
-        "Replay saved answers if available. Keep the acceptance tests intact. Get approval before live trials."
-    end
+    task =
+      if String.ends_with?(row[:fact] || "", ".findings") do
+        Question.advice(row)
+      else
+        "Run the offline reference with `#{Enum.join(args, " ")}`. Compare the task, public docs and scenario evidence. " <>
+          "Replay saved answers if available. Keep the acceptance tests intact. Get approval before live trials."
+      end
+
+    Plumbline.Prompt.gap(row, task)
   end
 end

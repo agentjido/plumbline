@@ -9,7 +9,7 @@ Use `Plumbline.assess/2` when you already have the readings. You can run
 this example in IEx with the library on the code path.
 
 ```elixir
-alias Plumbline.{Assessment, Check, Standard}
+alias Plumbline.{Check, Standard}
 
 standard =
   Standard.new!("service", [
@@ -18,9 +18,9 @@ standard =
   ])
 
 assessment = Plumbline.assess(standard, %{"latency_ms" => 320})
-true = Assessment.passed?(assessment)
-false = Assessment.met?(assessment)
-[%{id: "service.goal", gap: 70}] = Assessment.climb(assessment)
+true = Plumbline.passed?(assessment)
+false = Plumbline.met?(assessment)
+[%{id: "service.goal", gap: 70}] = Plumbline.climb(assessment)
 ```
 
 Both checks use the same reading. The requirement passes and the service
@@ -42,8 +42,8 @@ facts = %{
   "github.branch_protected" => true
 }
 assessment = Plumbline.assess(standard, facts)
-false = Plumbline.Assessment.passed?(assessment)
-[%{fact: "github.allow_squash_merge"}] = Plumbline.Assessment.climb(assessment)
+false = Plumbline.passed?(assessment)
+[%{fact: "github.allow_squash_merge"}] = Plumbline.climb(assessment)
 ```
 
 For live reads, add the [GitHub plugin](github.md) to `.plumbline.exs`.

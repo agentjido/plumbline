@@ -61,8 +61,12 @@ defmodule Plumbline.Plugins.Behavior do
   defp names?(items),
     do: is_list(items) and Enum.all?(items, &(is_binary(&1) and String.trim(&1) != ""))
 
+  @spec slug(String.t()) :: String.t()
+  def slug(name),
+    do: name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+
   defp check(kind, name, tags, details) when is_binary(name) do
-    id = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+    id = slug(name)
     if id == "", do: raise(ArgumentError, "expected a named behavior contract")
     TestSuite.select("behavior.#{kind}_#{id}", Map.merge(details, %{min: 1, tags: tags}))
   end

@@ -8,6 +8,11 @@ description: Assess an Elixir project or repair quality gaps with Plumbline.
 Read the project instructions and `.plumbline.exs`. Keep the same Mix
 environment. For PR work, check for an existing draft and reuse its branch.
 
+Use the written spec to determine the expected behavior. Trace each rule
+to a scenario and an assertion that rejects a plausible wrong result.
+Report unclear or conflicting rules for review. A model can propose a
+change. Use fresh checks to verify it and preserve previous passes.
+
 1. Install dependencies, then run `mix compile` and `mix plumbline --compact`.
    Record `passed`, `breakdown` and coverage. Exit 1 can mean unmet requirements.
    For assessment only, report the baseline and stop.

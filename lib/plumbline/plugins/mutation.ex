@@ -25,13 +25,19 @@ defmodule Plumbline.Plugins.Mutation do
 
   @impl true
   def prompt(%{fact: "mutation.targets", status: :drift} = row) do
-    "#{recommend(row)} Choose an observable boundary. Verify with `#{Enum.join(row.verify, " ")}`."
+    Plumbline.Prompt.gap(
+      row,
+      "#{recommend(row)} Choose a boundary from the spec. Verify with `#{Enum.join(row.verify, " ")}`."
+    )
   end
 
-  def prompt(%{status: :drift, verify: args}) do
-    "Compare the surviving expression with the original using a concrete input. " <>
-      "Review each configured suite separately. Add a test or law where needed. " <>
-      "Leave equivalence decisions to the reviewer. Run `#{Enum.join(args, " ")}` and report each outcome."
+  def prompt(%{status: :drift, verify: args} = row) do
+    Plumbline.Prompt.gap(
+      row,
+      "Compare the surviving expression and the original with the specified outcome for a concrete input. " <>
+        "Review each configured suite separately. Add a test or law for any missing rule. " <>
+        "Leave equivalence decisions to the reviewer. Run `#{Enum.join(args, " ")}` and report each outcome."
+    )
   end
 
   def prompt(_), do: nil

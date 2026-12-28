@@ -81,8 +81,11 @@ defmodule Plumbline.Plugins.GitHub.Repository do
 
   @impl true
   def prompt(row) do
-    "Inspect the read-only GitHub evidence for #{row.id}. Check missing permissions before drawing conclusions. " <>
-      "Report the recommended change without changing GitHub settings. Verify with `#{Enum.join(row.verify, " ")}`."
+    Plumbline.Prompt.gap(
+      row,
+      "Inspect the read-only GitHub evidence for #{row.id}. Check missing permissions before drawing conclusions. " <>
+        "Report the recommended change without changing GitHub settings. Verify with `#{Enum.join(row.verify, " ")}`."
+    )
   end
 
   @impl true

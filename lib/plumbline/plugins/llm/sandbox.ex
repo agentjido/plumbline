@@ -1,0 +1,113 @@
+defmodule Plumbline.Plugins.LLM.Sandbox do
+  @moduledoc false
+
+  @sandbox "/usr/bin/sandbox-exec"
+
+  @spec available!() :: :ok
+  def available! do
+    unless :os.type() == {:unix, :darwin} and File.regular?(@sandbox),
+      do: raise(ArgumentError, "Live Codex climbs require macOS sandbox-exec")
+
+    :ok
+  end
+
+  # The authenticated CLI receives a snapshot on stdin. Keep it away from
+  # both the original project and the directory containing accepted work.
+  @writer """
+  (version 1)
+  (allow default)
+  (deny file-write*)
+  (deny file-read-data (subpath (param "SOURCE")) (subpath (param "OUTPUT")))
+  (allow file-write* (subpath (param "TEMP")) (literal "/dev/null"))
+  """
+
+  @spec writer(Path.t(), Path.t(), Path.t(), [String.t()]) :: map()
+  def writer(tmp, out, exe, args) do
+    available!()
+    params = ["SOURCE=" <> File.cwd!(), "OUTPUT=" <> out, "TEMP=" <> tmp]
+
+    %{
+      executable: @sandbox,
+      argv: flags(params) ++ ["-p", @writer, exe | args],
+      cwd: tmp,
+      env_mode: :replace,
+      env: %{
+        "HOME" => System.user_home!(),
+        "TMPDIR" => tmp,
+        "CODEX_SQLITE_HOME" => tmp,
+        "PATH" => "/usr/bin:/bin"
+      },
+      runtime_timeout_ms: 480_000
+    }
+  end
+
+  # Compilation and tests execute generated code. Only the disposable
+  # directory is writable. Mix uses local TCP sockets for build locks.
+  @verifier """
+  (version 1)
+  (allow default)
+  (deny network*)
+  (allow network-bind network-inbound network-outbound (local ip "localhost:*"))
+  (allow network-outbound (remote ip "localhost:*"))
+  (deny file-write*)
+  (allow file-write* (subpath (param "COPY")) (literal "/dev/null"))
+  (deny file-write* (subpath (param "TESTS")) (subpath (param "CODE"))
+    (literal (param "PROJECT")) (literal (param "STANDARD")))
+  (deny file-read-data (subpath (param "HOME")) (subpath (param "SOURCE")) (subpath (param "OUTPUT")))
+  (allow file-read-data (subpath (param "COPY")) (subpath (param "DEPS"))
+    (subpath (param "BUILD")) (subpath (param "OTP")) (subpath (param "ELIXIR"))
+    (subpath (param "ARCHIVES")) (literal (param "PACKAGE"))
+    (subpath (param "LIB")) (literal (param "MIX")))
+  """
+
+  @spec verify(Path.t(), String.t(), [String.t()], list()) :: {binary(), integer()}
+  def verify(out, bin, args, env) do
+    available!()
+    root = File.cwd!()
+    deps = List.keyfind(env, "MIX_DEPS_PATH", 0) |> elem(1)
+    source = Path.dirname(deps)
+    package = Path.expand("../../../..", __DIR__)
+    elixir = Path.expand("../..", to_string(:code.lib_dir(:mix)))
+    otp = to_string(:code.root_dir())
+    archives = Path.join(System.user_home!(), ".mix/archives")
+    home = Path.join(root, ".tmp")
+    File.mkdir_p!(home)
+
+    params = [
+      "HOME=" <> System.user_home!(),
+      "COPY=" <> root,
+      "TESTS=" <> Path.join(root, "test"),
+      "CODE=" <> Path.join(root, "lib"),
+      "PROJECT=" <> Path.join(root, "mix.exs"),
+      "STANDARD=" <> Path.join(root, ".plumbline.exs"),
+      "OUTPUT=" <> out,
+      "SOURCE=" <> source,
+      "DEPS=" <> deps,
+      "BUILD=" <> Path.join(source, "_build/test"),
+      "ELIXIR=" <> elixir,
+      "OTP=" <> otp,
+      "ARCHIVES=" <> archives,
+      "PACKAGE=" <> package,
+      "LIB=" <> Path.join(package, "lib"),
+      "MIX=" <> Path.join(package, "mix.exs")
+    ]
+
+    clean =
+      [
+        "PATH=#{elixir}/bin:#{otp}/bin:/usr/bin:/bin",
+        "HOME=" <> home,
+        "TMPDIR=" <> home,
+        "MIX_ARCHIVES=" <> archives,
+        "ERL_FLAGS=+S 4:4",
+        "ERL_LIBS=" <> Path.join(root, "_build/test/lib")
+      ] ++ Enum.map(env, fn {key, value} -> key <> "=" <> value end)
+
+    System.cmd(
+      @sandbox,
+      Enum.concat([flags(params), ["-p", @verifier, "/usr/bin/env", "-i"], clean, [bin | args]]),
+      stderr_to_stdout: true
+    )
+  end
+
+  defp flags(params), do: Enum.flat_map(params, &["-D", &1])
+end

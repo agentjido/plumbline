@@ -480,4 +480,34 @@ defmodule Plumbline.RatchetTest do
       end
     end
   end
+
+  test "spec promotion protects passing cases, parameters and the original standard" do
+    alias Plumbline.Plugins.LLM.Verification
+
+    row = %{
+      "file" => "a.exs",
+      "module" => "A",
+      "name" => "old",
+      "line" => 1,
+      "parameters" => 7,
+      "outcome" => "passed"
+    }
+
+    base = %{met: ["project.test"], standard: snap([:test]), cases: [row], suite: true}
+    head = %{base | met: ["project.test", "target"]}
+    assert [] == Verification.issues(base, head, "target", head)
+
+    for cases <- [
+          [],
+          [%{row | "outcome" => "skipped"}],
+          [%{row | "name" => "new"}],
+          [%{row | "parameters" => 9}]
+        ] do
+      assert [%{lost_cases: [_]}] =
+               Verification.issues(base, %{head | cases: cases}, "target", %{cases: []})
+    end
+
+    changed = %{head | standard: Map.put(base.standard, "checks", %{})}
+    assert :standard_changed in Verification.issues(base, changed, "target", head)
+  end
 end

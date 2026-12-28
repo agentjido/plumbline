@@ -2,12 +2,13 @@ defmodule Mix.Tasks.Plumbline.Llm do
   use Mix.Task
   alias Mix.Tasks.Plumbline, as: CLI
   alias Plumbline.Evidence
-  alias Plumbline.Plugins.LLM.{Analysis, Question, Score, Trials}
+  alias Plumbline.Plugins.LLM.{Analysis, Climb, Question, Score, Trials}
   alias Plumbline.Standards.JidoLLM
 
-  @shortdoc "Check an offline reference, replay saved answers or collect new trials"
+  @shortdoc "Preview a spec, run a bounded climb or evaluate model replies"
   @moduledoc """
-  Usage: mix plumbline.llm NAME [--prompt VARIANT] [--replay DIR | --live NEW_DIR] [--agent]
+  Usage: mix plumbline.llm --climb --spec NAME [--provider codex --live NEW_DIR [--limit N]] [--agent]
+         mix plumbline.llm NAME [--prompt VARIANT] [--replay DIR | --live NEW_DIR] [--agent]
          mix plumbline.llm NAME --diagnose REPORT [--prompt VARIANT] [--agent]
          mix plumbline.llm NAME --compare BASE CANDIDATE [--prompt VARIANT] [--agent]
          mix plumbline.llm NAME --validate BASE CANDIDATE --prompt VARIANT [--agent]
@@ -17,6 +18,9 @@ defmodule Mix.Tasks.Plumbline.Llm do
          mix plumbline.llm --list
 
   Only --live NEW_DIR starts model sessions. The directory must be new.
+  A spec preview displays the prompt locally. A live climb sends guidance, selected
+  contracts, test support and Elixir source to Codex. Set CODEX_BIN to the absolute
+  native executable path. macOS sandbox-exec is required. The default limit is one.
   --all --live NEW_DIR with a provider runs three sessions and replays the replies immediately.
   --all --replay DIR checks a previous batch offline. No consumer trials are included.
 
@@ -34,6 +38,9 @@ defmodule Mix.Tasks.Plumbline.Llm do
   Save reports with --replay DIR --agent. Analysis reads reports offline.
   """
   @switches [
+    climb: :boolean,
+    spec: :string,
+    limit: :integer,
     list: :boolean,
     all: :boolean,
     live: :string,
@@ -66,10 +73,12 @@ defmodule Mix.Tasks.Plumbline.Llm do
         Enum.each(Trials.names() ++ names, &Mix.shell().info(&1))
 
       {opts, [], []} when opts != [] ->
-        run_batch(opts)
+        dispatch(opts)
 
       {opts, [name | files], []} ->
-        if opts[:all], do: Mix.raise(@moduledoc)
+        if opts[:all] || Keyword.take(opts, [:climb, :limit, :spec]) != [],
+          do: Mix.raise(@moduledoc)
+
         target = Trials.target!(name, opts[:prompt])
         result = run_target(target, Keyword.drop(opts, [:agent, :prompt]), files)
         print(Map.put(result, :prompt, target.prompt), opts)
@@ -79,6 +88,14 @@ defmodule Mix.Tasks.Plumbline.Llm do
     end
   rescue
     e in [ArgumentError, File.Error, JSON.DecodeError] -> Mix.raise(Exception.message(e))
+  end
+
+  defp dispatch(opts) do
+    cond do
+      opts[:climb] -> Climb.run(opts)
+      Keyword.take(opts, [:limit, :spec, :climb]) != [] -> Mix.raise(@moduledoc)
+      true -> run_batch(opts)
+    end
   end
 
   defp print(report, opts) do

@@ -633,6 +633,140 @@ Run `mix plumbline.climb --limit 1` to see the first finding. An invalid
 contract gives an unknown result with the test file and line number.
 For an intentional change, review the test diff with the implementation.
 
+## Preview a reviewed feature
+
+Start in the Plumbline source checkout. Run the first example directly,
+then preview its feature.
+
+```sh
+mix test test/plumbline/contracts/assessment/scenario_distinguish_the_minimum_from_the_goal_test.exs
+mix plumbline.llm --climb --spec assessment
+```
+
+The first scenario uses the same reading for two checks. At 90% coverage
+the package passes CI. A five-point gap remains until it reaches 95%.
+The preview runs the local project checks in the checkout. It lists
+the selected scenarios and their results. It starts no coding process.
+Add `--agent` for the JSON report and read `spec.scenarios`. Try `--spec climb`,
+`--spec ratchet` or `--spec prompts` for the other specifications.
+
+If the standard includes custom or remote providers, the preview runs
+only the local behavior checks and their prerequisites. In this case
+`project_passed` is `null`, `passed` is false and `unassessed` lists the
+omitted check IDs. Use `scope_passed` for the selected feature. Live
+editing requires a full standard of local built-in checks.
+
+### Add a spec to another package
+
+Place the Markdown in `test/plumbline/specs/NAME.md` and the approved
+Gherkin in `test/plumbline/features/NAME.feature`. Bind the feature to the
+exact Markdown bytes with a comment `# plumbline-spec-sha256: HEX` using
+lowercase SHA-256. Declare the feature in the behavior plugin and enable
+the test check. Put one reviewed scenario and its independent ExUnit tests
+in each file under `test/plumbline/contracts/NAME/`. Match both titles exactly.
+
+- For existing behavior, use `scenario_<title>_test.exs`. Convert the scenario
+  title to lowercase and replace each run of characters outside
+  `a–z` and `0–9` with one underscore. Trim leading and trailing underscores. For example,
+  “Match the exact approval” uses `scenario_match_the_exact_approval_test.exs`.
+- For pending work, use `01.exs`, `02.exs` and so on in feature order.
+  The verifier activates each file as `01_test.exs`, `02_test.exs` and so on
+  in a copy. These active names also work for existing tests.
+
+Use only one file per scenario. Plumbline's first assessment test uses this declaration.
+
+```elixir
+use Plumbline.BehaviorCase, async: true
+
+scenario "Package assessment", "Distinguish the minimum from the goal" do
+  standard = Plumbline.Standard.new!("package", [
+    Plumbline.Check.new!("minimum", "coverage", min: 90),
+    Plumbline.Check.new!("goal", "coverage", min: 95, required: false)
+  ])
+
+  result = Plumbline.assess(standard, %{"coverage" => 90})
+  assert Plumbline.passed?(result)
+  refute Plumbline.met?(result)
+  assert [%{gap: 5}] = Plumbline.climb(result)
+end
+```
+
+The Jido standard discovers the feature and requires a passing test for
+each scenario. With the default checks, use `[:plumbline_default, :behavior]`.
+Run `mix plumbline --only behavior` to check the declared behavior together.
+After a change to the Markdown, review the feature and tests before you
+update the digest. You can read it with `shasum -a 256 test/plumbline/specs/NAME.md`.
+
+### Check what an assertion proves
+
+The assessment spec says a reading expires at its stated time. A function
+that rejects every dated reading would pass a test that checks only the
+expiry instant. Use the same 100% reading at three times. One second
+before expiry, both checks must pass. At expiry and one second later,
+both must be unknown and CI must fail.
+
+Run `mix plumbline.llm assessment_alignment` in this checkout to preview
+the review question and numbered sources offline. The reviewer must
+trace each rule to an example, an assertion and the relevant code.
+For a gap, ask for a concrete wrong outcome and a test that can detect it.
+Reproduce the claim independently. A matching quote establishes only
+that the cited line exists.
+
+For your own package, select the spec, feature, reviewed tests and source
+in the question's `context.json`. See [Review a question](#review-a-question).
+The review is advisory. A maintainer decides how to resolve a conflict
+between a rule and a test before a writer changes the implementation.
+
+### Run a bounded Codex climb
+
+This experimental mode needs macOS with `sandbox-exec`, a trusted Mix project,
+a local standard and a signed-in native Codex CLI. Set `CODEX_BIN` to the
+absolute path of the native executable. A shell shim that needs Node or
+a version manager on `PATH` will not work. Build the locked dependencies
+with `MIX_ENV=test mix compile` first. Use a new directory outside the
+project. Its parent must exist.
+
+Review the offline preview before you authorize a run. The prompt includes
+the specification, feature, project guidance, `lib/**/*.ex`, Elixir files
+under `test/support/` and **all** reviewed contract files for this feature,
+including later scenarios. It can also include failed assertions. Remove
+secrets first. The guidance limit is 100,000 bytes. The complete input
+limit is 262,144 bytes. A live attempt sends this input to OpenAI and can
+use paid quota. The first run may install the pinned Jido Harness in
+a separate VM.
+
+```sh
+mix plumbline.llm --climb --spec NAME
+mix plumbline.llm --climb --spec NAME --provider codex --live ../run-1 --limit 2 --agent
+```
+
+Each writer attempt uses one unit of `--limit` (default one). Codex receives
+the prompt on stdin in a temporary directory with shell tools disabled.
+The writer proposes the smallest implementation change for the selected
+rule. For a conflict or unclear rule, it can return an empty file list.
+Plumbline stops with `no_proposal` and keeps the last accepted copy.
+Plumbline validates the structured reply and writes up to 64 replacement
+files under `lib/` in a candidate copy. Directory and file names can
+contain letters, digits and underscores. Files must end in `.ex`.
+Plumbline runs the focused test and a full assessment in disposable
+copies. Verification can write build and test data there and use loopback
+connections for Mix. Use a disposable machine for untrusted code. The
+sandbox does not isolate local services or guarantee test integrity
+against malicious code.
+
+Plumbline accepts a change only if the scenario passes and all previous
+required passes and test cases still pass. A retry starts from the last
+accepted copy with feedback. A reviewed file that already passes consumes
+no attempt. A blocked, stopped or exhausted run exits with status 1.
+A completed feature exits with status 0. Check `scope_passed` for the feature
+and `project_passed` for the entire standard. Continue to use `mix plumbline`
+in CI.
+
+Inspect `../run-1/report.json` and `../run-1/accepted/` before you copy
+changes into the project. The run directory contains source, test
+evidence, prompt digests, diffs and reported token counts. Keep it private.
+The task does not commit, push or update your checkout.
+
 ## Review a question
 
 Keep `[:jido]` in `.plumbline.exs`. Run `mix plumbline` in CI.
@@ -729,7 +863,9 @@ Existing `context.exs` lists still work. Use JSON to avoid Mix test file warning
 Plumbline reads this list without executing it. Select README, usage rules
 or Elixir, Markdown and Livebook files under `lib/` or `guides/`. You can
 also select `test/**/*_test.exs` and checks under `test/plumbline/checks/`
-or `checks/`. Plumbline excludes
+or `checks/`. Select `test/plumbline/specs/NAME.md` and
+`test/plumbline/features/NAME.feature` explicitly to review a written rule
+and its examples. Plumbline excludes symbolic links and
 `test/plumbline/evals/`. Select up to eight files and 128 KiB per session,
 including the combined context of a group.
 Preview the exact text and check that you can share it before a session.

@@ -570,4 +570,22 @@ defmodule Mix.Tasks.PlumblineTest do
       end
     end)
   end
+
+  test "a spec climb rejects ambiguous modes and invalid limits before launch" do
+    for args <- [
+          ~w(--climb --spec bad/path),
+          ~w(--climb --spec x --all),
+          ~w(--climb --spec x --provider amp),
+          ~w(--climb --spec x --provider claude --live ../invalid),
+          ~w(--climb --spec x --live ../invalid),
+          ~w(--climb --spec x --limit 1),
+          ~w(--climb --spec x --provider codex --model y),
+          ~w(--climb --limit 0 --spec x --live nowhere),
+          ~w(--climb --spec x --replay somewhere),
+          ~w(--spec x),
+          ~w(--climb --spec x task)
+        ] do
+      assert_raise Mix.Error, fn -> Task.Llm.run(args) end
+    end
+  end
 end

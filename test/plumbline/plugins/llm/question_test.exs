@@ -42,6 +42,50 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     assert_raise ArgumentError, fn -> Question.prompts(Trials.target!("jido_docs"), trials: 0) end
   end
 
+  test "each review uses the same rules for evidence and incomplete answers" do
+    for {name, _} <- JidoLLM.groups() ++ JidoLLM.questions() do
+      text = Question.prompts(Trials.target!(name), [])["question"]
+      assert text =~ "The written spec defines the expected behavior"
+      assert text =~ "counterexample"
+      assert text =~ "Do not edit files"
+      assert text =~ "false"
+      refute text =~ "--- test/plumbline/specs/"
+    end
+  end
+
+  test "review context accepts selected specs and scenarios and rejects other files", %{
+    tmp_dir: dir
+  } do
+    project(dir, fn ->
+      spec = "test/plumbline/specs/queue.md"
+      feature = "test/plumbline/features/queue.feature"
+      context = "#{@root}/review/context.json"
+      File.mkdir_p!(Path.dirname(spec))
+      File.mkdir_p!(Path.dirname(feature))
+      File.write!(spec, "Limit the queue")
+      File.write!(feature, "Feature: Queue")
+      File.write!(context, JSON.encode!([spec, feature]))
+      collect("review", answer([finding(spec, "Limit the queue")]))
+      assert [%{"file" => ^spec}] = agent(~w(review --replay saved))["findings"]
+      File.write!(feature, "Feature: Changed")
+      assert_raise Mix.Error, ~r/stale/, fn -> Llm.run(~w(review --replay saved)) end
+
+      linked = "test/plumbline/specs/linked.md"
+      File.ln_s!(Path.expand("usage-rules.md"), linked)
+
+      for path <- [
+            linked,
+            "test/plumbline/evals/review/question.md",
+            "test/plumbline/specs/../notes.md",
+            "test/plumbline/specs/.private.md",
+            "test/plumbline/features/queue.md"
+          ] do
+        File.write!(context, JSON.encode!([path]))
+        assert_raise Mix.Error, ~r/public project paths/, fn -> Llm.run(["review"]) end
+      end
+    end)
+  end
+
   test "local questions use only selected files and a complete, current independent response", %{
     tmp_dir: dir
   } do
@@ -378,11 +422,15 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     project(dir, fn ->
       File.write!(".plumbline.exs", ~S([:compile, :jido_llm]))
       File.mkdir_p!("#{@root}/jido_accuracy")
+      File.mkdir_p!("test/plumbline/specs")
+      File.mkdir_p!("test/plumbline/features")
+      File.write!("test/plumbline/specs/example.md", "Rule")
+      File.write!("test/plumbline/features/example.feature", "Feature: Example")
       File.write!("test/example_test.exs", "Example")
 
       File.write!(
         "#{@root}/jido_accuracy/context.json",
-        ~S(["README.md", "test/example_test.exs"])
+        ~S(["README.md", "test/plumbline/specs/example.md", "test/plumbline/features/example.feature", "test/example_test.exs"])
       )
 
       collect("jido_accuracy", answer([finding("README.md", "Public example")]))

@@ -6,6 +6,10 @@ defmodule Plumbline.APITest do
     @deny assess: 1
     @function assess: 2
     @spec assess(Plumbline.Standard.t(), map(), keyword()) :: Plumbline.Assessment.t()
+    @function climb: 1
+    @spec climb(Plumbline.Assessment.t(), keyword()) :: [map()]
+    @spec met?(Plumbline.Assessment.t()) :: boolean()
+    @spec passed?(Plumbline.Assessment.t()) :: boolean()
   end
 
   public_api Plumbline.BehaviorCase do
@@ -243,8 +247,10 @@ defmodule Plumbline.APITest do
   internal(Plumbline.Plugins.Mix.Test.Coverage)
 
   @tag plumbline_api: Plumbline
-  test "the root module exports only assess/2 and assess/3, including hidden members" do
-    assert Plumbline.__info__(:functions) == [assess: 2, assess: 3]
+  test "the root module exports only the assessment API, including hidden members" do
+    assert Plumbline.__info__(:functions) ==
+             [assess: 2, assess: 3, climb: 1, climb: 2, met?: 1, passed?: 1]
+
     assert Plumbline.__info__(:macros) == []
   end
 

@@ -2,7 +2,7 @@ defmodule Plumbline.Plugins.Mix.Test do
   @moduledoc "Run the project test suite in the test environment."
   @behaviour Plumbline.Plugin
 
-  alias Plumbline.{Check, Command, Execution, Runner}
+  alias Plumbline.{Check, Command, Execution, Prompt, Runner}
   alias Plumbline.Plugins.{Behavior, TestEvidence, TestSuite}
   alias Plumbline.Plugins.Mix.Test.{Coverage, Events}
   alias Plumbline.Plugins.TestEvidence.Isolation
@@ -66,19 +66,30 @@ defmodule Plumbline.Plugins.Mix.Test do
   def prompt(%{fact: "coverage", status: :drift, target: %{min: _}} = row) do
     priority = if row.required, do: "requirement", else: "advisory goal"
 
-    "#{recommend(row)} Meet this #{priority} by testing uncovered behavior with meaningful assertions. " <>
-      "Keep the thresholds and exclusions unchanged. Run `#{Enum.join(row.verify, " ")}` and report the new coverage."
+    Prompt.gap(
+      row,
+      "#{recommend(row)} Meet this #{priority} by testing uncovered behavior with meaningful assertions. " <>
+        "Use an input that exposes a wrong result. Keep thresholds and exclusions unchanged. " <>
+        "Run `#{Enum.join(row.verify, " ")}` and report the new coverage."
+    )
   end
 
   def prompt(%{fact: "behavior.contracts", status: :drift} = row) do
-    "#{@add_contract} Test an observable outcome with a meaningful assertion. " <>
-      "Verify with `#{Enum.join(row.verify, " ")}`."
+    Prompt.gap(
+      row,
+      "#{@add_contract} Start with a written rule. Assert an observable outcome. " <>
+        "Verify with `#{Enum.join(row.verify, " ")}`."
+    )
   end
 
   def prompt(%{fact: "behavior." <> _, status: :drift} = row) do
-    "Check #{row.id} against the declared behavior. Read the linked scenario and test outcomes. " <>
-      "Add meaningful assertions or fix the implementation. Keep the contract intact. " <>
-      "Run `#{Enum.join(row.verify, " ")}` and report the result."
+    Prompt.gap(
+      row,
+      "Trace #{row.id} from the written rule to the scenario and assertion. " <>
+        "If the assertion misses the rule, report a counterexample for review. " <>
+        "If the implementation violates the rule, fix the implementation. " <>
+        "Run `#{Enum.join(row.verify, " ")}` and report the result."
+    )
   end
 
   def prompt(_), do: nil

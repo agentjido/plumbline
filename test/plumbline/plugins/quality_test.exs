@@ -39,6 +39,10 @@ defmodule Plumbline.Plugins.QualityTest do
         public_api Plumbline do
           @function assess: 2
           @spec assess(Plumbline.Standard.t(), map(), keyword()) :: Plumbline.Assessment.t()
+          @function climb: 1
+          @spec climb(Plumbline.Assessment.t(), keyword()) :: [map()]
+          @spec met?(Plumbline.Assessment.t()) :: boolean()
+          @spec passed?(Plumbline.Assessment.t()) :: boolean()
         end
       end
       """)

@@ -1,0 +1,10 @@
+[
+  "test/plumbline/specs/assessment.md",
+  "test/plumbline/features/assessment.feature",
+  "test/plumbline/contracts/assessment/scenario_distinguish_the_minimum_from_the_goal_test.exs",
+  "test/plumbline/contracts/assessment/scenario_reject_coverage_below_the_minimum_test.exs",
+  "test/plumbline/contracts/assessment/scenario_reject_an_expired_reading_test.exs",
+  "lib/plumbline/measurement.ex",
+  "lib/plumbline/assessment.ex",
+  "lib/plumbline/result.ex"
+]

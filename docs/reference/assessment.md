@@ -16,11 +16,11 @@ Standard + facts + evidence → Plumbline.assess → Assessment
 ```
 
 A host collects facts. Each check defines an expectation. Use
-`Assessment.passed?/1` for the required checks, `Assessment.met?/1` for all
-checks and `Assessment.climb/1` to inspect the gaps.
+`Plumbline.passed?/1` for the required checks, `Plumbline.met?/1` for all
+checks and `Plumbline.climb/1` to inspect the gaps.
 
 ```elixir
-alias Plumbline.{Assessment, Check, Standard}
+alias Plumbline.{Check, Standard}
 
 standard = Standard.new!("service", [
   Check.new!("healthy", "status", equals: 200),
@@ -28,8 +28,9 @@ standard = Standard.new!("service", [
 ])
 
 assessment = Plumbline.assess(standard, %{"status" => 200, "ms" => 320})
-true = Assessment.passed?(assessment)
-[%{id: "service.latency", gap: 70}] = Assessment.climb(assessment)
+true = Plumbline.passed?(assessment)
+false = Plumbline.met?(assessment)
+[%{id: "service.latency", gap: 70}] = Plumbline.climb(assessment)
 ```
 
 ## Trace a supplied fact

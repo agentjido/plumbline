@@ -1,6 +1,6 @@
 defmodule Plumbline.Recommendation do
   @moduledoc false
-  alias Plumbline.Assessment
+  alias Plumbline.{Assessment, Prompt}
   alias Plumbline.Plugins.LLM.Findings
 
   @doc "Build ordered repair suggestions and verification commands for unmet checks."
@@ -166,16 +166,16 @@ defmodule Plumbline.Recommendation do
     task =
       case row do
         %{status: :unknown} ->
-          "Investigate why #{row.id} has no usable evidence. Restore the measurement before changing behavior."
+          "Investigate why #{row.id} has no usable evidence. Restore the measurement. Do not change behavior."
 
         %{required: false} ->
-          "Review the findings for the advisory goal #{row.id} and make a focused improvement."
+          "Compare the result for #{row.id} with its target. Identify a focused improvement."
 
         _ ->
-          "Inspect the findings for the required check #{row.id} and fix the cause of the failure."
+          "Reproduce the failure of the required check #{row.id}. Fix its cause with the smallest change that satisfies the rule."
       end
 
-    "#{task} Keep the standard intact. Run `#{Enum.join(row.verify, " ")}` and report the result."
+    Prompt.gap(row, "#{task} Run `#{Enum.join(row.verify, " ")}` and report the result.")
   end
 
   defp default(%{error: :timeout} = row),
