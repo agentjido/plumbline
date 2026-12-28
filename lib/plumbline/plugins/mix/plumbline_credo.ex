@@ -8,13 +8,24 @@ defmodule Plumbline.Plugins.Mix.PlumblineCredo do
   def check, do: Check.new!(:required, "plumbline_credo", equals: 0)
 
   @impl true
-  def command do
-    path = Path.join(__DIR__, "plumbline_credo.exs")
-    Command.mix(["credo", "--strict", "--format", "json", "--config-file", path])
-  end
+  def command, do: config("plumbline_credo.exs")
 
   @impl true
-  def observe([key], opts), do: Credo.read(key, command(), opts)
+  def observe([key], opts) do
+    cmd = if opts[:test_hygiene], do: config("test_hygiene.exs"), else: command()
+    Credo.read(key, cmd, opts)
+  end
+
+  defp config(file) do
+    Command.mix([
+      "credo",
+      "--strict",
+      "--format",
+      "json",
+      "--config-file",
+      Path.join(__DIR__, file)
+    ])
+  end
 
   @impl true
   defdelegate recommend(row), to: Credo

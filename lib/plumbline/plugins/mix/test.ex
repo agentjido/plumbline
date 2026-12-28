@@ -3,8 +3,9 @@ defmodule Plumbline.Plugins.Mix.Test do
   @behaviour Plumbline.Plugin
 
   alias Plumbline.{Check, Command, Execution, Runner}
-  alias Plumbline.Plugins.{Behavior, TestSuite}
+  alias Plumbline.Plugins.{Behavior, TestEvidence, TestSuite}
   alias Plumbline.Plugins.Mix.Test.{Coverage, Events}
+  alias Plumbline.Plugins.TestEvidence.Isolation
 
   @add_contract "Add a named requirement with Plumbline.BehaviorCase or a Gherkin scenario and its test."
 
@@ -57,6 +58,8 @@ defmodule Plumbline.Plugins.Mix.Test do
   def recommend(%{status: :drift, evidence: %{selection: _} = evidence}),
     do: TestSuite.step(evidence)
 
+  def recommend(%{fact: "test_isolation"} = row), do: TestEvidence.recommend(row)
+
   def recommend(_), do: nil
 
   @impl true
@@ -90,7 +93,7 @@ defmodule Plumbline.Plugins.Mix.Test do
   @impl true
   def observe(keys, opts) do
     cover? = "coverage" in keys
-    cmd = invocation(cover?, opts[:standard].checks)
+    cmd = invocation(cover?, opts[:standard].checks, "test_isolation" in keys)
     [{"test", run}] = Runner.run([{"test", cmd}], :test, opts[:command])
 
     evidence =
@@ -119,6 +122,9 @@ defmodule Plumbline.Plugins.Mix.Test do
         |> Enum.map(fn
           "test" ->
             {%{"test" => verdict}, evidence: %{"test" => info}}
+
+          "test_isolation" ->
+            Isolation.measure(run.output, cases)
 
           "coverage" ->
             coverage_reading(run.output)
@@ -172,8 +178,9 @@ defmodule Plumbline.Plugins.Mix.Test do
     Enum.flat_map(tags, &["--include", &1]) ++ paths
   end
 
-  defp invocation(cover?, checks) do
+  defp invocation(cover?, checks, isolation?) do
     args = Enum.find_value(checks, & &1.metadata[:test_args]) || selection_args(checks)
+    args = if isolation?, do: ["--formatter", inspect(Isolation) | args], else: args
     forward = if args == [], do: [], else: ["--" | args]
 
     if cover?,

@@ -72,3 +72,62 @@ jq -es '
   done
   exit 1
 }
+
+# The sample has no optional Credo packages. Exercise both explicit opt-ins.
+cat >.plumbline.exs <<'EOF2'
+[jido: [test_hygiene: true]]
+EOF2
+cat >test/probe_test.exs <<'EOF2'
+defmodule ProbeTest do
+  use ExUnit.Case, async: false
+
+  setup context do
+    Plumbline.Plugins.TestEvidence.watch(context, :sample, :probe)
+  end
+
+  setup_all do
+    shared = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(shared, :kill) end)
+    %{shared: shared}
+  end
+
+  test "shared worker and restored setting", %{shared: shared} do
+    assert is_pid(shared)
+    assert Sample.read(%Sample{value: 42}) == 42
+    Application.put_env(:sample, :probe, :temporary)
+    on_exit(fn -> Application.delete_env(:sample, :probe) end)
+  end
+
+  test "direct child survives the test" do
+    spawn(fn -> Process.sleep(:infinity) end)
+  end
+
+  test "outcome changes with the seed" do
+    if Plumbline.Plugins.TestEvidence in ExUnit.configuration()[:formatters] do
+      refute ExUnit.configuration()[:seed] == 41
+    end
+  end
+end
+EOF2
+mix plumbline --only plumbline_credo --agent | tail -n 1 |
+  jq -e '.passed and (.checks[0].evidence.rules["Plumbline.Credo.NoProcessSleepInTests"] == 2)'
+cat >.plumbline.exs <<'EOF2'
+[
+  :test,
+  Plumbline.Plugins.Mix.Test.coverage(1),
+  test_evidence: [
+    isolation: true,
+    reliability: [seeds: [17, 41], files: ["test/probe_test.exs"]]
+  ]
+]
+EOF2
+mix plumbline --agent | tail -n 1 |
+  jq -e '.passed and .breakdown.goals.drift == 2 and
+    (.checks | map(.fact)) == ["test", "coverage", "test_isolation", "test_reliability"] and
+    .checks[2].evidence.watched == 3 and .checks[2].actual == 1 and
+    .checks[2].evidence.findings[0].children == 1 and
+    .checks[3].evidence.findings[0].outcomes == ["passed", "failed"]'
+mix plumbline --only test_isolation --agent | tail -n 1 |
+  jq -e '.passed and (.checks | map(.fact)) == ["test", "test_isolation"] and .checks[1].actual == 1'
+mix plumbline --only test_reliability --agent | tail -n 1 |
+  jq -e '.passed and (.checks | map(.fact)) == ["test_reliability"] and .checks[0].actual == 1'

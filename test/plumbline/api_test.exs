@@ -147,6 +147,12 @@ defmodule Plumbline.APITest do
     @macro public_api: 2
   end
 
+  public_api Plumbline.Plugins.TestEvidence do
+    @spec watch(map(), atom(), atom()) :: :ok
+  end
+
+  internal(Plumbline.Plugins.TestEvidence.Isolation)
+
   public_api Plumbline.Plugins.Mix.Test do
     @spec coverage(number()) :: Plumbline.Check.t()
   end
@@ -158,6 +164,17 @@ defmodule Plumbline.APITest do
   end
 
   public_api Plumbline.Plugins.Mix.PlumblineCredo do
+  end
+
+  internal(Plumbline.Credo.TestCalls)
+
+  public_api Plumbline.Credo.NoGlobalEnvInAsyncTests do
+  end
+
+  public_api Plumbline.Credo.NoProcessSleepInTests do
+  end
+
+  public_api Plumbline.Credo.PreferSupervisedProcesses do
   end
 
   public_api Plumbline.Credo.MaxFileLength do

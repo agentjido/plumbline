@@ -327,6 +327,69 @@ the declarations that `mix.exs` returns in the current Mix environment.
 This includes optional entries and entries with an `:only` option.
 It does not inspect transitive dependencies or runtime calls.
 
+## Check isolation and compare fixed seeds
+
+Select each option independently in `.plumbline.exs`. All three options
+are advisory. Plain `[:jido]` keeps its current checks.
+
+```elixir
+[
+  jido: [test_hygiene: true],
+  test_evidence: [
+    isolation: true,
+    reliability: [seeds: [17, 41, 83]]
+  ]
+]
+```
+
+In this example, `mix plumbline` runs the normal suite once for tests,
+coverage and isolation. It runs three additional suites for reliability.
+Omit `reliability` to avoid repeat runs.
+
+| Command | What it does |
+| --- | --- |
+| `mix plumbline --only plumbline_credo` | Check for global writes in explicit async cases, sleeps, liveness checks and direct OTP starts. |
+| `mix plumbline --only test_isolation` | Run the normal tests once and check cleanup in watched tests. |
+| `mix plumbline --only test_reliability` | Run one suite per configured seed. |
+| `mix plumbline --only test_evidence --agent` | Run the configured isolation and reliability checks and show their evidence as JSON. |
+
+The advisory Credo pass uses three local rules and omits the two
+overlapping LexCredo rules. Review intentional delays and process tests.
+
+### Check cleanup in serial tests
+
+For isolation, register one application key at the start of a serial test
+or in its first setup callback.
+
+```elixir
+setup context do
+  Plumbline.Plugins.TestEvidence.watch(context, :shop, :currency)
+end
+```
+
+The observation runs after cleanup callbacks that you register later.
+It counts surviving direct children and checks whether the key changed.
+It ignores shared processes, grandchildren and ETS tables. Other writers
+can affect this key. Use non-parameterized cases. The helper registers
+no callback when isolation is off.
+
+The normal test check must pass before Plumbline reports isolation.
+Unwatched tests remain in the normal suite. No observations, duplicate
+observations or incomplete cleanup give `unknown`.
+
+### Compare test outcomes
+
+Reliability requires at least two distinct nonnegative seeds. Each seed
+runs in a separate test VM. To limit only these runs to complete files, use
+`reliability: [seeds: [17, 41], files: ["test/cart_test.exs"]]`.
+No cleanup helper is necessary.
+
+A change between pass and fail gives `drift`. Use the reported seeds to
+investigate order dependence. Consistent failures remain the responsibility
+of the normal test check. Missing, skipped, excluded or invalid cases and
+mismatched seeds or case identities give `unknown`. The plugin compares
+only results from the current assessment.
+
 ## Share test evidence
 
 Coverage, `:test_suite`, `:behavior` and `:examples` require `:test`.
