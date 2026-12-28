@@ -547,24 +547,17 @@ defmodule MyProject.Queue do
   alias Plumbline.{Check, Plugin}
 
   @impl true
-  def check do
-    [
-      Check.new!(:required, "queue.waiting", max: 10),
-      Check.new!(:required, "queue.retries", max: 0)
-    ]
-  end
+  def check, do: [limit("queue.waiting", 10), limit("queue.retries", 0)]
+  defp limit(fact, max), do: Check.new!(:required, fact, max: max)
 
   @impl true
-  def options!(opts) do
-    opts = Keyword.validate!(opts, [:read])
-    unless is_function(opts[:read], 0), do: raise(ArgumentError, "expected a reader")
-    opts
-  end
+  def options!(opts), do: Keyword.validate!(opts, [:read])
 
   @impl true
   def observe(keys, opts) do
     case opts[:read].() do
-      {:ok, %{waiting: n, retries: r}} when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
+      {:ok, %{waiting: n, retries: r}}
+      when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
         Plugin.result(keys, {:ok, %{"queue.waiting" => n, "queue.retries" => r}})
 
       _ ->
@@ -578,8 +571,7 @@ defmodule MyProject.Queue do
   def recommend(%{fact: "queue.retries"}), do: "Inspect the errors on retried jobs."
 end
 
-reader = fn -> {:ok, %{waiting: 12, retries: 0}} end
-[:plumbline_default, {MyProject.Queue, read: reader}]
+[:plumbline_default, {MyProject.Queue, read: fn -> {:ok, %{waiting: 12, retries: 0}} end}]
 ```
 
 With 12 jobs waiting and no retries, `mix plumbline` reports
@@ -820,9 +812,11 @@ and [mutation options](https://hexdocs.pm/plumbline/1.0.0-rc.3/getting-started.h
 - Maintenance: new features and fixes, including security fixes, ship as the
   next 1.0 release candidate. The 0.9 line receives no further releases;
   upgrade with the [migration guide](https://hexdocs.pm/plumbline/1.0.0-rc.3/overview.html#migrate-from-the-0-9-project-api).
+  The [security policy](https://github.com/agentjido/plumbline/blob/main/SECURITY.md)
+  states the same policy.
 - Report a security issue through
-  [private vulnerability reporting](https://github.com/agentjido/plumbline/security/advisories/new),
-  as described in [SECURITY.md](https://github.com/agentjido/plumbline/blob/main/SECURITY.md).
+  [GitHub private vulnerability reporting](https://github.com/agentjido/plumbline/security/advisories/new),
+  not a public issue. The security policy says what to include and what to expect.
   Release notes are in the [changelog](https://hexdocs.pm/plumbline/1.0.0-rc.3/changelog.html).
 
 ## Community and contributing

@@ -84,24 +84,17 @@ defmodule MyProject.Queue do
   alias Plumbline.{Check, Plugin}
 
   @impl true
-  def check do
-    [
-      Check.new!(:required, "queue.waiting", max: 10),
-      Check.new!(:required, "queue.retries", max: 0)
-    ]
-  end
+  def check, do: [limit("queue.waiting", 10), limit("queue.retries", 0)]
+  defp limit(fact, max), do: Check.new!(:required, fact, max: max)
 
   @impl true
-  def options!(opts) do
-    opts = Keyword.validate!(opts, [:read])
-    unless is_function(opts[:read], 0), do: raise(ArgumentError, "expected a reader")
-    opts
-  end
+  def options!(opts), do: Keyword.validate!(opts, [:read])
 
   @impl true
   def observe(keys, opts) do
     case opts[:read].() do
-      {:ok, %{waiting: n, retries: r}} when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
+      {:ok, %{waiting: n, retries: r}}
+      when is_integer(n) and n >= 0 and is_integer(r) and r >= 0 ->
         Plugin.result(keys, {:ok, %{"queue.waiting" => n, "queue.retries" => r}})
 
       _ ->
@@ -115,6 +108,5 @@ defmodule MyProject.Queue do
   def recommend(%{fact: "queue.retries"}), do: "Inspect the errors on retried jobs."
 end
 
-reader = fn -> {:ok, %{waiting: 12, retries: 0}} end
-[:plumbline_default, {MyProject.Queue, read: reader}]
+[:plumbline_default, {MyProject.Queue, read: fn -> {:ok, %{waiting: 12, retries: 0}} end}]
 ```
