@@ -151,10 +151,7 @@ defmodule Plumbline.APITest do
     @spec watch(map(), atom(), atom()) :: :ok
   end
 
-  internal(Plumbline.Plugins.TestEvidence.Capture)
-
-  public_api Mix.Tasks.Plumbline.Capture do
-  end
+  internal(Plumbline.Plugins.TestEvidence.Isolation)
 
   public_api Plumbline.Plugins.Mix.Test do
     @spec coverage(number()) :: Plumbline.Check.t()

@@ -38,7 +38,7 @@ configuration and the default Jido selection stay the same.
 
 Plumbline contributors wrote the environment rule under the [project license](../LICENSE).
 The file selection, sleep and supervision rules adapt [LexCredo 0.5.0](#lex_credo-050)
-by Sippy BV and Timothy Vanderaerden under the [MIT license](../LICENSES/LexCredo-MIT.txt).
+by Sippy BV and Timothy Vanderaerden under the [MIT license](../lib/plumbline/credo/test_calls.ex).
 See the upstream sources below.
 
 These checks inspect test paths and files that end in `_test.exs`.

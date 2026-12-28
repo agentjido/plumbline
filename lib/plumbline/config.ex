@@ -176,7 +176,8 @@ defmodule Plumbline.Config do
       Enum.find_value(@plugins, fn {name, mod} -> if to_string(name) == selector, do: mod end)
 
     Enum.filter(checks, fn check ->
-      match?(%{provider: {^plugin, _}}, check.metadata) or
+      (selector == "test_evidence" and check.fact == "test_isolation") or
+        match?(%{provider: {^plugin, _}}, check.metadata) or
         (plugin != nil and String.starts_with?(check.fact, selector <> "."))
     end)
   end

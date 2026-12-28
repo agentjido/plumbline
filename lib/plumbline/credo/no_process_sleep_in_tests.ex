@@ -1,4 +1,4 @@
-# Adapted from LexCredo 0.5.0 NoProcessSleepInTests. See LICENSES/LexCredo-MIT.txt.
+# Adapted from LexCredo 0.5.0 NoProcessSleepInTests. See test_calls.ex for the MIT notice.
 defmodule Plumbline.Credo.NoProcessSleepInTests do
   @moduledoc false
   use Credo.Check,

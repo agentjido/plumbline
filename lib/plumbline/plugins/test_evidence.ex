@@ -1,66 +1,61 @@
 defmodule Plumbline.Plugins.TestEvidence do
   @moduledoc """
-  Read saved ExUnit outcomes and post-cleanup observations. Only
-  `mix plumbline.capture` runs the selected files at fixed seeds.
+  Check cleanup during the ordinary test run. Compare additional ExUnit runs
+  only when the project supplies fixed seeds under `:reliability`.
   """
   @behaviour Plumbline.Plugin
-  alias Plumbline.{Check, Config, Evidence, Plugin}
+  alias Plumbline.{Check, Command, Config, Plugin, Runner}
+  alias Plumbline.Plugins.Mix.Test
   alias Plumbline.Plugins.Mix.Test.Events
-  alias Plumbline.Plugins.TestEvidence.Capture
+  alias Plumbline.Plugins.TestEvidence.Isolation
 
   @isolation "test_isolation"
   @reliability "test_reliability"
-  @refresh "Run mix plumbline.capture to refresh the selected tests."
+  @seed "PLUMBLINE_SEED "
+  @identity ~w(file line module name parameters)
+
   @impl true
-  def check, do: for(key <- [@isolation, @reliability], do: Check.new!(:goal, key, equals: 0))
+  def check, do: Check.new!(:goal, @reliability, equals: 0)
 
   @doc false
   @spec checks(keyword()) :: [Check.t()]
   def checks(opts) do
-    opts = options!(opts)
-    Enum.filter(Config.bind(__MODULE__, opts), &(&1.fact in opts[:only]))
+    opts = Keyword.validate!(opts, isolation: false, reliability: false)
+    unless is_boolean(opts[:isolation]), do: raise(ArgumentError, "expected boolean isolation")
+
+    isolation =
+      if opts[:isolation] do
+        check = Check.new!(:goal, @isolation, equals: 0, requires: ["test"])
+        [%{check | metadata: %{provider: {Test, []}}}]
+      else
+        []
+      end
+
+    case opts[:reliability] do
+      false when isolation != [] -> isolation
+      false -> raise ArgumentError, "enable isolation or configure reliability seeds"
+      settings when is_list(settings) -> isolation ++ Config.bind(__MODULE__, options!(settings))
+      _ -> raise ArgumentError, "expected reliability: [seeds: [...]]"
+    end
   end
 
   @impl true
   def options!(opts) do
-    opts =
-      Keyword.validate!(opts, [
-        :files,
-        only: [:isolation, :reliability],
-        seeds: [17, 41],
-        max_age: 3600
-      ])
+    opts = Keyword.validate!(opts, [:seeds, files: []])
+    seeds = opts[:seeds]
 
-    only = opts[:only]
+    unless is_list(seeds) and length(seeds) >= 2 and Enum.uniq(seeds) == seeds and
+             Enum.all?(seeds, &(is_integer(&1) and &1 >= 0)) do
+      raise ArgumentError, "expected at least two distinct nonnegative seeds"
+    end
 
-    unless unique?(only, &(&1 in [:isolation, :reliability])),
-      do: raise(ArgumentError, "expected isolation or reliability")
+    files = opts[:files]
 
-    unless unique?(opts[:files], &test_file?/1),
+    unless is_list(files) and Enum.uniq(files) == files and Enum.all?(files, &test_file?/1),
       do: raise(ArgumentError, "expected distinct relative test files")
 
-    unless is_integer(opts[:max_age]) and opts[:max_age] > 0,
-      do: raise(ArgumentError, "expected max_age in seconds")
-
     opts
-    |> Keyword.put(:only, Enum.map(only, &"test_#{&1}"))
-    |> Keyword.put(:seeds, seeds!(only, opts[:seeds]))
   end
-
-  defp seeds!(only, seeds) do
-    unless unique?(seeds, &(is_integer(&1) and &1 >= 0)) and
-             (:reliability not in only or length(seeds) >= 2),
-           do:
-             raise(
-               ArgumentError,
-               "expected distinct nonnegative seeds and at least two for reliability"
-             )
-
-    if only == [:isolation], do: Enum.take(seeds, 1), else: seeds
-  end
-
-  defp unique?(items, valid?),
-    do: is_list(items) and items != [] and Enum.uniq(items) == items and Enum.all?(items, valid?)
 
   defp test_file?(path) when is_binary(path) do
     String.ends_with?(path, ".exs") and not String.starts_with?(path, "-") and
@@ -70,120 +65,91 @@ defmodule Plumbline.Plugins.TestEvidence do
   defp test_file?(_), do: false
 
   @doc """
-  Register first in a serial test or setup. After subsequent on_exit callbacks,
+  Call once at the start of a serial test or setup. After later on_exit callbacks,
   count surviving direct children and check one application key for changes.
-  Outside an explicit capture this returns without registering a callback.
+  Outside the isolation check no callback is registered.
   """
   @spec watch(map(), atom(), atom()) :: :ok
-  def watch(%{async: false} = context, app, key) do
-    if Capture in ExUnit.configuration()[:formatters] do
-      ExUnit.Callbacks.on_exit(Capture.cleanup_callback(context, app, key))
-    end
+  def watch(%{async: false} = ctx, app, key), do: Isolation.watch(ctx, app, key)
 
-    :ok
+  # Use ExUnit's actual seed to reject a test helper that overrides the requested seed.
+  @doc false
+  @spec init(keyword()) :: {:ok, {0, []}}
+  def init(opts) do
+    IO.puts("\n" <> @seed <> to_string(Keyword.fetch!(opts, :seed)))
+    Events.init(opts)
   end
+
+  @doc false
+  @spec handle_cast(term(), {non_neg_integer(), [map()]}) ::
+          {:noreply, {non_neg_integer(), [map()]}}
+  defdelegate handle_cast(event, state), to: Events
 
   @impl true
-  def observe(keys, opts) do
-    with {:ok, bytes} <- File.read(Capture.path()),
-         {:ok,
-          %{"version" => 1, "at" => at, "project" => project, "files" => files, "runs" => runs}} <-
-           JSON.decode(bytes),
-         true <- is_list(runs) and files == opts[:files] and is_integer(at),
-         age = System.system_time(:second) - at,
-         true <- age >= 0 and age < opts[:max_age] and project == Evidence.project_key(files) do
-      keys |> Enum.map(&read(&1, runs, opts)) |> Plugin.combine()
+  def observe([@reliability], opts) do
+    seeds = Keyword.get(opts, :seeds, [])
+    files = Keyword.get(opts, :files, [])
+    results = Enum.map(seeds, &run(&1, files, opts[:command]))
+
+    with [{:ok, first} | _] <- results,
+         true <- Enum.all?(results, &same_cases?(&1, first)) do
+      findings = differences(results, seeds, first)
+      info = %{seeds: seeds, cases: map_size(first), findings: findings}
+      {%{@reliability => length(findings)}, evidence: %{@reliability => info}}
     else
       _ ->
-        Plugin.result(keys, {:error, "Missing, stale or mismatched test evidence. " <> @refresh})
+        Plugin.result(
+          [@reliability],
+          {:error, "Incomplete ExUnit evidence or mismatched seeds or cases."}
+        )
     end
-  rescue
-    File.Error -> Plugin.result(keys, {:error, "Cannot read project inputs."})
   end
 
-  defp read(@isolation, [first | _], opts) do
-    with {:ok, cases} <- outcomes(first, hd(opts[:seeds]), opts[:files]),
-         %{"cleanup" => rows} when is_list(rows) <- first,
-         true <- Enum.all?(rows, &cleanup?/1),
-         true <- Enum.sort(Enum.map(rows, &Capture.identity/1)) == Enum.sort(Map.keys(cases)) do
-      findings = for row <- rows, row["children"] > 0 or row["env_changed"], do: row
-      result(@isolation, findings)
+  defp run(seed, files, execute) do
+    cmd =
+      Command.mix(
+        ["test", "--seed", to_string(seed), "--formatter", inspect(__MODULE__) | files],
+        :test
+      )
+
+    [{_, run}] = Runner.run([{@reliability, cmd}], :test, execute)
+    actual = for @seed <> value <- String.split(run.output, ~r/\R/), do: value
+
+    with true <- actual == [to_string(seed)],
+         {:ok, [_ | _] = rows} <- Events.read(run.output),
+         true <- Enum.all?(rows, &(&1["outcome"] in ["passed", "failed"])),
+         true <- files == [] or MapSet.new(rows, & &1["file"]) == MapSet.new(files),
+         failed? = Enum.any?(rows, &(&1["outcome"] == "failed")),
+         true <- run.exit_code == if(failed?, do: 2, else: 0) do
+      {:ok, Map.new(rows, &{Map.take(&1, @identity), &1["outcome"]})}
     else
-      _ -> missing(@isolation)
+      _ -> :unknown
     end
   end
-
-  defp read(@reliability, runs, opts) do
-    seeds = opts[:seeds]
-    results = Enum.zip_with(runs, seeds, &outcomes(&1, &2, opts[:files]))
-
-    with true <- length(runs) == length(seeds),
-         [{:ok, first} | _] <- results,
-         true <- Enum.all?(results, &same_cases?(&1, first)) do
-      findings =
-        for id <- Map.keys(first),
-            values = values(results, id),
-            length(Enum.uniq(values)) > 1 do
-          Map.merge(id, %{"seeds" => seeds, "outcomes" => values})
-        end
-
-      result(@reliability, findings)
-    else
-      _ -> missing(@reliability)
-    end
-  end
-
-  defp read(key, _, _), do: missing(key)
-
-  defp values(results, id), do: for({:ok, cases} <- results, do: Map.fetch!(cases, id))
-
-  defp cleanup?(%{"children" => count, "env_changed" => changed}),
-    do: is_integer(count) and count >= 0 and is_boolean(changed)
-
-  defp cleanup?(_), do: false
 
   defp same_cases?({:ok, cases}, first),
     do: MapSet.new(Map.keys(cases)) == MapSet.new(Map.keys(first))
 
   defp same_cases?(_, _), do: false
 
-  defp outcomes(%{"seed" => seed, "total" => total, "cases" => rows}, seed, files)
-       when is_list(rows) do
-    with true <- total === length(rows) and Enum.all?(rows, &valid_case?/1),
-         true <- MapSet.new(rows, & &1["file"]) == MapSet.new(files),
-         cases = Map.new(rows, &{Capture.identity(&1), &1["outcome"]}),
-         true <- map_size(cases) == total do
-      {:ok, cases}
-    else
-      _ -> :unknown
+  defp differences(results, seeds, first) do
+    for id <- Enum.sort(Map.keys(first)),
+        outcomes = for({:ok, cases} <- results, do: Map.fetch!(cases, id)),
+        length(Enum.uniq(outcomes)) > 1 do
+      Map.merge(id, %{"seeds" => seeds, "outcomes" => outcomes})
     end
-  end
-
-  defp outcomes(_, _, _), do: :unknown
-
-  defp valid_case?(%{"parameters" => params, "outcome" => status} = row) do
-    status in ["passed", "failed"] and (is_nil(params) or is_integer(params)) and
-      Events.valid?(Map.put(row, "tags", %{}))
-  end
-
-  defp valid_case?(_), do: false
-
-  defp missing(key),
-    do: Plugin.result([key], {:error, "Incomplete #{key} evidence. " <> @refresh})
-
-  defp result(key, findings) do
-    info = %{source: "mix plumbline.capture", findings: Enum.sort(findings)}
-    {%{key => length(findings)}, evidence: %{key => info}}
   end
 
   @impl true
   def recommend(%{status: :unknown, fact: @isolation}),
-    do: "Call TestEvidence.watch/3 first in every serial test. " <> @refresh
+    do:
+      "Call Plumbline.Plugins.TestEvidence.watch/3 once at the start of each selected serial test."
 
-  def recommend(%{status: :unknown}), do: "Check the files and fixed seeds. " <> @refresh
+  def recommend(%{status: :unknown}),
+    do: "Check the fixed seeds, test filters and ExUnit formatter."
 
   def recommend(%{fact: key, evidence: %{findings: [row | _]}}) do
-    "#{row["file"]}:#{row["line"]} #{step(key, row)} " <> @refresh
+    "#{row["file"]}:#{row["line"]} #{step(key, row)}"
   end
 
   defp step(@isolation, row) do

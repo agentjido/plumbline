@@ -117,10 +117,9 @@ defmodule Plumbline.Evidence do
 
   @doc "Identify local inputs shared by native test runs and assessments."
   @spec project_key() :: String.t()
-  @spec project_key([Path.t()]) :: String.t()
-  def project_key(extra \\ []) do
+  def project_key do
     {File.cwd!(), Mix.target(), System.version(), System.otp_release(),
-     file_hashes(%{checks: []}, extra)}
+     file_hashes(%{checks: []})}
     |> :erlang.term_to_binary()
     |> :erlang.md5()
     |> Base.encode16()
@@ -172,7 +171,7 @@ defmodule Plumbline.Evidence do
     )
   end
 
-  defp file_hashes(standard, extra \\ []) do
+  defp file_hashes(standard) do
     reports =
       for %{metadata: %{provider: {Mutation, opts}}} <- standard.checks,
           name <- Mutation.targets(opts),
@@ -195,7 +194,7 @@ defmodule Plumbline.Evidence do
 
     pages = for [_, path, _] <- Inventory.links(), Inventory.page?(path), do: path
 
-    hashes(paths ++ reports ++ evals ++ pages ++ source_files() ++ tests ++ extra)
+    hashes(paths ++ reports ++ evals ++ pages ++ source_files() ++ tests)
   end
 
   defp hashes(paths) do
