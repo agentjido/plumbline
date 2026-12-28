@@ -363,7 +363,7 @@ defmodule Plumbline.RatchetTest do
 
       with_shell(dir, fn ->
         Task.run(["--help"])
-        assert_received {:mix_shell, :info, [help]}
+        assert_received {:mix_shell, :info, ["Usage: mix plumbline.ratchet" <> help]}
         assert help =~ "test environment"
         assert_raise Mix.Error, ~r/Usage:/, fn -> Task.run([]) end
         assert :ok = Task.run(~w(--base main))
