@@ -58,8 +58,8 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
     (subpath (param "LIB")) (literal (param "MIX")))
   """
 
-  @spec verify(Path.t(), String.t(), [String.t()], list()) :: {binary(), integer()}
-  def verify(out, bin, args, env) do
+  @spec verify(Path.t(), String.t(), [String.t()], list(), [Path.t()]) :: {binary(), integer()}
+  def verify(out, bin, args, env, siblings \\ []) do
     available!()
     root = File.cwd!()
     deps = List.keyfind(env, "MIX_DEPS_PATH", 0) |> elem(1)
@@ -89,10 +89,14 @@ defmodule Plumbline.Plugins.LLM.Sandbox do
     # Protect every copied input, including scripts used by local checks.
     inputs = File.ls!(root) -- ~w(.tmp _build deps cover tmp)
     protected = Enum.with_index(inputs, fn path, i -> {"INPUT#{i}", Path.join(root, path)} end)
-    params = params ++ Enum.map(protected, fn {key, value} -> key <> "=" <> value end)
+    reads = Enum.with_index(siblings, fn path, i -> {"DEP#{i}", path} end)
+    params = params ++ Enum.map(protected ++ reads, fn {key, value} -> key <> "=" <> value end)
 
     profile =
       @verifier <>
+        Enum.map_join(reads, "", fn {key, _} ->
+          ~s|(allow file-read-data (subpath (param "#{key}")))\n|
+        end) <>
         Enum.map_join(protected, "\n", fn {key, _} ->
           ~s|(deny file-write* (subpath (param "#{key}")))|
         end)

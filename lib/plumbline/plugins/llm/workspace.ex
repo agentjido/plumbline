@@ -30,6 +30,47 @@ defmodule Plumbline.Plugins.LLM.Workspace do
     end
   end
 
+  # Mix resolves a path dependency relative to the directory of mix.exs.
+  # Keep dependencies outside the project out of the writer's file list.
+  @spec siblings() :: %{String.t() => Path.t()}
+  def siblings do
+    source = File.cwd!()
+
+    for dep <- Mix.Project.config()[:deps] || [],
+        opts = elem(dep, tuple_size(dep) - 1),
+        is_list(opts),
+        path = opts[:path],
+        Path.type(path) == :relative,
+        target = Path.expand(path),
+        not String.starts_with?(target, source <> "/"),
+        into: %{} do
+      if target == source or String.starts_with?(source, target <> "/") or
+           not File.regular?(Path.join(target, "mix.exs")),
+         do: raise(ArgumentError, "Expected a sibling Mix project at #{path}")
+
+      {to_string(elem(dep, 0)), target}
+    end
+  end
+
+  @spec project_path(Path.t(), map()) :: Path.t()
+  def project_path(parent, siblings) when map_size(siblings) == 0,
+    do: Path.join(parent, "project")
+
+  def project_path(parent, siblings) do
+    # Mirror the original directory layout inside the disposable parent.
+    project = Path.join(parent, File.cwd!())
+    File.mkdir_p!(Path.dirname(project))
+
+    for path <- Enum.sort(Map.values(siblings)),
+        link = Path.join(parent, path),
+        not File.dir?(link) do
+      File.mkdir_p!(Path.dirname(link))
+      File.ln_s!(path, link)
+    end
+
+    project
+  end
+
   @spec copy(Path.t(), Path.t(), map()) :: map()
   def copy(src, dst, files) do
     File.mkdir!(dst)

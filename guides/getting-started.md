@@ -740,7 +740,8 @@ copies. The scenario title must match one reviewed test. The literal
 `before` text must occur once in the selected library file. Plumbline
 runs the original, the replacement and the original again. Both original
 runs must pass with the same cases. Only a failed assertion in the named
-scenario counts as `detected`. A `survived` result exits 1. Check that the
+scenario or a helper it calls counts as `detected`. A failure in `setup`
+or `on_exit` gives an error. A `survived` result exits 1. Check that the
 change really violates the rule before you strengthen the test. A failed
 build or unrelated failure gives an error. This command makes no model
 calls and leaves the saved mutation assessment unchanged.
@@ -770,9 +771,16 @@ For example, a project with two local checks can use this file.
   all library files, tests and project configuration. Extra verifier files
   stay out of the writer prompt.
 - `local_providers` names trusted custom plugin modules from the standard.
-  Read their code first. Provider callbacks run with the host's permissions.
-  Only name offline checks. Commands use their declared Mix environment.
+  Read their code first. Only name offline checks. A preview runs with the
+  host's permissions. When you select providers, Plumbline starts a fresh
+  VM for each assessment. The callbacks read the version under test.
+  Commands use their declared Mix environment.
   Built-in HTTP, GitHub and performance checks cannot opt in.
+
+For a direct dependency such as `path: "../plumbline"`, the verification
+copy keeps the relative path to the sibling package. The writer receives
+no dependency files. The saved source in `accepted/` still needs the original
+dependency layout if you run Mix there.
 
 Compare the full preview and the saved `baseline.json` from the copy.
 If a requirement fails only in the copy, check the input list first.
@@ -816,7 +824,8 @@ against malicious code.
 
 Plumbline accepts a change only if the scenario passes and all previous
 required passes and test cases still pass. A retry starts from the last
-accepted copy with feedback. A reviewed file that already passes consumes
+accepted copy with feedback. For a failed comparison, `left` and `right`
+follow the order in the assertion. A reviewed file that already passes consumes
 no attempt. A blocked, stopped or exhausted run exits with status 1.
 A completed feature exits with status 0. Check `scope_passed` for the feature
 and `project_passed` for the entire standard. Continue to use `mix plumbline`
