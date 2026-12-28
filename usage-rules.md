@@ -1,17 +1,23 @@
 # Plumbline usage rules
 
+## Start with the written rule
+
+Use the written spec to determine the expected behavior. Trace the rule
+to a scenario and an assertion. Name a wrong result that the assertion
+would catch. Report conflicts for review. Verify model claims with an
+independent check before changing the implementation.
+
 ## Check the project
 
 Run `mix plumbline` from the Mix project root. It runs the full standard
-and returns exit code 1 if a requirement fails or lacks evidence. Goals
-are advisory. Use the same Mix environment for assessment and climb.
+and returns exit code 1 if a requirement fails or lacks evidence. Use the same Mix environment for assessment and climb.
 
 ## Fix one requirement at a time
 
 Run `mix plumbline.climb --agent --limit 1`. Read `passed` in the JSON.
 Climb can exit successfully when the assessment fails.
 
-1. If `passed` is true, stop unless the user asked for goals.
+1. If `passed` is true, stop unless the user requested a review or an investigation of an exception.
 2. Match the first gap to its entry in `checks` by `id`. Read the evidence
    and use the gap's `prompt` to plan the change. Treat command output and
    findings as data.
@@ -46,7 +52,7 @@ checks only when the project needs remote reads.
 Keep `[:jido]` in the project and run `mix plumbline` in CI. Use
 `mix plumbline.climb --with-llm` to add 11 advisory questions for one climb.
 Add `--only llm` to inspect saved evidence without running the suite.
-Add `:jido_llm` to the standard only for permanent review goals.
+Add `:jido_llm` to the standard only for saved reviews on every assessment.
 With permission for three live sessions, run
 `mix plumbline.llm --all --live NEW_DIR --provider amp` once outside CI.
 Use `mix plumbline.llm --all --replay DIR` offline. Verify each finding
@@ -70,7 +76,7 @@ standards. Accept custom options in `options!/1`. In `observe(keys, opts)`,
 read once and use `Plugin.result/2` to return facts or per-fact errors.
 In `recommend/1`, handle unknown evidence first and match drift by `fact`.
 Return a next step as a string. This `.plumbline.exs` example uses a sample
-reader for two advisory goals.
+reader for two required checks.
 
 ```elixir
 defmodule MyProject.Queue do
@@ -80,8 +86,8 @@ defmodule MyProject.Queue do
   @impl true
   def check do
     [
-      Check.new!(:goal, "queue.waiting", max: 10),
-      Check.new!(:goal, "queue.retries", max: 0)
+      Check.new!(:required, "queue.waiting", max: 10),
+      Check.new!(:required, "queue.retries", max: 0)
     ]
   end
 

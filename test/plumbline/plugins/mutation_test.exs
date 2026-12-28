@@ -419,7 +419,7 @@ defmodule Plumbline.Plugins.MutationTest do
   } do
     fixture(dir, fn plan ->
       capture_io(fn -> Mutate.run_target("sample", fake("survived", "survived")) end)
-      check = Plumbline.Check.new!(:goal, "mutation.unreviewed", max: 0)
+      check = Plumbline.Check.new!(:required, "mutation.unreviewed", max: 0)
       standard = Config.standard!("project", [put_in(check.metadata[:provider], {Mutation, []})])
 
       review = fn ->
@@ -427,8 +427,8 @@ defmodule Plumbline.Plugins.MutationTest do
       end
 
       result = review.()
-      assert Assessment.passed?(result)
-      assert [%{fact: "mutation.unreviewed", actual: 2}] = Assessment.climb(result)
+      refute Assessment.passed?(result)
+      assert [%{fact: "mutation.unreviewed", actual: 2, gap: 2}] = Assessment.climb(result)
       [_, {site, _}] = plan.variants
       path = "test/plumbline/mutations/sample.reviews.json"
 
@@ -455,7 +455,10 @@ defmodule Plumbline.Plugins.MutationTest do
         JSON.encode!([%{decision | decision: "test_gap"}, %{decision | suite: "lynx"}])
       )
 
-      assert Assessment.met?(review.())
+      reviewed = review.()
+      assert Assessment.met?(reviewed)
+      assert Assessment.passed?(reviewed)
+      assert Assessment.climb(reviewed) == []
       refute Assessment.passed?(assess())
 
       json = JSON.encode!([decision])

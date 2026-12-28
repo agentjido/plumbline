@@ -23,6 +23,26 @@ defmodule Plumbline.AssessmentTest do
     assert_raise ArgumentError, fn -> Assessment.climb(assessment, limit: 0) end
   end
 
+  test "obsolete advisory declarations cannot silently change a CI verdict" do
+    assert_raise ArgumentError, ~r/remove :goal/, fn -> Check.new!(:goal, "coverage", min: 95) end
+
+    for value <- [false, true] do
+      assert_raise ArgumentError, ~r/remove the :required option/, fn ->
+        Check.new!("coverage", "coverage", min: 95, required: value)
+      end
+    end
+  end
+
+  test "a fact name cannot make a failing check informational" do
+    check = Check.new!(:required, "llm.example.findings", max: 0)
+    result = Plumbline.assess(Standard.new!("project", [check]), %{check.fact => 1})
+    refute Plumbline.passed?(result)
+    assert [row] = result.results
+    refute row[:review]
+    assert row.rule == %{max: 0}
+    refute Map.has_key?(row, :target)
+  end
+
   test "reject malformed or ambiguous declarations before reading any facts" do
     for opts <- [
           [min: 1, min: 2],
@@ -54,7 +74,7 @@ defmodule Plumbline.AssessmentTest do
     standard =
       Standard.new!("prod", [
         Check.new!("slow", "ms", max: 100),
-        Check.new!("goal", "ms", max: 50, required: false),
+        Check.new!("nonnegative", "ms", min: 0),
         Check.new!("alive", "up", equals: true)
       ])
 
@@ -100,7 +120,7 @@ defmodule Plumbline.AssessmentTest do
     standard =
       Standard.new!("production", [
         Check.new!("limit", "ms", max: 500),
-        Check.new!("goal", "ms", max: 250, required: false)
+        Check.new!("minimum", "ms", min: 390)
       ])
 
     evidence = %{
@@ -108,17 +128,16 @@ defmodule Plumbline.AssessmentTest do
     }
 
     a = Plumbline.assess(standard, %{"ms" => 320}, evidence: evidence, at: @at)
-    assert Assessment.passed?(a)
+    refute Assessment.passed?(a)
     refute Assessment.met?(a)
     assert [%{gap: 70, evidence: %{cases: [%{id: "query"}]}}] = Assessment.climb(a)
-    b = Plumbline.assess(standard, %{"ms" => 0})
+    b = Plumbline.assess(standard, %{"ms" => 400})
     assert Assessment.met?(b)
     assert Assessment.climb(b) == []
 
     exception = %{reason: "accepted", expires: ~D[2026-12-22]}
 
     for entries <- [
-          %{"production.goal" => exception},
           %{"other" => exception},
           %{"production.limit" => %{}},
           %{"production.limit" => %{exception | reason: " "}}
@@ -136,7 +155,7 @@ defmodule Plumbline.AssessmentTest do
   test "climb keeps nested declaration order and selects prerequisites before applying the limit" do
     build =
       Standard.new!("build", [
-        Check.new!(:goal, "coverage", min: 95),
+        Check.new!(:required, "coverage", min: 95),
         Check.new!(:required, "setup", equals: 0),
         Check.new!(:required, "compile", equals: 0, requires: ["setup"])
       ])
@@ -145,22 +164,22 @@ defmodule Plumbline.AssessmentTest do
       Standard.new!("project", [
         build,
         Check.new!("audit", "audit", equals: 0, severity: :critical),
-        Check.new!(:goal, "accuracy", min: 95)
+        Check.new!(:required, "accuracy", min: 95)
       ])
 
     result = Plumbline.assess(standard, %{"compile" => 1, "setup" => 1, "audit" => 1})
 
     assert Enum.at(result.results, 2).blocked_by == ["project.build.setup"]
-    assert [%{id: "project.build.setup"}] = Assessment.climb(result, limit: 1)
+    assert [%{id: "project.build.coverage"}] = Assessment.climb(result, limit: 1)
 
     assert Enum.map(Assessment.climb(result), & &1.fact) == [
+             "coverage",
              "setup",
              "audit",
-             "coverage",
              "accuracy"
            ]
 
-    assert [_, _, %{action: :investigate}, _] = Assessment.climb(result)
+    assert [%{action: :investigate}, _, _, %{action: :investigate}] = Assessment.climb(result)
   end
 
   test "a shared fact cannot bypass an unmet prerequisite or unblock later checks" do

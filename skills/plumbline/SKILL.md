@@ -8,6 +8,11 @@ description: Assess an Elixir project or repair quality gaps with Plumbline.
 Read the project instructions and `.plumbline.exs`. Keep the same Mix
 environment. For PR work, check for an existing draft and reuse its branch.
 
+Use the written spec to determine the expected behavior. Trace each rule
+to a scenario and an assertion that rejects a plausible wrong result.
+Report unclear or conflicting rules for review. A model can propose a
+change. Use fresh checks to verify it and preserve previous passes.
+
 1. Install dependencies, then run `mix compile` and `mix plumbline --compact`.
    Record `passed`, `breakdown` and coverage. Exit 1 can mean unmet requirements.
    For assessment only, report the baseline and stop.
@@ -21,7 +26,7 @@ environment. For PR work, check for an existing draft and reuse its branch.
    command. Use `mix plumbline.climb --compact --limit 1` for the next gap.
    After two failed attempts, record the blocker and continue independent work.
 
-Work on goals only when requested. For Jido, keep `[:jido]` and any stricter
+Inspect model reviews only when requested. For Jido, keep `[:jido]` and any stricter
 checks in the project. Run `mix plumbline` in CI. Keep live reviews out of CI.
 
 With approval for three Amp sessions, choose a new private directory and run

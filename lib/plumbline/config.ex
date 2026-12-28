@@ -50,8 +50,10 @@ defmodule Plumbline.Config do
   }
 
   @doc false
-  @spec local?(map()) :: boolean()
-  def local?(%{metadata: %{provider: {plugin, _}}}),
+  @spec local?(map(), [String.t()]) :: boolean()
+  def local?(check, trusted \\ [])
+
+  def local?(%{metadata: %{provider: {plugin, _}}}, trusted),
     do:
       plugin not in [
         Plumbline.Plugins.TestEvidence,
@@ -59,9 +61,9 @@ defmodule Plumbline.Config do
         Plumbline.Performance,
         Plumbline.Plugins.HTTP
       ] and
-        plugin in Map.values(@plugins)
+        (plugin in Map.values(@plugins) or inspect(plugin) in trusted)
 
-  def local?(_), do: false
+  def local?(_, _), do: false
 
   @doc """
   Load the project standard from a trusted Elixir file.
@@ -110,7 +112,7 @@ defmodule Plumbline.Config do
   end
 
   defp prerequisite(members, id, plugin, dependents) do
-    declared? = Enum.any?(members, &match?(%Check{id: ^id, fact: ^id, required: true}, &1))
+    declared? = Enum.any?(members, &match?(%Check{id: ^id, fact: ^id}, &1))
 
     index =
       Enum.find_index(members, fn
@@ -209,7 +211,7 @@ defmodule Plumbline.Config do
   # Keep its explicit provider and scope. Ordinary duplicates still fail validation.
   defp prefer_explicit(members) do
     chosen =
-      for %Check{required: true, metadata: %{provider: {mod, _}} = meta} = check <- members,
+      for %Check{metadata: %{provider: {mod, _}} = meta} = check <- members,
           !meta[:fallback_for],
           into: MapSet.new(),
           do: {mod, check.fact, meta[:selection]}

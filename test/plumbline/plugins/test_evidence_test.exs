@@ -55,7 +55,7 @@ defmodule Plumbline.Plugins.TestEvidenceTest do
 
     standard = %{standard | checks: checks}
     first = Project.assess(standard: standard, command: &execute/3)
-    assert Assessment.passed?(first)
+    refute Assessment.passed?(first)
     assert first == Project.assess(standard: standard, command: &execute/3)
 
     for _ <- 1..2, run <- ["run", "17", "41", "83"] do
@@ -64,7 +64,7 @@ defmodule Plumbline.Plugins.TestEvidenceTest do
 
     refute_received {:run, _}
 
-    assert [%{actual: 99.0}, %{actual: 99.0}] =
+    assert [%{actual: 99.0}] =
              Enum.filter(first.results, &(&1.fact == "coverage"))
 
     assert [iso, rel] = Enum.filter(first.results, &(&1.status == :drift))
@@ -90,15 +90,15 @@ defmodule Plumbline.Plugins.TestEvidenceTest do
           {"test_evidence", ["test", "17", "41", "83"]}
         ] do
       report = Project.assess(standard: Config.focus!(standard, selector), command: &execute/3)
-      assert Assessment.passed?(report)
+      refute Assessment.passed?(report)
       for run <- expected, do: assert_received({:run, ^run})
       refute_received {:run, _}
     end
 
-    assert [%{fact: "test"}, %{fact: "test_isolation", required: false}] =
+    assert [%{fact: "test"}, %{fact: "test_isolation"}] =
              Project.standard!("project", test_evidence: [isolation: true]).checks
 
-    assert [%{fact: "test_reliability", required: false}] =
+    assert [%{fact: "test_reliability"}] =
              Project.standard!("project", test_evidence: [reliability: [seeds: [1, 2]]]).checks
   end
 

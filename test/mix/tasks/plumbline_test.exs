@@ -94,7 +94,7 @@ defmodule Mix.Tasks.PlumblineTest do
     assert [compile, format, test, _, _, coverage, changed, missing] = report["checks"]
     assert test["command"] == ["mix" | @coverage]
     assert test["source"] == "mix test --cover"
-    assert %{"actual" => 90.0, "target" => %{"min" => 90}, "status" => "met"} = coverage
+    assert %{"actual" => 90.0, "rule" => %{"min" => 90}, "status" => "met"} = coverage
     assert %{"fact" => "public_api.changed", "actual" => 0} = changed
     assert %{"fact" => "public_api.missing", "actual" => 0} = missing
     refute Map.has_key?(coverage, "exit_code")
@@ -213,15 +213,11 @@ defmodule Mix.Tasks.PlumblineTest do
     refute output =~ "Start at"
   end
 
-  test "one coverage repair uses the first unmet floor before limiting recommendations" do
-    coverage = Test.coverage(90)
-    goal = %{coverage | id: "goals.coverage", required: false, rule: %{min: 95}}
-    [format] = Plumbline.Config.standard!("goals", [:format]).checks
+  test "one coverage check uses the configured minimum for assessment, repair and verification" do
+    for {actual, minimum} <- [{85, 90}, {92, 95}] do
+      selector = "coverage"
+      standard = Plumbline.Config.standard!("project", [:test, Test.coverage(minimum), :format])
 
-    standard =
-      Plumbline.Config.standard!("project", [:test, goal, coverage, %{format | required: false}])
-
-    for {actual, minimum, selector} <- [{85, 90, "coverage"}, {92, 95, "goals.coverage"}] do
       command = fn
         "mix", @coverage, _ ->
           send(self(), :suite)
@@ -237,15 +233,16 @@ defmodule Mix.Tasks.PlumblineTest do
       assert_received :suite
       assert_received :format
       refute_received :suite
-      assert length(data["checks"]) == 4
-      assert [repair, %{"fact" => "format"} = advisory] = data["gaps"]
-      assert advisory["prompt"] =~ "advisory goal"
+      assert length(data["checks"]) == 3
+      assert [repair, %{"fact" => "format"} = format] = data["gaps"]
+      assert format["prompt"] =~ "required check"
+      refute Map.has_key?(repair, "target")
       assert repair["fact"] == "coverage"
-      assert repair["target"] == %{"min" => minimum}
+      assert repair["rule"] == %{"min" => minimum}
       assert repair["verify"] == ["mix", "plumbline", "--only", selector]
       assert repair["prompt"] =~ "from #{actual}.0% to at least #{minimum}%"
       assert repair["prompt"] =~ "meaningful assertions"
-      assert repair["prompt"] =~ if(minimum == 90, do: "requirement", else: "advisory goal")
+      assert repair["prompt"] =~ "requirement"
       assert repair["prompt"] =~ "mix plumbline --only #{selector}"
 
       focused =
@@ -258,6 +255,51 @@ defmodule Mix.Tasks.PlumblineTest do
       refute_received :suite
       refute_received :format
     end
+  end
+
+  test "a 94 percent reading needs no repair until the project raises its minimum" do
+    command = fn "mix", @coverage, _ -> TestHelper.output({"PLUMBLINE_LINES 94 100", 0}) end
+
+    standard = fn min ->
+      Plumbline.Config.standard!("project", jido: [coverage: min])
+      |> Plumbline.Config.focus!("coverage")
+    end
+
+    opts = [standard: standard.(90)]
+    text = capture_io(fn -> assert Task.report(command, opts) end)
+    assert text =~ "coverage 94.0% (minimum 90%)"
+    assert text =~ "PASS · 2/2 checks"
+    refute text =~ "95%"
+    cached = fn _, _, _ -> flunk("unchanged standard must reuse evidence") end
+    assert capture_io(fn -> Task.report(cached, [mode: :climb] ++ opts) end) =~ "No gaps."
+
+    output =
+      capture_io(fn ->
+        refute Task.report(command, mode: :climb, standard: standard.(95), compact: true)
+      end)
+
+    assert %{"passed" => false, "gaps" => [%{"gap" => gap, "verify" => verify}]} =
+             JSON.decode!(output)
+
+    assert gap == 1
+    assert verify == ~w(mix plumbline --only coverage)
+  end
+
+  test "climb distinguishes a blocked assessment from one with no gaps" do
+    standard = Plumbline.Config.standard!("project", [:test, Test.coverage(90)])
+    [tests, coverage] = standard.checks
+    skipped = put_in(tests.metadata[:skip], %{reason: "Unavailable on this platform"})
+    opts = [mode: :climb, standard: %{standard | checks: [skipped, coverage]}]
+    command = fn _, _, _ -> flunk("a skipped prerequisite cannot run") end
+
+    text = capture_io(fn -> refute Task.report(command, opts) end)
+    refute text =~ "No gaps."
+    assert text =~ "Assessment failed"
+    assert text =~ "blocked_by"
+
+    report = capture_io(fn -> refute Task.report(command, [agent: true] ++ opts) end)
+    assert %{"passed" => false, "gaps" => [], "checks" => [_, blocked]} = JSON.decode!(report)
+    assert blocked["blocked_by"] == ["project.test"]
   end
 
   test "climb keeps text from a command out of the agent prompt" do
@@ -391,7 +433,7 @@ defmodule Mix.Tasks.PlumblineTest do
     data = JSON.decode!(compact)
     refute Map.has_key?(data, "checks")
     refute compact =~ "full diagnostic"
-    assert [%{"required" => true, "prompt" => _, "verify" => _} = gap] = data["gaps"]
+    assert [%{"rule" => %{"equals" => 0}, "prompt" => _, "verify" => _} = gap] = data["gaps"]
     assert data["summary"] == %{"passed" => 0, "skipped" => 0, "total" => 2}
 
     assert data["breakdown"]["required"] == %{
@@ -402,13 +444,14 @@ defmodule Mix.Tasks.PlumblineTest do
              "skipped" => 0
            }
 
-    assert data["breakdown"]["goals"]["total"] == 0
+    refute Map.has_key?(data["breakdown"], "goals")
+    refute Map.has_key?(gap, "required")
 
     cached = fn _, _, _ -> flunk("expected a cached report") end
     full = capture_io(fn -> Task.report(cached, [agent: true] ++ opts) end) |> JSON.decode!()
     assert [first, _] = full["gaps"]
     assert gap["next_step"] =~ "Start at lib/app.ex:42."
-    assert first == Map.delete(gap, "required")
+    assert first == gap
     assert hd(full["checks"])["output"] == diagnostic
   end
 
@@ -534,20 +577,10 @@ defmodule Mix.Tasks.PlumblineTest do
       File.write!(".plumbline.exs", "[package_rules: [only: [:examples]]]")
       assert capture_io(fn -> Task.run([]) end) =~ "PASS"
 
-      File.write!(".plumbline.exs", """
-      [check] = Plumbline.Project.standard!("scope", [:reach]).checks
-      [%{check | required: false}]
-      """)
+      assert capture_io(fn -> Task.Climb.run([]) end) =~ "No gaps."
 
-      goal = capture_io(fn -> Task.run(["--agent"]) end) |> JSON.decode!()
-
-      compact =
-        capture_io(fn -> Task.Climb.run(~w(--agent --compact --limit 1)) end) |> JSON.decode!()
-
-      assert compact["passed"]
-      assert [%{"required" => false}] = compact["gaps"]
-      assert goal["passed"]
-      assert [%{"status" => "drift", "required" => false}] = goal["checks"]
+      assert %{"passed" => true, "gaps" => []} =
+               capture_io(fn -> Task.Climb.run(["--compact"]) end) |> JSON.decode!()
 
       for {config, status} <- [{"[:reach]", "drift"}, {"[:mutation]", "unknown"}] do
         File.write!(".plumbline.exs", config)
@@ -569,5 +602,23 @@ defmodule Mix.Tasks.PlumblineTest do
         assert capture_io(fn -> Task.Climb.run([]) end) =~ "project."
       end
     end)
+  end
+
+  test "a spec climb rejects ambiguous modes and invalid limits before launch" do
+    for args <- [
+          ~w(--climb --spec bad/path),
+          ~w(--climb --spec x --all),
+          ~w(--climb --spec x --provider amp),
+          ~w(--climb --spec x --provider claude --live ../invalid),
+          ~w(--climb --spec x --live ../invalid),
+          ~w(--climb --spec x --limit 1),
+          ~w(--climb --spec x --provider codex --model y),
+          ~w(--climb --limit 0 --spec x --live nowhere),
+          ~w(--climb --spec x --replay somewhere),
+          ~w(--spec x),
+          ~w(--climb --spec x task)
+        ] do
+      assert_raise Mix.Error, fn -> Task.Llm.run(args) end
+    end
   end
 end

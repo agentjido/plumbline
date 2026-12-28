@@ -89,7 +89,9 @@ defmodule Plumbline.Plugins.LLMTest do
     end
   end
 
-  test "saved results drive advisory goals, fresh climb and cache invalidation", %{tmp_dir: dir} do
+  test "saved results drive informational reviews, fresh climb and cache invalidation", %{
+    tmp_dir: dir
+  } do
     File.write!(Path.join(dir, "mix.exs"), """
     defmodule EvalFixture.MixProject do
       use Mix.Project
@@ -122,7 +124,9 @@ defmodule Plumbline.Plugins.LLMTest do
       assert hd(unknown["gaps"])["verify"] == ["mix", "plumbline.llm", "demo"]
 
       prompts = Trials.prompts(target)
-      assert prompts["readme"] == "Task\n\n--- README.md ---\nREADME"
+      assert prompts["readme"] =~ "Use the task as the spec"
+      assert String.ends_with?(prompts["readme"], "Task\n\n--- README.md ---\nREADME")
+      refute prompts["readme"] =~ "resolve alias"
       assert prompts["rules"] == prompts["readme"] <> "\n\n--- usage-rules.md ---\nRules"
 
       assert_raise Mix.Error, fn ->
@@ -174,7 +178,7 @@ defmodule Plumbline.Plugins.LLMTest do
     prompts = Trials.prompts(target)
 
     for context <- ~w(readme rules) do
-      assert prompts[context] == String.replace_prefix(default[context], "Task", "First steps")
+      assert prompts[context] == String.replace(default[context], "\nTask\n", "\nFirst steps\n")
     end
 
     Trials.collect(prompts, "variant", fn _, _ ->

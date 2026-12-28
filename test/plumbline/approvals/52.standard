@@ -1,0 +1,4 @@
+reason: Each configured check enforces its rule in RC4. Remove the advisory constructor and required flag.
+change: contract Plumbline.Check: - @spec new!(:goal | :required | String.t(), String.t(), keyword()) :: t()
+change: contract Plumbline.Check: - "@struct fact: :required,\n        id: :required,\n        metadata: :optional,\n        repairable: :optional,\n        required: :optional,\n        requires: :optional,\n        rule: :required,\n        severity: :optional,\n        unit: :optional"
+change: contract Plumbline.Check: - "@type t() :: %Plumbline.Check{\n        fact: String.t(),\n        id: String.t(),\n        metadata: map(),\n        repairable: boolean(),\n        required: boolean(),\n        requires: [String.t()],\n        rule: Plumbline.Measurement.rule(),\n        severity: :critical | :info | :warning,\n        unit: String.t() | nil\n      }"

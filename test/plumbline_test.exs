@@ -3,6 +3,22 @@ defmodule PlumblineTest do
 
   alias Plumbline.{Assessment, Check, Standard}
 
+  test "all unmet checks count even when the first check passes" do
+    standard =
+      Standard.new!("service", [
+        Check.new!(:required, "ready", equals: true),
+        Check.new!(:required, "latency", max: 250),
+        Check.new!(:required, "errors", max: 0)
+      ])
+
+    result = Plumbline.assess(standard, %{"ready" => true, "latency" => 320, "errors" => 1})
+    refute Plumbline.passed?(result)
+    refute Plumbline.met?(result)
+    assert [first, second] = Plumbline.climb(result)
+    assert [first.fact, second.fact] == ["latency", "errors"]
+    assert Plumbline.climb(result, limit: 1) == [first]
+  end
+
   test "a standard can be reassessed with new facts" do
     standard =
       Standard.new!("service", [

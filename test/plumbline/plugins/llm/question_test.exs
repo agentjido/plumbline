@@ -28,7 +28,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       assert agent([name])["message"] =~ "--- "
     end
 
-    refute Enum.any?(extra.checks, & &1.required)
+    assert Enum.all?(extra.checks, &Plumbline.Result.review?/1)
     assert Config.standard!("project", [:jido, :jido_llm]).checks == jido.checks ++ extra.checks
     assert "first_check" in Trials.names()
     refute "jido_docs" in Trials.names()
@@ -40,6 +40,50 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     assert_raise Mix.Error, fn -> Llm.run(~w(jido_docs --trials 2)) end
     assert_raise Mix.Error, fn -> Llm.run(~w(custom_plugin --model a)) end
     assert_raise ArgumentError, fn -> Question.prompts(Trials.target!("jido_docs"), trials: 0) end
+  end
+
+  test "each review uses the same rules for evidence and incomplete answers" do
+    for {name, _} <- JidoLLM.groups() ++ JidoLLM.questions() do
+      text = Question.prompts(Trials.target!(name), [])["question"]
+      assert text =~ "The written spec defines the expected behavior"
+      assert text =~ "counterexample"
+      assert text =~ "Do not edit files"
+      assert text =~ "false"
+      refute text =~ "--- test/plumbline/specs/"
+    end
+  end
+
+  test "review context accepts selected specs and scenarios and rejects other files", %{
+    tmp_dir: dir
+  } do
+    project(dir, fn ->
+      spec = "test/plumbline/specs/queue.md"
+      feature = "test/plumbline/features/queue.feature"
+      context = "#{@root}/review/context.json"
+      File.mkdir_p!(Path.dirname(spec))
+      File.mkdir_p!(Path.dirname(feature))
+      File.write!(spec, "Limit the queue")
+      File.write!(feature, "Feature: Queue")
+      File.write!(context, JSON.encode!([spec, feature]))
+      collect("review", answer([finding(spec, "Limit the queue")]))
+      assert [%{"file" => ^spec}] = agent(~w(review --replay saved))["findings"]
+      File.write!(feature, "Feature: Changed")
+      assert_raise Mix.Error, ~r/stale/, fn -> Llm.run(~w(review --replay saved)) end
+
+      linked = "test/plumbline/specs/linked.md"
+      File.ln_s!(Path.expand("usage-rules.md"), linked)
+
+      for path <- [
+            linked,
+            "test/plumbline/evals/review/question.md",
+            "test/plumbline/specs/../notes.md",
+            "test/plumbline/specs/.private.md",
+            "test/plumbline/features/queue.md"
+          ] do
+        File.write!(context, JSON.encode!([path]))
+        assert_raise Mix.Error, ~r/public project paths/, fn -> Llm.run(["review"]) end
+      end
+    end)
   end
 
   test "local questions use only selected files and a complete, current independent response", %{
@@ -378,11 +422,15 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
     project(dir, fn ->
       File.write!(".plumbline.exs", ~S([:compile, :jido_llm]))
       File.mkdir_p!("#{@root}/jido_accuracy")
+      File.mkdir_p!("test/plumbline/specs")
+      File.mkdir_p!("test/plumbline/features")
+      File.write!("test/plumbline/specs/example.md", "Rule")
+      File.write!("test/plumbline/features/example.feature", "Feature: Example")
       File.write!("test/example_test.exs", "Example")
 
       File.write!(
         "#{@root}/jido_accuracy/context.json",
-        ~S(["README.md", "test/example_test.exs"])
+        ~S(["README.md", "test/plumbline/specs/example.md", "test/plumbline/features/example.feature", "test/example_test.exs"])
       )
 
       collect("jido_accuracy", answer([finding("README.md", "Public example")]))
@@ -477,7 +525,8 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
 
       assert [gap] = report["gaps"]
       assert gap["finding_id"] == item["id"]
-      refute gap["required"]
+      assert gap["review"] == true
+      assert report["summary"]["total"] == 0
       assert File.read!(".plumbline.exs") == "[:jido]"
 
       File.write!(".plumbline.exs", ~S([docs: [llm: [targets: ["jido_docs"]]]]))
@@ -495,6 +544,9 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
   test "one batch runs three sessions and replay never calls the provider", %{tmp_dir: dir} do
     project(dir, fn ->
       File.write!(".plumbline.exs", "[:jido_llm]")
+      text = capture_io(fn -> Task.run(["--no-progress"]) end)
+      assert text =~ "11 informational reviews"
+      refute text =~ "0/0 checks"
       before = climb(["--compact"])
 
       assert before["breakdown"]["reviews"] == %{
@@ -505,7 +557,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
                "skipped" => 0
              }
 
-      assert before["breakdown"]["goals"]["total"] == 0
+      refute Map.has_key?(before["breakdown"], "goals")
 
       invoke = fn "amp-default", text ->
         [group | _] = String.split(text, "\n")
@@ -549,7 +601,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
         end)
 
       assert [%{reviews: _}, %{error: true}, %{reviews: _}] = result.groups
-      assert [%{"review" => "jido_design"}] = climb()["gaps"]
+      assert [%{"review_name" => "jido_design"}] = climb()["gaps"]
 
       assert capture_io(fn ->
                assert catch_exit(Llm.run(["--all", "--replay", result.directory])) ==
@@ -580,14 +632,18 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       assert [related] = gap["related"]
       assert related["claim"] == b["claim"]
       assert related["finding_id"] != gap["finding_id"]
-      assert capture_io(fn -> Climb.run([]) end) =~ related["finding_id"]
+
+      for flags <- [[], ["--fresh"]] do
+        assert capture_io(fn -> Climb.run(flags) end) =~ related["finding_id"]
+      end
+
       assert [^gap] = climb(~w(--limit 1))["gaps"]
       agent(["jido_docs", "--dismiss", gap["finding_id"], "--reason", "The example passes"])
       assert hd(climb()["gaps"])["finding_id"] == related["finding_id"]
     end)
   end
 
-  test "three grouped inputs supply eleven independent goals and one request per missing group",
+  test "three grouped inputs supply eleven independent reviews and one request per missing group",
        %{tmp_dir: dir} do
     project(dir, fn ->
       File.write!(".plumbline.exs", "[:jido_llm]")
@@ -596,10 +652,13 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       missing = climb()
       assert length(missing["checks"]) == 11
 
-      assert Enum.map(missing["gaps"], & &1["review"]) ==
+      assert Enum.map(missing["gaps"], & &1["review_name"]) ==
                ~w(jido_consumer jido_design jido_correctness)
 
-      for gap <- missing["gaps"], do: assert(gap["verify"] == [])
+      for gap <- missing["gaps"] do
+        assert gap["review"] == true
+        assert gap["verify"] == []
+      end
 
       for {group, names} <- JidoLLM.groups() do
         assert group in String.split(capture_io(fn -> Llm.run(["--list"]) end))
@@ -621,7 +680,10 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       end
 
       File.write!("usage-rules.md", "New constraints")
-      assert [%{"review" => "jido_consumer"}, %{"review" => "jido_correctness"}] = climb()["gaps"]
+
+      assert [%{"review_name" => "jido_consumer"}, %{"review_name" => "jido_correctness"}] =
+               climb()["gaps"]
+
       assert_raise Mix.Error, ~r/stale/, fn -> agent(~w(jido_consumer --replay jido_consumer)) end
       statuses = Map.new(climb()["checks"], &{&1["fact"], &1["status"]})
       assert statuses["llm.jido_unused.findings"] == "met"
@@ -657,7 +719,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       collect("jido_consumer", %{"reviews" => replies})
       agent(~w(jido_consumer --replay saved))
       assert [lead, request] = climb()["gaps"]
-      assert request["review"] == "jido_consumer"
+      assert request["review_name"] == "jido_consumer"
       assert lead["verification"] == "test"
       assert Enum.map(climb()["checks"], & &1["status"]) == ~w(unknown drift met met)
 

@@ -9,25 +9,46 @@ Use `Plumbline.assess/2` when you already have the readings. You can run
 this example in IEx with the library on the code path.
 
 ```elixir
-alias Plumbline.{Assessment, Check, Standard}
+alias Plumbline.{Check, Standard}
 
 standard =
   Standard.new!("service", [
-    Check.new!("limit", "latency_ms", max: 500),
-    Check.new!("goal", "latency_ms", max: 250, required: false)
+    Check.new!("limit", "latency_ms", max: 250)
   ])
 
 assessment = Plumbline.assess(standard, %{"latency_ms" => 320})
-true = Assessment.passed?(assessment)
-false = Assessment.met?(assessment)
-[%{id: "service.goal", gap: 70}] = Assessment.climb(assessment)
+false = Plumbline.passed?(assessment)
+false = Plumbline.met?(assessment)
+[%{id: "service.limit", gap: 70}] = Plumbline.climb(assessment)
 ```
 
-Both checks use the same reading. The requirement passes and the service
-misses the target by 70 ms. A missing reading gives both checks the status
-`:unknown` and blocks the requirement. Use `errors: %{"latency_ms" => :timeout}`
+Latency exceeds the limit by 70 ms. A missing reading gives the check
+the status `:unknown` and fails CI. Use `errors: %{"latency_ms" => :timeout}`
 in the third argument to record a failed observation. The evaluator makes
 no requests and performs no repairs.
+
+## Migrate from 1.0.0-rc.3
+
+Each check enforces one rule. Jido keeps the configured minimum for
+coverage, documentation and typespecs. It adds no second threshold.
+Use `[jido: [coverage: 95]]` to require 95% and `--only coverage` to check it.
+
+- Remove `:goal` and `required: false` declarations. To enforce a rule,
+  use `Check.new!(:required, fact, opts)` or `Check.new!(id, fact, opts)`.
+  Omit the old `required: true` option. The Check struct has no `required` field.
+- In plugin callbacks and agent reports, read `rule` in place of `target`.
+  Remove uses of `intent`, the per-row `required` flag, `goals.*` IDs
+  and `breakdown.goals`. Model reviews have `review: true`. For missing
+  evidence, read the requested name from `review_name`.
+- Use `Plumbline.passed?/1` for CI. An active exception can excuse
+  known drift. A declared skip can also pass CI. `Plumbline.met?/1`
+  requires every selected result to be met, including reviews.
+- [Select extra checks](getting-started.md#use-the-jido-standard) explicitly.
+  Selected test hygiene, isolation and reliability checks now affect CI.
+  Saved model reviews and trials remain informational.
+
+Run `mix plumbline` to refresh the report. Compare your standard with
+its base using the [ratchet](ci-and-locks.md#ratchet-the-standard-against-the-base-branch).
 
 ## Assess a GitHub snapshot
 
@@ -42,8 +63,8 @@ facts = %{
   "github.branch_protected" => true
 }
 assessment = Plumbline.assess(standard, facts)
-false = Plumbline.Assessment.passed?(assessment)
-[%{fact: "github.allow_squash_merge"}] = Plumbline.Assessment.climb(assessment)
+false = Plumbline.passed?(assessment)
+[%{fact: "github.allow_squash_merge"}] = Plumbline.climb(assessment)
 ```
 
 For live reads, add the [GitHub plugin](github.md) to `.plumbline.exs`.

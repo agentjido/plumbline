@@ -46,6 +46,21 @@ defmodule Plumbline do
 
   def assess(_, _, _), do: raise(ArgumentError, "expected a check standard and a facts map")
 
+  @doc "Returns true if each requirement is met, skipped or covered by an active drift exception."
+  @spec passed?(Assessment.t()) :: boolean()
+  defdelegate passed?(assessment), to: Assessment
+
+  @doc "Returns true only if every selected result is met. Skipped checks are unmet."
+  @spec met?(Assessment.t()) :: boolean()
+  defdelegate met?(assessment), to: Assessment
+
+  @doc """
+  Lists available gaps in declaration order, followed by any selected reviews.
+  Excludes blocked and skipped checks. Use `:limit` to request a positive number of gaps.
+  """
+  @spec climb(Assessment.t(), keyword()) :: [map()]
+  defdelegate climb(assessment, opts \\ []), to: Assessment
+
   defp validate_sources!(checks, errors, evidence)
        when is_non_struct_map(errors) and is_non_struct_map(evidence) do
     names = MapSet.new(checks, & &1.fact)
@@ -78,7 +93,7 @@ defmodule Plumbline do
       |> DateTime.shift_zone!("Etc/UTC", Calendar.UTCOnlyTimeZoneDatabase)
       |> DateTime.to_date()
 
-    required = for check <- checks, check.required, into: MapSet.new(), do: check.id
+    required = for check <- checks, not Result.review?(check), into: MapSet.new(), do: check.id
 
     Map.new(exceptions, fn
       {id, %{reason: reason, expires: %Date{} = expiry}} when is_binary(reason) ->

@@ -18,17 +18,22 @@ defmodule Plumbline.Result do
     row(check, Map.merge(Measurement.evaluate(nil, check.rule), skipped))
   end
 
+  @doc "Only saved model evaluations supply informational reviews."
+  @spec review?(Check.t()) :: boolean()
+  def review?(%Check{metadata: %{provider: {Plumbline.Plugins.LLM, _}}}), do: true
+  def review?(%Check{}), do: false
+
   defp row(check, outcome) do
-    outcome
-    |> Map.merge(%{
-      id: check.id,
-      fact: check.fact,
-      target: check.rule,
-      required: check.required,
-      severity: check.severity,
-      unit: check.unit,
-      intent: intent(check)
-    })
+    result =
+      Map.merge(outcome, %{
+        id: check.id,
+        fact: check.fact,
+        rule: check.rule,
+        severity: check.severity,
+        unit: check.unit
+      })
+
+    if review?(check), do: Map.put(result, :review, true), else: result
   end
 
   defp outcome(check, {facts, opts}, []) do
@@ -57,10 +62,6 @@ defmodule Plumbline.Result do
   defp action(:unknown, _), do: :blocked
   defp action(:drift, %{repairable: true}), do: :plan
   defp action(:drift, _), do: :review
-
-  defp intent(%{required: true}), do: :constraint
-  defp intent(%{rule: %{direction: _}}), do: :objective
-  defp intent(_), do: :target
 
   defp unavailable(key, _, errors, _) when is_map_key(errors, key), do: :collection_error
   defp unavailable(_, %{status: status}, _, _) when status != :complete, do: :incomplete_evidence

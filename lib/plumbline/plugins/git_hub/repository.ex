@@ -77,12 +77,15 @@ defmodule Plumbline.Plugins.GitHub.Repository do
     do: "Allow squash merges for #{repo}."
 
   def recommend(row),
-    do: "Review #{row.fact} at #{row.evidence.source}. Expected #{inspect(row.target.equals)}."
+    do: "Review #{row.fact} at #{row.evidence.source}. Expected #{inspect(row.rule.equals)}."
 
   @impl true
   def prompt(row) do
-    "Inspect the read-only GitHub evidence for #{row.id}. Check missing permissions before drawing conclusions. " <>
-      "Report the recommended change without changing GitHub settings. Verify with `#{Enum.join(row.verify, " ")}`."
+    Plumbline.Prompt.gap(
+      row,
+      "Inspect the read-only GitHub evidence for #{row.id}. Check missing permissions before drawing conclusions. " <>
+        "Report the recommended change without changing GitHub settings. Verify with `#{Enum.join(row.verify, " ")}`."
+    )
   end
 
   @impl true

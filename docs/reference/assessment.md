@@ -16,20 +16,21 @@ Standard + facts + evidence → Plumbline.assess → Assessment
 ```
 
 A host collects facts. Each check defines an expectation. Use
-`Assessment.passed?/1` for the required checks, `Assessment.met?/1` for all
-checks and `Assessment.climb/1` to inspect the gaps.
+`Plumbline.passed?/1` for the required checks, `Plumbline.met?/1` for all
+checks and `Plumbline.climb/1` to inspect the gaps.
 
 ```elixir
-alias Plumbline.{Assessment, Check, Standard}
+alias Plumbline.{Check, Standard}
 
 standard = Standard.new!("service", [
   Check.new!("healthy", "status", equals: 200),
-  Check.new!("latency", "ms", max: 250, required: false)
+  Check.new!("latency", "ms", max: 250)
 ])
 
 assessment = Plumbline.assess(standard, %{"status" => 200, "ms" => 320})
-true = Assessment.passed?(assessment)
-[%{id: "service.latency", gap: 70}] = Assessment.climb(assessment)
+false = Plumbline.passed?(assessment)
+false = Plumbline.met?(assessment)
+[%{id: "service.latency", gap: 70}] = Plumbline.climb(assessment)
 ```
 
 ## Trace a supplied fact
@@ -59,7 +60,7 @@ the subject, time and credentials. See the
 
 For example, one test run measures coverage of 92%. With the
 [Jido standard](../../lib/plumbline/standards/jido.ex), the 90% requirement
-passes and the 95% goal stays visible. A failed test command blocks its
+passes and coverage produces no gap. A failed test command blocks its
 dependent checks. Run `mix plumbline --only coverage` to verify a repair.
 
 [Evidence](../../lib/plumbline/evidence.ex) saves full assessments under

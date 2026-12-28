@@ -1,3 +1,4 @@
+Code.require_file("plumbline/test_project.ex", __DIR__)
 ExUnit.start()
 
 defmodule TestHelper do

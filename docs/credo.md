@@ -3,7 +3,7 @@
 ## Local rules
 
 The [Plumbline Credo plugin](../lib/plumbline/plugins/mix/plumbline_credo.exs)
-runs with `:plumbline_credo`. Jido uses this check as a goal. The local rule
+runs with `:plumbline_credo`. Select this check explicitly to require it. The local rule
 runs even when the project has no optional Credo dependencies. Plumbline contributors maintain the local rules under the
 [project license](../LICENSE).
 
@@ -25,7 +25,7 @@ If a selected rule cannot load, Credo reports the missing module.
 ## Check test hygiene
 
 Set `[jido: [test_hygiene: true]]` in `.plumbline.exs`. Run
-`mix plumbline --only plumbline_credo`. The existing advisory pass selects
+`mix plumbline --only plumbline_credo`. The extra Credo pass selects
 three local rules even if the project has no LexCredo dependency. It omits
 the two equivalent LexCredo rules in this mode. The project's own Credo
 configuration and the default Jido selection stay the same.

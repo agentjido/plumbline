@@ -30,13 +30,8 @@ defmodule Plumbline.Plugins.Behavior do
   @spec features() :: [Path.t()]
   def features, do: Path.wildcard("{features,test}/**/*.feature")
 
-  @doc "Count named contracts and report any that did not run successfully."
+  @doc "Report any that did not run successfully."
   @spec measure(String.t(), [map()], map()) :: Plumbline.Plugin.reading()
-  def measure("behavior.contracts" = key, cases, _) do
-    count = Enum.count(cases, &contract?(&1["tags"]))
-    {%{key => count}, []}
-  end
-
   def measure("behavior.unverified" = key, cases, checks) do
     # Named selections already give a precise finding for their own failures.
     selected =
@@ -61,8 +56,12 @@ defmodule Plumbline.Plugins.Behavior do
   defp names?(items),
     do: is_list(items) and Enum.all?(items, &(is_binary(&1) and String.trim(&1) != ""))
 
+  @spec slug(String.t()) :: String.t()
+  def slug(name),
+    do: name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+
   defp check(kind, name, tags, details) when is_binary(name) do
-    id = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+    id = slug(name)
     if id == "", do: raise(ArgumentError, "expected a named behavior contract")
     TestSuite.select("behavior.#{kind}_#{id}", Map.merge(details, %{min: 1, tags: tags}))
   end

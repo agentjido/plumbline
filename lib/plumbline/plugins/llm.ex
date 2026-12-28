@@ -7,7 +7,7 @@ defmodule Plumbline.Plugins.LLM do
   @impl true
   def check, do: checks([])
 
-  @doc "Declare advisory goals for complete implementations and each acceptance test."
+  @doc "Read saved reviews for complete implementations and each acceptance test."
   @spec checks(keyword()) :: [Check.t()]
   def checks(opts) do
     opts = Keyword.validate!(opts, [:targets])
@@ -16,23 +16,23 @@ defmodule Plumbline.Plugins.LLM do
     unless is_list(names) and names != [] and Enum.uniq(names) == names,
       do: raise(ArgumentError, "expected unique eval targets under test/plumbline/evals/")
 
-    Enum.flat_map(names, &goals(Trials.target!(&1)))
+    Enum.flat_map(names, &reviews(Trials.target!(&1)))
   end
 
-  defp goals(%{question: names}) when is_list(names),
-    do: Enum.flat_map(names, &goals(Trials.target!(&1)))
+  defp reviews(%{question: names}) when is_list(names),
+    do: Enum.flat_map(names, &reviews(Trials.target!(&1)))
 
-  defp goals(%{name: name, question: _}), do: [goal(name, "findings", max: 0)]
+  defp reviews(%{name: name, question: _}), do: [review(name, "findings", max: 0)]
 
-  defp goals(%{name: name, scenarios: scenarios}) do
-    complete = goal(name, "complete", min: 1)
-    [complete | Enum.map(scenarios, &goal(name, "failures." <> slug(&1), max: 0))]
+  defp reviews(%{name: name, scenarios: scenarios}) do
+    complete = review(name, "complete", min: 1)
+    [complete | Enum.map(scenarios, &review(name, "failures." <> slug(&1), max: 0))]
   end
 
   defp slug(name), do: String.replace(name, ~r/[^\w-]+/, "_")
 
-  defp goal(name, suffix, rule) do
-    check = Check.new!(:goal, "llm.#{name}.#{suffix}", rule)
+  defp review(name, suffix, rule) do
+    check = Check.new!(:required, "llm.#{name}.#{suffix}", rule)
     %{check | metadata: %{provider: {__MODULE__, [target: name]}}}
   end
 
@@ -107,7 +107,7 @@ defmodule Plumbline.Plugins.LLM do
           "Check the reference, then replay reviewed replies with mix plumbline.llm #{name} --replay DIR."
 
         %{evidence: %{scenario: title, failed_trials: [first | _]}} ->
-          "Compare trial #{first} with the #{title} acceptance test. Clarify the public example."
+          "Compare trial #{first} with the task and the #{title} acceptance test. Identify the first mismatch."
 
         _ ->
           "Compare the failed scenarios with the reference and the documentation for #{name}."
@@ -118,11 +118,14 @@ defmodule Plumbline.Plugins.LLM do
 
   @impl true
   def prompt(%{verify: args} = row) do
-    if String.ends_with?(row[:fact] || "", ".findings") do
-      Question.advice(row)
-    else
-      "Run the offline reference with `#{Enum.join(args, " ")}`. Review the scenario evidence and public docs. " <>
-        "Replay saved answers if available. Keep the acceptance tests intact. Get approval before live trials."
-    end
+    task =
+      if String.ends_with?(row[:fact] || "", ".findings") do
+        Question.advice(row)
+      else
+        "Run the offline reference with `#{Enum.join(args, " ")}`. Compare the task, public docs and scenario evidence. " <>
+          "Replay saved answers if available. Keep the acceptance tests intact. Get approval before live trials."
+      end
+
+    Plumbline.Prompt.gap(row, task)
   end
 end

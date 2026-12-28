@@ -1,6 +1,6 @@
 defmodule Plumbline.Recommendation do
   @moduledoc false
-  alias Plumbline.Assessment
+  alias Plumbline.{Assessment, Prompt}
   alias Plumbline.Plugins.LLM.Findings
 
   @doc "Build ordered repair suggestions and verification commands for unmet checks."
@@ -27,7 +27,7 @@ defmodule Plumbline.Recommendation do
       {step, command} = advice(plugin, row, verify)
       prompt = prompt(plugin, row, command)
 
-      fields = [:id, :fact, :status, :action, :actual, :target, :gap, :unit, :reason]
+      fields = [:review, :id, :fact, :status, :action, :actual, :rule, :gap, :unit, :reason]
 
       row
       |> Map.take(if row.error, do: [:error | fields], else: fields)
@@ -35,11 +35,13 @@ defmodule Plumbline.Recommendation do
       |> Map.merge(Map.take(row, [:related]))
       |> Map.merge(verification(row, command))
       |> Map.merge(%{next_step: step, verify: command, prompt: prompt})
-      |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
+      |> string_keys()
     end)
   end
 
-  defp expand(%{fact: "llm." <> _, evidence: %{findings: items}} = row) do
+  defp string_keys(map), do: Map.new(map, fn {key, value} -> {Atom.to_string(key), value} end)
+
+  defp expand(%{review: true, evidence: %{findings: items}} = row) do
     findings =
       for item <- items,
           Findings.open?(item),
@@ -55,18 +57,12 @@ defmodule Plumbline.Recommendation do
 
   defp expand(row), do: [row]
 
-  # Replace only LLM goal positions. Other checks keep their declared order.
+  # Assessment.climb/1 puts all reviews after the required checks.
   defp order_reviews(rows) do
-    reviews = rows |> Enum.filter(&review?/1) |> Enum.sort_by(&priority/1)
-
-    Enum.map_reduce(rows, reviews, fn row, remaining ->
-      if review?(row), do: {hd(remaining), tl(remaining)}, else: {row, remaining}
-    end)
-    |> elem(0)
+    {checks, reviews} = Enum.split_while(rows, &(&1[:review] != true))
+    checks ++ Enum.sort_by(reviews, &priority/1)
   end
 
-  defp review?(%{required: false, fact: "llm." <> _}), do: true
-  defp review?(_), do: false
   defp priority(%{finding_status: "confirmed"}), do: 0
   defp priority(%{finding_id: _}), do: 1
   defp priority(%{status: :unknown}), do: 2
@@ -77,7 +73,7 @@ defmodule Plumbline.Recommendation do
   defp verification(%{finding_id: _}, _), do: %{verification: "inspection"}
 
   defp verification(%{evidence: %{review: name}}, []),
-    do: %{verification: "evidence", review: name}
+    do: %{verification: "evidence", review_name: name}
 
   defp verification(_, _), do: %{}
 
@@ -97,8 +93,6 @@ defmodule Plumbline.Recommendation do
 
   defp finding_fields(_), do: %{}
 
-  # Keep the first available threshold for the same repair. Opposite bounds
-  # and distinct actions on a shared observation still need separate fixes.
   defp consolidate(rows) do
     groups = Enum.group_by(rows, &action/1)
 
@@ -119,7 +113,7 @@ defmodule Plumbline.Recommendation do
         :skip
 
       true ->
-        related = Enum.map(tl(items), &Map.put(finding_fields(&1), :fact, &1.fact))
+        related = Enum.map(tl(items), &string_keys(Map.put(finding_fields(&1), :fact, &1.fact)))
         Map.put(row, :related, related)
     end
   end
@@ -138,13 +132,11 @@ defmodule Plumbline.Recommendation do
     {:finding, item["file"], item["line"], key}
   end
 
-  defp action(%{required: false, status: :unknown, evidence: %{review: name}}),
+  defp action(%{review: true, status: :unknown, evidence: %{review: name}}),
     do: {:review, name}
 
   defp action(%{action: :investigate} = row), do: {row.fact, :investigate}
-  defp action(%{target: %{min: _}} = row), do: {row.fact, row.action, :min}
-  defp action(%{target: %{max: _}} = row), do: {row.fact, row.action, :max}
-  defp action(row), do: {row.fact, row.action, row.target}
+  defp action(row), do: {row.fact, row.action, row.rule}
 
   defp advice(plugin, row, verify) do
     recommendation = if function_exported?(plugin, :recommend, 1), do: plugin.recommend(row)
@@ -166,16 +158,13 @@ defmodule Plumbline.Recommendation do
     task =
       case row do
         %{status: :unknown} ->
-          "Investigate why #{row.id} has no usable evidence. Restore the measurement before changing behavior."
-
-        %{required: false} ->
-          "Review the findings for the advisory goal #{row.id} and make a focused improvement."
+          "Investigate why #{row.id} has no usable evidence. Restore the measurement. Do not change behavior."
 
         _ ->
-          "Inspect the findings for the required check #{row.id} and fix the cause of the failure."
+          "Reproduce the failure of the required check #{row.id}. Fix its cause with the smallest change that satisfies the rule."
       end
 
-    "#{task} Keep the standard intact. Run `#{Enum.join(row.verify, " ")}` and report the result."
+    Prompt.gap(row, "#{task} Run `#{Enum.join(row.verify, " ")}` and report the result.")
   end
 
   defp default(%{error: :timeout} = row),

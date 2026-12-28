@@ -41,7 +41,6 @@ defmodule Plumbline.Evals.CustomPlugin.AcceptanceTest do
     assert Enum.sort(Enum.map(checks, & &1.fact)) == @facts
 
     for check <- checks do
-      refute check.required
       assert {@plugin, _} = check.metadata.provider
     end
   end
@@ -86,9 +85,9 @@ defmodule Plumbline.Evals.CustomPlugin.AcceptanceTest do
     assert Assessment.climb(result) == []
   end
 
-  test "advisory" do
+  test "drift" do
     result = assess(report([@ok, @revision_fail]))
-    assert Assessment.passed?(result)
+    refute Assessment.passed?(result)
     refute Assessment.met?(result)
 
     assert %{
@@ -100,7 +99,7 @@ defmodule Plumbline.Evals.CustomPlugin.AcceptanceTest do
 
   defp unknown(reply) do
     result = assess(reply)
-    assert Assessment.passed?(result)
+    refute Assessment.passed?(result)
     refute Assessment.met?(result)
     assert Enum.sort(for row <- result.results, row.status == :unknown, do: row.fact) == @facts
   end

@@ -18,7 +18,7 @@ defmodule Plumbline.ObserverExampleTest do
     result = Project.assess(standard: standard)
     assert_received :read
     refute_received :read
-    assert Assessment.passed?(result)
+    refute Assessment.passed?(result)
     refute Assessment.met?(result)
     assert [%{actual: 12, status: :drift}, %{actual: 0, status: :met}] = result.results
     assert [gap] = Recommendation.gaps(result, standard, nil)

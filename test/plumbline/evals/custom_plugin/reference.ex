@@ -6,9 +6,9 @@ defmodule Plumbline.Evals.CustomPlugin.Reference do
   @impl true
   def check do
     [
-      Check.new!(:goal, "eval.complete", min: 1),
-      Check.new!(:goal, "eval.alias_failures", max: 0),
-      Check.new!(:goal, "eval.revision_failures", max: 0)
+      Check.new!(:required, "eval.complete", min: 1),
+      Check.new!(:required, "eval.alias_failures", max: 0),
+      Check.new!(:required, "eval.revision_failures", max: 0)
     ]
   end
 

@@ -4,15 +4,14 @@ Plumbline runs the quality checks of an Elixir package. It reports the first gap
 
 ## Install
 
-Add the release candidate to `deps/0` in `mix.exs`.
+Use Elixir 1.18 or later in the 1.x series. To test this checkout,
+add a local dependency to `deps/0` in a neighboring project’s `mix.exs`.
 
 ```elixir
-{:plumbline, "1.0.0-rc.3", only: [:dev, :test], runtime: false}
+{:plumbline, path: "../plumbline", only: [:dev, :test], runtime: false}
 ```
 
-RC1 requires Elixir 1.20. This checkout and RC2 support Elixir 1.18 and
-later 1.x releases. To test a local checkout before publication, replace
-the version string with `path: "../plumbline"`.
+For an existing project, see [Migrate from 1.0.0-rc.3](overview.md#migrate-from-100-rc3).
 
 If the project already lists Credo, Doctor or Dialyxir, check each
 dependency's `:only` option. Mix rejects a dev-only declaration when
@@ -66,14 +65,15 @@ other tool or environment change, such as a variable or data directory
 your tests read. The limit affects only the list of repairs in the output.
 
 Use `--compact` on either command for JSON without the `checks` array.
-The `breakdown` separates `required`, `goals` and `reviews`. Each reports
-`met`, `drift`, `unknown` and `total`. An unmeasured review counts as unknown.
+The `breakdown` separates `required` and `reviews`. Each reports
+`met`, `drift`, `skipped`, `unknown` and `total`. An unmeasured review counts as unknown.
 The overall `passed` flag accounts for accepted exceptions. Use `--no-progress`
 to silence the start and elapsed time for each observation on stderr.
 Focused coverage uses the full standard's test tags and example paths.
 It keeps `project`, `passed`, `summary` and `gaps`. Each gap includes
-`required`, the measured value, the target, the prompt and the verification
-arguments. With both flags, `--compact` takes precedence over `--agent`.
+the measured value, `rule`, the prompt and the verification arguments.
+Model reviews have `review: true`. A request for missing review evidence
+names the question or group in `review_name`. Reviews do not affect `passed`. With both flags, `--compact` takes precedence over `--agent`.
 Use `mix plumbline.climb --compact --limit 1` for one action. Read
 `mix plumbline.climb --agent` for the full evidence from the same assessment.
 
@@ -84,10 +84,9 @@ changing the parent command's evidence directory.
 
 ### Verify a repair
 
-Climb lists requirements before goals. It shows the first unmet threshold
-for each repair before applying `--limit`. For example, at 85% line coverage
-Jido recommends 90%. At 92% it recommends 95%. The full report keeps both
-measurements. For a blocked check, look at `blocked_by` in the JSON report.
+Climb lists unmet checks in declaration order before saved model reviews.
+At 85% line coverage, Jido asks for 90%. At 92%, coverage passes.
+For a blocked check, look at `blocked_by` in the JSON report.
 Climb suggests the prerequisite first.
 
 Each entry in the JSON `gaps` list has a `prompt` for the coding agent,
@@ -118,13 +117,12 @@ command for the check.
 Plugins can also implement `prompt/1`. It receives the measured row with
 `:verify` arguments. Plumbline omits raw evidence and error messages.
 Return a complete instruction as a string. For example, the coverage
-plugin uses the measured percentage and the first unmet target to ask
+plugin uses the measured percentage and the configured minimum to ask
 for tests with meaningful assertions. It keeps the thresholds and
 exclusions unchanged.
 
 Omit the callback or return `nil` to use the default prompt. It asks the
-agent to investigate missing evidence, fix a failed requirement or work
-on an advisory goal. It includes the verification command.
+agent to investigate missing evidence or fix a failed check. It includes the verification command.
 
 ### Configure the default
 
@@ -157,20 +155,18 @@ formatting, passing tests, no unused dependencies and no compile-connected
 cycles. It also requires strict project Credo, Dialyzer with no unused filters,
 and the following measurements.
 
-| Measurement | Required | Goal |
-| --- | ---: | ---: |
-| Line coverage outside `test/support/` | 90% | 95% |
-| Public function documentation in public modules | 90% | 100% |
-| Function typespecs in public and hidden modules | 90% | 100% |
-| Module documentation, struct types and exception documentation | 100% | |
+| Measurement | Minimum |
+| --- | ---: |
+| Line coverage outside `test/support/` | 90% |
+| Public function documentation in public modules | 90% |
+| Function typespecs in public and hidden modules | 90% |
+| Module documentation, struct types and exception documentation | 100% |
 
 Jido requires ExDoc groups for public modules, listed and grouped guides,
 valid example layout, published usage rules and public API contracts without
 drift. If `.reach.exs` exists, Jido requires `mix reach.check --arch` to pass.
-Otherwise, adding boundaries is a goal.
 
 Jido uses the same ExUnit run for coverage and [behavior contracts](#share-test-evidence).
-For packages without contracts, climb suggests a first named requirement.
 Every test with a named `requirement` or a `feature` and `scenario` must run
 and pass. Jido also requires a passing test for each Gherkin scenario under
 `features/` or `test/`, and for each numbered lesson under `examples/`.
@@ -187,15 +183,15 @@ Select [mutation testing](#test-a-mutation) or [consumer evaluations](#test-a-co
 explicitly. Neither is part of `:jido`. Their commands work without a declaration.
 Performance budgets and remote checks require explicit configuration.
 
-Other goals include clean Plumbline Credo checks, zero ExDNA duplicates,
-a component inventory, load tests and benchmarks.
-Add `:reach` and `:ex_dna` to the project to run their Mix tasks. An unavailable
-tool supplies no proof of clean code.
+To require additional checks, select them in the standard.
 
-Goals appear after required gaps in `mix plumbline.climb`. A missed goal
-does not prevent a pass. The test suite runs once with coverage. One Doctor
-report supplies all its measurements. Each goal uses the same measurement
-as its requirement. A stricter minimum replaces a goal at or below that minimum.
+```elixir
+[:jido, :plumbline_credo, :ex_dna, {:inventory, only: [:components, :load, :bench]}]
+```
+
+Add `:reach` or `:ex_dna` as dependencies when you use their Mix tasks.
+The test suite runs once with coverage. One Doctor report supplies all
+its measurements.
 
 To require higher percentages and make mutation evidence mandatory, use this list.
 
@@ -329,8 +325,8 @@ It does not inspect transitive dependencies or runtime calls.
 
 ## Check isolation and compare fixed seeds
 
-Select each option independently in `.plumbline.exs`. All three options
-are advisory. Plain `[:jido]` keeps its current checks.
+Select each option independently in `.plumbline.exs`. Each selected
+check is required. Plain `[:jido]` omits all three.
 
 ```elixir
 [
@@ -353,7 +349,7 @@ Omit `reliability` to avoid repeat runs.
 | `mix plumbline --only test_reliability` | Run one suite per configured seed. |
 | `mix plumbline --only test_evidence --agent` | Run the configured isolation and reliability checks and show their evidence as JSON. |
 
-The advisory Credo pass uses three local rules and omits the two
+The test hygiene check uses three local rules and omits the two
 overlapping LexCredo rules. Review intentional delays and process tests.
 
 ### Check cleanup in serial tests
@@ -449,7 +445,7 @@ The coverage report ranks files by missed lines and lists uncovered ranges.
 The total and the file list exclude modules compiled from `test/support/`.
 Plumbline also applies the module names and regular expressions in the
 project's `test_coverage[:ignore_modules]`. Other test paths still count.
-Climb shows how many more lines the first unmet target needs.
+Climb shows how many more lines the configured minimum needs.
 
 Write the following feature in `features/cart.feature`.
 
@@ -537,7 +533,7 @@ mix plumbline --only performance
 The formatter writes timings to the project's shared Mix manifest so
 the development and test environments can use the same data. Rerun the
 native commands after changes to project inputs. Missing, skipped, failed
-or stale runs cannot meet a timing target. The metric is the elapsed
+or stale runs cannot meet a time limit. The metric is the elapsed
 ExUnit case time. A benchmark script alone supplies inventory evidence.
 
 ## Read remote evidence
@@ -633,6 +629,216 @@ Run `mix plumbline.climb --limit 1` to see the first finding. An invalid
 contract gives an unknown result with the test file and line number.
 For an intentional change, review the test diff with the implementation.
 
+## Preview a reviewed feature
+
+Start in the Plumbline source checkout. Run the first example directly,
+then preview its feature.
+
+```sh
+mix test test/plumbline/contracts/assessment/scenario_apply_the_configured_minimum_test.exs
+mix plumbline.llm --climb --spec assessment
+```
+
+The first scenario applies two standards to one reading. Coverage of 90%
+passes a 90% minimum. Raising the minimum to 95% gives a five-point gap.
+The preview runs the local project checks in the checkout. It lists
+the selected scenarios and their results. It starts no coding process.
+Add `--agent` for the JSON report and read `spec.scenarios`. Try `--spec climb`,
+`--spec ratchet`, `--spec prompts` or `--spec verification` for the other specifications.
+
+If the standard includes unlisted custom providers or remote providers, the preview runs
+only the local behavior checks and their prerequisites. In this case
+`project_passed` is `null`, `passed` is false and `unassessed` lists the
+omitted check IDs. Use `scope_passed` for the selected feature. Live
+editing requires a full standard of local checks.
+
+### Add a spec to another package
+
+Place the Markdown in `test/plumbline/specs/NAME.md` and the approved
+Gherkin in `test/plumbline/features/NAME.feature`. Bind the feature to the
+exact Markdown bytes with a comment `# plumbline-spec-sha256: HEX` using
+lowercase SHA-256. Declare the feature in the behavior plugin and enable
+the test check. Put one reviewed scenario and its independent ExUnit tests
+in each file under `test/plumbline/contracts/NAME/`. Match both titles exactly.
+
+- For existing behavior, use `scenario_<title>_test.exs`. Convert the scenario
+  title to lowercase and replace each run of characters outside
+  `a–z` and `0–9` with one underscore. Trim leading and trailing underscores. For example,
+  “Match the exact approval” uses `scenario_match_the_exact_approval_test.exs`.
+- For pending work, use `01.exs`, `02.exs` and so on in feature order.
+  The verifier activates each file as `01_test.exs`, `02_test.exs` and so on
+  in a copy. These active names also work for existing tests.
+
+Use only one file per scenario. Plumbline's first assessment test uses this declaration.
+
+```elixir
+use Plumbline.BehaviorCase, async: true
+alias Plumbline.{Check, Standard}
+
+scenario "Package assessment", "Apply the configured minimum" do
+  assess = fn minimum ->
+    standard = Standard.new!("package", [Check.new!(:required, "coverage", min: minimum)])
+    Plumbline.assess(standard, %{"coverage" => 90})
+  end
+
+  current = assess.(90)
+  assert Plumbline.passed?(current)
+  assert Plumbline.met?(current)
+  assert [%{status: :met, actual: 90, rule: %{min: 90}}] = current.results
+  assert Plumbline.climb(current) == []
+
+  stricter = assess.(95)
+  refute Plumbline.passed?(stricter)
+  refute Plumbline.met?(stricter)
+  assert [%{status: :drift, actual: 90, rule: %{min: 95}, gap: 5}] = Plumbline.climb(stricter)
+end
+```
+
+The Jido standard discovers the feature and requires a passing test for
+each scenario. With the default checks, use `[:plumbline_default, :behavior]`.
+Run `mix plumbline --only behavior` to check the declared behavior together.
+After a change to the Markdown, review the feature and tests before you
+update the digest. You can read it with `shasum -a 256 test/plumbline/specs/NAME.md`.
+
+### Check what an assertion proves
+
+The assessment spec says a reading expires at its stated time. A function
+that rejects every dated reading would pass a test that checks only the
+expiry instant. Use the same 100% reading at three times. One second
+before expiry, both checks must pass. At expiry and one second later,
+both must be unknown and CI must fail.
+
+Run `mix plumbline.llm assessment_alignment` in this checkout to preview
+the review question and numbered sources offline. The reviewer must
+trace each rule to an example, an assertion and the relevant code.
+For a gap, ask for a concrete wrong outcome and a test that can detect it.
+Reproduce the claim independently. A matching quote establishes only
+that the cited line exists.
+
+For your own package, select the spec, feature, reviewed tests and source
+in the question's `context.json`. See [Review a question](#review-a-question).
+The review is advisory. A maintainer decides how to resolve a conflict
+between a rule and a test before a writer changes the implementation.
+
+### Check a scenario with a counterexample
+
+Write down one specific mistake a test should catch. In this checkout,
+`test/plumbline/counterexamples/expiry.json` changes the expiration boundary.
+
+```json
+{
+  "scenario": "Reject an expired reading",
+  "file": "lib/plumbline/result.ex",
+  "before": "DateTime.compare(at, expiry) != :lt",
+  "after": "DateTime.compare(at, expiry) == :gt"
+}
+```
+
+```sh
+mix plumbline.mutate --spec assessment --counterexample test/plumbline/counterexamples/expiry.json --agent
+```
+
+Review the replacement first. It runs with your permissions in temporary
+copies. The scenario title must match one reviewed test. The literal
+`before` text must occur once in the selected library file. Plumbline
+runs the original, the replacement and the original again. Both original
+runs must pass with the same cases. Only a failed assertion in the named
+scenario or a helper it calls counts as `detected`. A failure in `setup`
+or `on_exit` gives an error. A `survived` result exits 1. Check that the
+change really violates the rule before you strengthen the test. A failed
+build or unrelated failure gives an error. This command makes no model
+calls and leaves the saved mutation assessment unchanged.
+
+### Select writer files and local checks
+
+Optionally add `test/plumbline/specs/NAME.json` beside `NAME.md`.
+For example, a project with two local checks can use this file.
+
+```json
+{
+  "writer": ["lib/cart.ex", "lib/cart/total.ex", "test/support/cart.ex"],
+  "verify": ["checks", "examples", "components.md", "guides"],
+  "local_providers": ["Cart.Checks.Components", "Cart.Checks.Export"]
+}
+```
+
+- `writer` selects existing Elixir files in `lib/` and `test/support/`.
+  Select at least one library file. Only the listed library files can
+  change. Guidance and all reviewed tests for the feature stay in the prompt.
+  Omit this key to use all library and support source files and permit
+  new library files. Check `next.context`, `next.allowed` and
+  `next.input_bytes` in a preview with a pending scenario.
+- `verify` adds top-level files and directories to the verification copy.
+  Include the scripts and data your checks need, including documentation.
+  Use exact names. Links and parent paths are invalid. The verifier keeps
+  all library files, tests and project configuration. Extra verifier files
+  stay out of the writer prompt.
+- `local_providers` names trusted custom plugin modules from the standard.
+  Read their code first. Only name offline checks. A preview runs with the
+  host's permissions. When you select providers, Plumbline starts a fresh
+  VM for each assessment. The callbacks read the version under test.
+  Commands use their declared Mix environment.
+  Built-in HTTP, GitHub and performance checks cannot opt in.
+
+For a direct dependency such as `path: "../plumbline"`, the verification
+copy keeps the relative path to the sibling package. The writer receives
+no dependency files. The saved source in `accepted/` still needs the original
+dependency layout if you run Mix there.
+
+Compare the full preview and the saved `baseline.json` from the copy.
+If a requirement fails only in the copy, check the input list first.
+
+### Run a bounded Codex climb
+
+This experimental mode needs macOS with `sandbox-exec`, a trusted Mix project,
+a local standard and a signed-in native Codex CLI. Set `CODEX_BIN` to the
+absolute path of the native executable. A shell shim that needs Node or
+a version manager on `PATH` will not work. Build the locked dependencies
+with `MIX_ENV=test mix compile` first. Use a new directory outside the
+project. Its parent must exist.
+
+Review the offline preview before you authorize a run. The prompt includes
+the specification, feature, project guidance, and by default `lib/**/*.ex`, Elixir files
+under `test/support/` and **all** reviewed contract files for this feature,
+including later scenarios. It can also include failed assertions. Remove
+secrets first. The guidance limit is 100,000 bytes. The complete input
+limit is 262,144 bytes. A live attempt sends this input to OpenAI and can
+use paid quota. The first run may install the pinned Jido Harness in
+a separate VM.
+
+```sh
+mix plumbline.llm --climb --spec NAME
+mix plumbline.llm --climb --spec NAME --provider codex --live ../run-1 --limit 2 --agent
+```
+
+Each writer attempt uses one unit of `--limit` (default one). Codex receives
+the prompt on stdin in a temporary directory with shell tools disabled.
+The writer proposes the smallest implementation change for the selected
+rule. For a conflict or unclear rule, it can return an empty file list.
+Plumbline stops with `no_proposal` and keeps the last accepted copy.
+Plumbline validates the structured reply and writes up to 64 replacement
+files under `lib/` in a candidate copy. Directory and file names can
+contain letters, digits and underscores. Files must end in `.ex`.
+Plumbline runs the focused test and a full assessment in disposable
+copies. Verification can write build and test data there and use loopback
+connections for Mix. Use a disposable machine for untrusted code. The
+sandbox does not isolate local services or guarantee test integrity
+against malicious code.
+
+Plumbline accepts a change only if the scenario passes and all previous
+required passes and test cases still pass. A retry starts from the last
+accepted copy with feedback. For a failed comparison, `left` and `right`
+follow the order in the assertion. A reviewed file that already passes consumes
+no attempt. A blocked, stopped or exhausted run exits with status 1.
+A completed feature exits with status 0. Check `scope_passed` for the feature
+and `project_passed` for the entire standard. Continue to use `mix plumbline`
+in CI.
+
+Inspect `../run-1/report.json` and `../run-1/accepted/` before you copy
+changes into the project. The run directory contains source, test
+evidence, prompt digests, diffs and reported token counts. Keep it private.
+The task does not commit, push or update your checkout.
+
 ## Review a question
 
 Keep `[:jido]` in `.plumbline.exs`. Run `mix plumbline` in CI.
@@ -667,7 +873,7 @@ mix plumbline.llm jido_docs --replay review-1 --agent
 mix plumbline.climb --with-llm --only llm.jido_docs.findings --agent --limit 1
 ```
 
-To include all 11 goals permanently, add `:jido_llm` to your standard.
+To include all 11 reviews permanently, add `:jido_llm` to your standard.
 The default and `:jido` omit reviews. The flag preserves existing selections.
 Select individual names in declaration order with
 `[llm: [targets: ["jido_accuracy", "jido_error_handling"]]]`.
@@ -689,11 +895,11 @@ To opt into only one group, use `[llm: [targets: ["jido_consumer"]]]`.
 
 The answer contains a `reviews` object keyed by question name. Each member
 has its own summary, completion flag, findings and citations. Missing or
-invalid members leave their own goals unknown. An interrupted session
+invalid members leave their own reviews unknown. An interrupted session
 cannot supply evidence. Changed inputs invalidate replay of that group.
 Previously checked questions remain current when their own inputs and
 citations are unchanged. Replay one question separately to update only
-that goal. Use the question name for decisions.
+that question. Use the question name for decisions.
 
 ### Select review sources
 
@@ -729,7 +935,9 @@ Existing `context.exs` lists still work. Use JSON to avoid Mix test file warning
 Plumbline reads this list without executing it. Select README, usage rules
 or Elixir, Markdown and Livebook files under `lib/` or `guides/`. You can
 also select `test/**/*_test.exs` and checks under `test/plumbline/checks/`
-or `checks/`. Plumbline excludes
+or `checks/`. Select `test/plumbline/specs/NAME.md` and
+`test/plumbline/features/NAME.feature` explicitly to review a written rule
+and its examples. Plumbline excludes symbolic links and
 `test/plumbline/evals/`. Select up to eight files and 128 KiB per session,
 including the combined context of a group.
 Preview the exact text and check that you can share it before a session.
@@ -742,11 +950,11 @@ Preview the exact text and check that you can share it before a session.
    The reviewer returns JSON. Replay checks completion, summary, claim,
    rationale, proposed verification and the cited file, line and quote.
    It never executes review answers. Changed inputs or missing evidence
-   leave the goal unknown. A valid answer with `complete: false` also
-   leaves the goal unknown. Climb retains its cited findings. Replay rejects
+   leave the review unknown. A valid answer with `complete: false` also
+   leaves the review unknown. Climb retains its cited findings. Replay rejects
    truncated responses, malformed answers and incorrect citations.
 4. Read `mix plumbline.climb --with-llm --only llm --agent`. A complete review with no open findings
-   meets its goal for the selected files. A finding is an advisory lead.
+   reports no issues for the selected files. A finding needs verification.
    Verify it independently before editing. For possible unused code,
    check the public API, dynamic calls and external consumers. A source
    sample cannot establish that removal is safe.
@@ -767,7 +975,7 @@ separately.
 | Found a false positive | `mix plumbline.llm jido_docs --dismiss ID --reason "The example passes the doctest"` |
 
 Unverified and confirmed findings remain open. Climb combines repeats
-before applying the limit. Required checks stay first. Among review goals,
+before applying the limit. Required checks stay first. Among reviews,
 confirmed issues precede other findings and requests for more evidence.
 Climb combines requests for missing evidence by review. For a test or
 source inspection, use the local `verify` arguments. Add an assertion if
@@ -792,8 +1000,8 @@ it remains open with `reported: false` until you decide it.
 ## Test a consumer task
 
 Add `:llm` to read all package evaluations. Select specific targets with
-`[:jido, {:llm, targets: ["custom_plugin"]}]`. Each executable task has an advisory
-goal of 100% complete answers and zero failures per scenario. Missing,
+`[:jido, {:llm, targets: ["custom_plugin"]}]`. Each task reports whether all
+answers were complete and all scenarios passed. Reviews cannot fail CI. Missing,
 incomplete or stale results are unknown. Assessment and climb only read
 reports, including when you specify `--fresh`.
 

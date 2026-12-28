@@ -130,7 +130,7 @@ defmodule Plumbline.Ratchet do
 
     %{
       "fact" => check.fact,
-      "required" => check.required,
+      "required" => not Plumbline.Result.review?(check),
       "rule" => plain(check.rule),
       "provider" => term({plugin, options}),
       "selection" => plain(meta[:selection]),
@@ -166,7 +166,7 @@ defmodule Plumbline.Ratchet do
   @doc """
   List each change to the required checks, exceptions and API contracts.
 
-  A goal never binds, so only checks that the base requires can loosen.
+  Keep the snapshot flag for comparisons with earlier versions and informational reviews.
   """
   @spec compare(map(), map()) :: [finding()]
   def compare(base, head) do
@@ -182,7 +182,7 @@ defmodule Plumbline.Ratchet do
       Enum.flat_map(Enum.sort(required), fn id ->
         case head[id] do
           nil -> [{:loosened, "check #{id} removed"}]
-          %{"required" => false} -> [{:loosened, "check #{id} became a goal"}]
+          %{"required" => false} -> [{:loosened, "check #{id} became informational"}]
           new -> check_changes(id, base[id], new)
         end
       end)
@@ -337,8 +337,13 @@ defmodule Plumbline.Ratchet do
   end
 
   defp declarations(m, old, new) do
-    for(item <- old -- new, do: {:breaking, "contract #{m}: - #{item}"}) ++
-      for item <- new -- old, do: {:tightened, "contract #{m}: + #{item}"}
+    for(item <- old -- new, do: {:breaking, "contract #{m}: - #{declaration(item)}"}) ++
+      for item <- new -- old, do: {:tightened, "contract #{m}: + #{declaration(item)}"}
+  end
+
+  # One approval entry occupies one line. Preserve every byte of multiline types.
+  defp declaration(item) do
+    if String.contains?(item, ["\n", "\r"]), do: JSON.encode!(item), else: item
   end
 
   @doc """

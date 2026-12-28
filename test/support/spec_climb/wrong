@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+test -n "$(cat)"
+test -z "${HOME:-}"
+printf 'defmodule Tiny do\n  def value, do: 2\nend\n' > lib/tiny.ex
+echo edited

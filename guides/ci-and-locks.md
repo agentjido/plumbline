@@ -16,12 +16,12 @@ according to `Plumbline.Assessment.passed?/1`.
 | Result | Exit status |
 | --- | ---: |
 | All requirements pass | 0 |
-| Only goals are unmet or unknown | 0 |
+| Only saved model reviews are incomplete or have findings | 0 |
 | A required check has unresolved drift | 1 |
 | A required check lacks evidence | 1 |
 
 An active exception can excuse known drift. It cannot excuse missing
-evidence. The summary counts every check, including goals. Use the verdict
+evidence. The summary counts checks. The breakdown lists model reviews separately. Use the verdict
 to decide whether the job passes.
 
 ## Read the result
@@ -62,7 +62,7 @@ mix plumbline.ratchet --base origin/main --pr 42
 ```
 
 The ratchet evaluates each side and compares the required checks, the
-recorded exceptions and the API contracts. Goals never bind.
+recorded exceptions and the API contracts. Model reviews do not affect the verdict.
 
 Each side loads its own Mix configuration in the current environment.
 If `.plumbline.exs` is absent, the ratchet uses the
@@ -72,9 +72,9 @@ the same environment that collects coverage.
 
 | Change | Result |
 | --- | --- |
-| Add a required check, raise a floor, lower a maximum, add a scenario, test file or API contract, make a goal required | Passes |
+| Add a required check, raise a floor, lower a maximum, add a scenario, test file or API contract | Passes |
 | Remove a skip or an ignore | Passes |
-| Remove a required check or make it a goal, lower a floor, remove a scenario or test file | Needs an approval |
+| Remove a check or replace it with a review, lower a floor, remove a scenario or test file | Needs an approval |
 | Add a lesson skip, a coverage `ignore_modules` entry or a Doctor ignore | Needs an approval |
 | Change a check's provider, options, fact or selection in a way the ratchet cannot order | Needs an approval |
 | Remove or change an API declaration, a contract or an `@deny` rule | Needs an approval. A breaking change also needs a version bump |
@@ -86,7 +86,8 @@ Removing the last minimum needs approval.
 
 Each loosening fails unless the pull request adds
 `test/plumbline/approvals/<PR number>.standard`. Copy each `↓` and `!` line
-from the ratchet output after `change:` and give one reason. Merging the
+from the ratchet output after `change:` and give one reason. Copy quoted
+multiline declarations exactly, including the escaped line breaks. Merging the
 file approves the change.
 
 ```text

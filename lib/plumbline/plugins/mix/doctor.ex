@@ -16,7 +16,7 @@ defmodule Plumbline.Plugins.Mix.Doctor do
   def checks(opts), do: Findings.select!(__MODULE__, opts)
 
   @impl true
-  def recommend(%{target: %{min: min}, evidence: %{findings: [first | _]}}),
+  def recommend(%{rule: %{min: min}, evidence: %{findings: [first | _]}}),
     do: "#{first} Reach at least #{min}%."
 
   def recommend(_), do: nil

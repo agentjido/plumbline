@@ -5,14 +5,17 @@ defmodule Laws.ClimbTest do
   alias Plumbline.Assessment
 
   defp ranked(reverse) do
-    met = %{id: "a", required: true, status: :met}
-    unknown = %{id: "b", required: true, status: :unknown}
-    drift = %{id: "c", required: false, status: :drift}
+    met = %{id: "a", status: :met}
+    unknown = %{id: "b", status: :unknown}
+    drift = %{id: "c", status: :drift}
     rows = if reverse, do: [drift, met, unknown], else: [unknown, met, drift]
     result = %Assessment{standard: "s", results: rows, errors: %{}}
     gaps = Assessment.climb(result)
 
-    gaps == [Map.put(unknown, :action, :investigate), drift] and
+    investigate = Map.put(unknown, :action, :investigate)
+    expected = if reverse, do: [drift, investigate], else: [investigate, drift]
+
+    gaps == expected and
       Assessment.climb(result, limit: 1) == Enum.take(gaps, 1)
   end
 
@@ -41,11 +44,11 @@ defmodule Laws.ClimbTest do
     )
   end
 
-  test "each positive limit selects a prefix for mixed requirements and goals" do
+  test "each positive limit selects a prefix for mixed results in declaration order" do
     for size <- 1..12 do
       rows =
         for i <- 1..size do
-          %{id: i, required: rem(i, 2) == 0, status: Enum.at([:met, :unknown, :drift], rem(i, 3))}
+          %{id: i, status: Enum.at([:met, :unknown, :drift], rem(i, 3))}
         end
 
       result = %Assessment{standard: "s", results: rows, errors: %{}}
