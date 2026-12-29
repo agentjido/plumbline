@@ -67,8 +67,14 @@ your tests read. The limit affects only the list of repairs in the output.
 Use `--compact` on either command for JSON without the `checks` array.
 The `breakdown` separates `required` and `reviews`. Each reports
 `met`, `drift`, `skipped`, `unknown` and `total`. An unmeasured review counts as unknown.
-The overall `passed` flag accounts for accepted exceptions. Use `--no-progress`
-to silence the start and elapsed time for each observation on stderr.
+The overall `passed` flag accounts for accepted exceptions.
+
+Progress goes to stderr. During a suite, ExUnit reports the elapsed time,
+completed and failed counts, and the oldest active test location every
+10 seconds. Other long checks report elapsed time every 30 seconds.
+Climb tells you when it reuses a report or needs a new assessment.
+Use `--no-progress` to silence these messages.
+
 Focused coverage uses the full standard's test tags and example paths.
 It keeps `project`, `passed`, `summary` and `gaps`. Each gap includes
 the measured value, `rule`, the prompt and the verification arguments.
@@ -81,6 +87,21 @@ The project stores `assessment.json` and `mutations/<target>.json` in
 `Path.join(Mix.Project.manifest_path(), "plumbline")`. Use the same Mix
 environment for all commands. A child test run uses `MIX_ENV=test` without
 changing the parent command's evidence directory.
+
+### Reuse a local check
+
+By default, a custom provider makes Climb repeat the assessment. If a
+check depends only on the local inputs listed above, add its module to
+the keyword list returned by `project/0` in `mix.exs`.
+
+```elixir
+plumbline_cache: [MyApp.Checks.Contracts]
+```
+
+Plumbline checks the module code and the contents of `checks/` and
+`tools/` along with the other inputs. Leave providers that read a service,
+the clock or untracked inputs off the list. This option only controls
+report reuse. It does not authorize a provider for a live spec climb.
 
 ### Verify a repair
 

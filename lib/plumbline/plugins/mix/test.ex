@@ -4,7 +4,7 @@ defmodule Plumbline.Plugins.Mix.Test do
 
   alias Plumbline.{Check, Command, Execution, Prompt, Runner}
   alias Plumbline.Plugins.{Behavior, TestEvidence, TestSuite}
-  alias Plumbline.Plugins.Mix.Test.{Coverage, Events}
+  alias Plumbline.Plugins.Mix.Test.{Coverage, Events, Progress}
   alias Plumbline.Plugins.TestEvidence.Isolation
 
   @impl true
@@ -89,8 +89,7 @@ defmodule Plumbline.Plugins.Mix.Test do
   @impl true
   def observe(keys, opts) do
     cover? = "coverage" in keys
-    cmd = invocation(cover?, opts[:standard].checks, "test_isolation" in keys)
-    [{"test", run}] = Runner.run([{"test", cmd}], :test, opts[:command])
+    run = run_suite(cover?, "test_isolation" in keys, opts)
 
     evidence =
       Execution.evidence(%{run | output: Events.clean(run.output)})
@@ -174,9 +173,18 @@ defmodule Plumbline.Plugins.Mix.Test do
     Enum.flat_map(tags, &["--include", &1]) ++ paths
   end
 
-  defp invocation(cover?, checks, isolation?) do
+  defp run_suite(cover?, isolation?, opts) do
+    progress? = opts[:progress] && opts[:command] == (&System.cmd/3)
+    cmd = invocation(cover?, opts[:standard].checks, isolation?, progress?)
+    execute = if progress?, do: &Progress.run/3, else: opts[:command]
+    [{"test", run}] = Runner.run([{"test", cmd}], :test, execute)
+    run
+  end
+
+  defp invocation(cover?, checks, isolation?, progress?) do
     args = Enum.find_value(checks, & &1.metadata[:test_args]) || selection_args(checks)
     args = if isolation?, do: ["--formatter", inspect(Isolation) | args], else: args
+    args = if progress?, do: ["--formatter", inspect(Progress) | args], else: args
     forward = if args == [], do: [], else: ["--" | args]
 
     if cover?,

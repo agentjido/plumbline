@@ -36,15 +36,22 @@ failure, redirect stdout and read its last line.
 
 ```sh
 mix compile --warnings-as-errors
-mix plumbline --agent > plumbline.out
-tail -n 1 plumbline.out > plumbline.json
+report_dir=$(mktemp -d)
+mix plumbline --agent > "$report_dir/plumbline.out"
+tail -n 1 "$report_dir/plumbline.out" > "$report_dir/plumbline.json"
 ```
+
+Keep redirected output outside the project. Plumbline checks every root file
+for changes before it reuses a report.
 
 `mix plumbline.climb --agent --limit 1` lists the first available repair
 and keeps all measurements. It reuses a matching local assessment or runs
-the checks again. Use `--fresh` to force another run. GitHub observations
-and custom providers always require a new assessment. A completed climb
+the checks again. Use `--fresh` to force another run. A completed climb
 exits 0 even if the report has `"passed": false`.
+
+Custom checks require a new assessment by default. You can
+[declare a local check](getting-started.md#reuse-a-local-check) for reuse.
+GitHub, HTTP, performance and imported test evidence always require a new reading.
 
 Use `mix plumbline --only credo` for [focused verification](getting-started.md#verify-a-repair).
 The exit status covers the selection and its prerequisites. CI uses the

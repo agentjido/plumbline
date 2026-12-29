@@ -111,10 +111,30 @@ defmodule Plumbline.Project do
       keys = keys(provider, group, state)
       progress = opts[:progress]
       if progress, do: progress.(check.id, :start)
-      {us, observation} = :timer.tc(fn -> collect(provider, keys, opts) end)
+      {us, observation} = timed_read(check.id, provider, keys, opts)
       if progress, do: progress.(check.id, div(us, 1000))
       reading = Plugin.combine([state.reading, observation])
       %{state | reading: reading, seen: Enum.into(keys, state.seen)}
+    end
+  end
+
+  # A custom command (for example, a contract suite) can run for minutes
+  # without reporting any ExUnit events.
+  defp timed_read(id, {module, _} = provider, keys, opts) do
+    progress = opts[:progress]
+    started = System.monotonic_time(:second)
+
+    timer =
+      if progress && module != Test do
+        tick = fn -> progress.(id, {:running, System.monotonic_time(:second) - started}) end
+        {:ok, ref} = :timer.apply_interval(30_000, tick, [])
+        ref
+      end
+
+    try do
+      :timer.tc(fn -> collect(provider, keys, opts) end)
+    after
+      if timer, do: :timer.cancel(timer)
     end
   end
 
