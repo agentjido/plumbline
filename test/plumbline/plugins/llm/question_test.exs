@@ -507,7 +507,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
   test "climb can add saved reviews once without changing the project standard", %{tmp_dir: dir} do
     project(dir, fn ->
       File.write!(".plumbline.exs", "[:jido]")
-      assert_raise Mix.Error, ~r/Unknown --only/, fn -> climb(~w(--only llm)) end
+      assert_raise Mix.Error, ~r/Unknown selector/, fn -> climb(~w(--only llm)) end
       assert_raise Mix.Error, fn -> Task.run(["--with-llm"]) end
 
       collect("jido_docs", answer([finding("README.md", "Public example")]))

@@ -57,6 +57,28 @@ Use `mix plumbline --only credo` for [focused verification](getting-started.md#v
 The exit status covers the selection and its prerequisites. CI uses the
 full command to enforce all requirements.
 
+## Split the assessment across jobs
+
+A long suite and Dialyzer can run in parallel jobs. Give each slow check
+its own job with `--from`, and run everything else in one job with
+`--except` and the same selectors:
+
+```yaml
+strategy:
+  fail-fast: false
+  matrix:
+    part: ["--from test", "--from dialyzer", "--except test --except dialyzer"]
+steps:
+  - run: mix plumbline ${{ matrix.part }}
+```
+
+`--from test` runs `project.test`, every check that requires it, directly or
+through another check, and their prerequisites. The suite runs once for all
+of them. `--except` runs every check that the matching `--from` jobs do not.
+Together the jobs cover the standard, and a check you add later lands in one
+of them. A shared prerequisite such as `compile` can run in more than one job.
+Require every job to pass. A split run leaves the saved full report unchanged.
+
 ## Ratchet the standard against the base branch
 
 `mix plumbline` checks the project against its own `.plumbline.exs`, so a

@@ -506,7 +506,8 @@ describes the JSON fields.
 A plugin adds a check that's specific to your project. For one Mix command,
 implement `check/0` and `command/0`. This one requires a clean ExDoc build, so
 first add `{:ex_doc, "~> 0.40", only: :dev, runtime: false}` to `deps/0` and
-run `mix deps.get`. Save the plugin in `test/plumbline/checks/docs.exs`:
+run `mix deps.get`. Define the plugin in `.plumbline.exs` and select it in the
+list at the end of the file:
 
 ```elixir
 defmodule MyProject.Docs do
@@ -519,15 +520,14 @@ defmodule MyProject.Docs do
   @impl true
   def command, do: Command.mix(~w(docs --warnings-as-errors))
 end
-```
 
-Plumbline doesn't discover this directory. Load the module and select it in
-`.plumbline.exs`:
-
-```elixir
-Code.require_file("test/plumbline/checks/docs.exs", __DIR__)
 [:plumbline_default, MyProject.Docs]
 ```
+
+Keep the plugin out of `lib/`. Plumbline is a development dependency, so a
+production build warns about the Plumbline modules the plugin uses, and your
+package would ship the plugin. A test that calls the plugin loads it with
+`Plumbline.Config.load!()`.
 
 `mix plumbline` adds `✓ mix docs --warnings-as-errors` and ends with
 `PASS · 4/4 checks`. A docs warning makes the command exit nonzero, which
@@ -751,6 +751,7 @@ and [reusable standards](https://hexdocs.pm/plumbline/1.0.0-rc.3/getting-started
 | Run the full standard locally or in CI | `mix plumbline` |
 | Get the assessment as JSON | `mix plumbline --agent` |
 | Verify one check and its prerequisites | `mix plumbline --only credo` |
+| Split CI into a test job and a job for the rest | `mix plumbline --from test`, `mix plumbline --except test` |
 | List the gaps, requirements first | `mix plumbline.climb` |
 | Get one gap and the summary as JSON | `mix plumbline.climb --compact --limit 1` |
 | Get one gap and all measurements as JSON | `mix plumbline.climb --agent --limit 1` |

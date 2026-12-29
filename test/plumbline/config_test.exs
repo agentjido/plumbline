@@ -151,6 +151,54 @@ defmodule Plumbline.ConfigTest do
     assert Enum.map(focused.checks, & &1.id) == [compile.id, test.id, credo.id]
   end
 
+  test "from and except split a standard into parts that keep their prerequisites" do
+    base = Config.standard!("project", [:compile, :format, :test, :xref, :credo])
+    [compile, format, test, xref, credo] = base.checks
+
+    standard = %{
+      base
+      | checks: [
+          compile,
+          format,
+          %{test | requires: [compile.id]},
+          %{xref | requires: [test.id]},
+          %{credo | requires: [xref.id]}
+        ]
+    }
+
+    ids = &Enum.map(&1.checks, fn check -> check.id end)
+    # Transitive dependents join the part, and so does the shared prerequisite.
+    assert ids.(Config.from!(standard, "test")) == [compile.id, test.id, xref.id, credo.id]
+    assert ids.(Config.from!(standard, "format")) == [format.id]
+    # Excluding test excludes what builds on it, never what it builds on.
+    assert ids.(Config.except!(standard, ["test"])) == [compile.id, format.id]
+    assert ids.(Config.except!(standard, ["format", "xref"])) == [compile.id, test.id]
+
+    assert_raise Mix.Error, ~r/no checks/, fn ->
+      Config.except!(standard, ["compile", "format"])
+    end
+
+    assert_raise Mix.Error, ~r/Unknown selector/, fn -> Config.except!(standard, ["docs"]) end
+  end
+
+  test "a plugin defined in the file loads again without a redefinition warning", %{path: path} do
+    File.write!(path, """
+    defmodule ConfigTest.InlinePlugin do
+      @behaviour Plumbline.Plugin
+      def check, do: Plumbline.Check.new!(:required, "inline", equals: 0)
+      def command, do: Plumbline.Command.mix(~w(inline))
+    end
+
+    [:format, ConfigTest.InlinePlugin]
+    """)
+
+    warnings = capture_io(:stderr, fn -> for _ <- 1..2, do: assert("inline" in facts(path)) end)
+    assert warnings == ""
+    refute Code.get_compiler_option(:ignore_module_conflict)
+  end
+
+  defp facts(path), do: Enum.map(Config.load!(path).checks, & &1.fact)
+
   test "only compiled observations require compile and explicit late compilation fails fast" do
     standard =
       Config.standard!("project", [:public_api, {:package_rules, only: [:guides, :module_groups]}])

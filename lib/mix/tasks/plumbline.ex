@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Plumbline do
 
   alias Plumbline.{Assessment, Config, Evidence, Project, Recommendation, Standard}
 
-  @usage "Usage: mix plumbline [--only CHECK] [--agent] [--compact] [--no-progress] [--github OWNER/REPO] [--help | -h]"
+  @usage "Usage: mix plumbline [--only CHECK | --from CHECK | --except CHECK...] [--agent] [--compact] [--no-progress] [--github OWNER/REPO] [--help | -h]"
   @shortdoc "Assess the current Mix project"
   @moduledoc """
   #{@usage}
@@ -12,6 +12,11 @@ defmodule Mix.Tasks.Plumbline do
   The default checks compilation, formatting and tests.
 
     --only      Verify one configured check or plugin and its prerequisites.
+    --from      Verify one check or plugin, every check that requires it, and
+                their prerequisites.
+    --except    Verify every check that --from with this selector would not.
+                Repeat it to exclude several. To split CI, run one job per
+                --from and one --except job with the same selectors.
     --agent     Print one JSON report with checks, evidence and gaps.
     --compact   Print JSON with the summary and gaps. Omit the full checks array.
     --no-progress  Suppress progress and timing on stderr.
@@ -34,7 +39,9 @@ defmodule Mix.Tasks.Plumbline do
       compact: :boolean,
       progress: :boolean,
       github: :string,
-      only: [:string, :keep]
+      only: [:string, :keep],
+      from: [:string, :keep],
+      except: [:string, :keep]
     ]
 
     switches =
@@ -44,15 +51,27 @@ defmodule Mix.Tasks.Plumbline do
 
     case OptionParser.parse(args, strict: switches, aliases: [h: :help], return_separator: true) do
       {opts, [], []} ->
-        if Keyword.get(opts, :limit, 1) < 1, do: Mix.raise("Expected a positive limit")
-
-        if length(Keyword.get_values(opts, :only)) > 1, do: Mix.raise("Pass --only once")
-
+        opts = validate!(opts)
         if opts[:help], do: IO.puts(help), else: execute(mode, opts)
 
       _ ->
         Mix.raise(hd(String.split(help, "\n")))
     end
+  end
+
+  defp validate!(opts) do
+    if Keyword.get(opts, :limit, 1) < 1, do: Mix.raise("Expected a positive limit")
+
+    for key <- [:only, :from],
+        length(Keyword.get_values(opts, key)) > 1,
+        do: Mix.raise("Pass --#{key} once")
+
+    if Enum.count([:only, :from, :except], &Keyword.has_key?(opts, &1)) > 1,
+      do: Mix.raise("Choose one of --only, --from and --except")
+
+    if opts[:except],
+      do: Keyword.put(opts, :except, Keyword.get_values(opts, :except)),
+      else: opts
   end
 
   # A C or POSIX locale makes the VM write Latin-1, which corrupts marks and JSON.
@@ -77,8 +96,8 @@ defmodule Mix.Tasks.Plumbline do
     standard = load_standard!(opts)
 
     full =
-      if selector = opts[:only] do
-        assess(project, Config.focus!(standard, selector), command, opts)
+      if part = select(standard, opts) do
+        assess(project, part, command, opts)
       else
         Evidence.report(
           standard,
@@ -95,6 +114,16 @@ defmodule Mix.Tasks.Plumbline do
 
     print(if(opts[:compact], do: Map.delete(report, "checks"), else: report), opts)
     report["passed"]
+  end
+
+  # A selected part runs fresh and leaves the saved full report unchanged.
+  defp select(standard, opts) do
+    cond do
+      selector = opts[:only] -> Config.focus!(standard, selector)
+      selector = opts[:from] -> Config.from!(standard, selector)
+      opts[:except] -> Config.except!(standard, opts[:except])
+      true -> nil
+    end
   end
 
   defp counts(rows) do

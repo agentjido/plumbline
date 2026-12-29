@@ -76,7 +76,7 @@ defmodule Plumbline.Config do
     declarations =
       case File.read(path) do
         {:ok, source} ->
-          elem(Code.eval_string(source, [], file: path), 0)
+          eval(source, path)
 
         {:error, :enoent} ->
           List.wrap(Application.get_env(:plumbline, :default, :plumbline_default))
@@ -93,6 +93,19 @@ defmodule Plumbline.Config do
   rescue
     e in ArgumentError ->
       reraise ArgumentError, "#{path}: #{Exception.message(e)}", __STACKTRACE__
+  end
+
+  # A project plugin can live in the file. Plumbline and the project's own
+  # tests may load the file more than once in one VM, so redefine it quietly.
+  defp eval(source, path) do
+    previous = Code.get_compiler_option(:ignore_module_conflict)
+    Code.put_compiler_option(:ignore_module_conflict, true)
+
+    try do
+      elem(Code.eval_string(source, [], file: path), 0)
+    after
+      Code.put_compiler_option(:ignore_module_conflict, previous)
+    end
   end
 
   @doc "Expand checks, named branches and reusable standards in declaration order."
@@ -128,7 +141,52 @@ defmodule Plumbline.Config do
 
   @doc false
   @spec focus!(Standard.t(), String.t()) :: Standard.t()
-  def focus!(standard, selector) do
+  def focus!(standard, selector), do: subset(standard, select!(standard, selector))
+
+  # The selected checks, the checks that build on them, and their prerequisites.
+  @doc false
+  @spec from!(Standard.t(), String.t()) :: Standard.t()
+  def from!(standard, selector),
+    do: subset(standard, dependents(standard.checks, select!(standard, selector)))
+
+  # Every check that no `from!/2` with these selectors would select. The
+  # excluded checks include all their dependents, so no remaining check needs one.
+  @doc false
+  @spec except!(Standard.t(), [String.t()]) :: Standard.t()
+  def except!(standard, selectors) do
+    excluded =
+      selectors
+      |> Enum.flat_map(&dependents(standard.checks, select!(standard, &1)))
+      |> MapSet.new(& &1.id)
+
+    case Enum.reject(standard.checks, &MapSet.member?(excluded, &1.id)) do
+      [] -> Mix.raise("--except leaves no checks to run")
+      rest -> subset(standard, rest)
+    end
+  end
+
+  # Prerequisites come first, so one pass in declaration order finds every dependent.
+  defp dependents(checks, selected) do
+    ids = MapSet.new(selected, & &1.id)
+
+    checks
+    |> Enum.reduce(ids, fn check, ids ->
+      if Enum.any?(check.requires, &MapSet.member?(ids, &1)),
+        do: MapSet.put(ids, check.id),
+        else: ids
+    end)
+    |> then(fn ids -> Enum.filter(checks, &MapSet.member?(ids, &1.id)) end)
+  end
+
+  defp subset(standard, selected) do
+    checks = standard.checks
+    by_id = Map.new(checks, &{&1.id, &1})
+    ids = include_required(Enum.map(selected, & &1.id), by_id, %{})
+    focused = for check <- checks, Map.has_key?(ids, check.id), do: focus_check(check, checks)
+    %{standard | checks: focused}
+  end
+
+  defp select!(standard, selector) do
     checks = standard.checks
     by_id = Map.new(checks, &{&1.id, &1})
     exact = by_id[selector] || by_id[standard.id <> "." <> selector]
@@ -149,7 +207,7 @@ defmodule Plumbline.Config do
 
         suffix != [] ->
           Mix.raise(
-            "Ambiguous --only #{selector}. Choose one of #{Enum.map_join(suffix, ", ", & &1.id)}"
+            "Ambiguous selector #{selector}. Choose one of #{Enum.map_join(suffix, ", ", & &1.id)}"
           )
 
         true ->
@@ -157,15 +215,9 @@ defmodule Plumbline.Config do
       end
 
     if selected == [],
-      do:
-        Mix.raise(
-          "Unknown --only selector #{inspect(selector)}. Select a configured check or plugin."
-        )
+      do: Mix.raise("Unknown selector #{inspect(selector)}. Select a configured check or plugin.")
 
-    ids = include_required(Enum.map(selected, & &1.id), by_id, %{})
-
-    focused = for check <- checks, Map.has_key?(ids, check.id), do: focus_check(check, checks)
-    %{standard | checks: focused}
+    selected
   end
 
   defp focus_check(%{fact: "coverage", metadata: %{provider: {Test, _}}} = check, checks),
