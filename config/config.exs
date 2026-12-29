@@ -7,6 +7,7 @@ if config_env() == :dev do
   end
 
   config :git_ops,
+    version_source: :tags,
     mix_project: Plumbline.MixProject,
     repository_url: "https://github.com/agentjido/plumbline",
     version_tag_prefix: "v",
