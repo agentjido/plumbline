@@ -396,6 +396,42 @@ defmodule Plumbline.EvidenceTest do
     end)
   end
 
+  test "from and except jobs run complementary parts and keep the saved report", %{tmp_dir: dir} do
+    project(dir, fn path ->
+      report(mode: :assess)
+      assert_received :format
+      saved = File.read!(path)
+
+      assert [%{"id" => "project.format", "status" => "drift"}] =
+               report(from: "format")["checks"]
+
+      assert_received :format
+
+      # The CLI exits with the part's own result.
+      output =
+        capture_io(fn ->
+          args = ~w(--no-progress --agent --except format)
+          assert catch_exit(CLI.run(args)) == {:shutdown, 1}
+        end)
+
+      assert [%{"id" => "project.inventory.usage_rules", "status" => "drift"}] =
+               JSON.decode!(output)["checks"]
+
+      refute_received :format
+      assert File.read!(path) == saved
+
+      assert_raise Mix.Error, ~r/Unknown selector "docs"/, fn ->
+        report(except: ["format", "docs"])
+      end
+
+      for args <- [~w(--only format --except format), ~w(--from format --from inventory)] do
+        assert_raise Mix.Error, ~r/--only, --from and --except|Pass --from once/, fn ->
+          CLI.run(args)
+        end
+      end
+    end)
+  end
+
   test "distinct actions on a shared fact retain the plugin guidance and verification", %{
     tmp_dir: dir
   } do

@@ -75,7 +75,9 @@ Use `check/0` for one or more plugin checks. Reserve `checks/1` for reusable
 standards. Accept custom options in `options!/1`. In `observe(keys, opts)`,
 read once and use `Plugin.result/2` to return facts or per-fact errors.
 In `recommend/1`, handle unknown evidence first and match drift by `fact`.
-Return a next step as a string. This `.plumbline.exs` example uses a sample
+Return a next step as a string. Define project plugins in `.plumbline.exs`,
+not in `lib/` or a separate folder. Tests load them with
+`Plumbline.Config.load!()`. This `.plumbline.exs` example uses a sample
 reader for two required checks.
 
 ```elixir
