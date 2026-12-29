@@ -1,5 +1,5 @@
 defmodule Laws.CompositionTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true, group: :lynx_a
   use Lynx.Case
   setup {TestHelper, :silence_io}
   alias Plumbline.{Check, Standard}
