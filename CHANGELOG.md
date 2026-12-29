@@ -2,6 +2,32 @@
 
 <!-- changelog -->
 
+## [v1.0.0-rc.4](https://github.com/agentjido/plumbline/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-29)
+
+### Breaking changes
+
+- Each check now enforces one rule. Remove goal declarations and the
+  `required` option. In reports and plugins, replace `target` with `rule`.
+  See the [RC3 migration guide](https://hexdocs.pm/plumbline/1.0.0-rc.4/overview.html#migrate-from-100-rc3).
+- Move component links and owners to the `## Components` section of README.md.
+  The inventory check no longer reads components.md or other sections.
+
+### Features
+
+- Define project plugins in `.plumbline.exs`. Split CI runs with `--from` and `--except`.
+- Reuse local assessments during a climb and show test progress.
+- Verify proposed code changes against a spec and the project standard.
+- Select additional Credo rules and test isolation and reliability checks.
+- Compare the standard with its base branch and inspect each Hex release stage.
+
+### Fixes
+
+- Use the previous release tag as the base for changelog comparisons.
+- Invalidate saved evidence when root files, workflows or toolchain variables change.
+- Check the active standard and coverage exclusions in ratchet comparisons.
+- Verify the staged commit and package checksums before publication.
+- Preserve UTF-8 output in the C and POSIX locales.
+
 ## [v1.0.0-rc.3](https://github.com/agentjido/plumbline/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-25)
 
 
