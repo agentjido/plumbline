@@ -29,6 +29,9 @@ no requests and performs no repairs.
 
 ## Migrate from 1.0.0-rc.3
 
+If you use the component inventory, list components under the `## Components`
+heading in your README. Plumbline ignores entries in other sections.
+
 Each check enforces one rule. Jido keeps the configured minimum for
 coverage, documentation and typespecs. It adds no second threshold.
 Use `[jido: [coverage: 95]]` to require 95% and `--only coverage` to check it.
