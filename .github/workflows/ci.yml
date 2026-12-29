@@ -17,7 +17,7 @@ permissions:
 jobs:
   ci:
     # Use the same quality jobs as Jido CI. Lynx needs Lake before test compilation.
-    uses: agentjido/github-actions/.github/workflows/elixir-quality.yml@6d63e9fe5a4f62f44fa9596b8171876bc5e3745b
+    uses: agentjido/github-actions/.github/workflows/elixir-quality.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c
     with:
       workflow_platform_repository: agentjido/github-actions
       workflow_platform_ref: fa16d77ff51210b52c1c283e96875eb9d5ca668c
