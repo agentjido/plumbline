@@ -488,16 +488,23 @@ defmodule Mix.Tasks.PlumblineTest do
       end
       """)
 
-      report = capture_io(fn -> Task.Climb.run(["--agent"]) end) |> JSON.decode!()
+      report =
+        capture_io(fn -> Task.Climb.run(["--no-progress", "--agent"]) end) |> JSON.decode!()
+
       assert [changed, missing] = report["gaps"]
       assert changed["next_step"] =~ "Plumbline.Plugins.PublicAPI ! denied function check/0"
       assert missing["next_step"] =~ "contract for Plumbline."
 
       File.write!(file, String.replace(File.read!(file), "@deny :hidden", "@deny bad: -1"))
-      output = capture_io(fn -> assert catch_exit(Task.run([])) == {:shutdown, 1} end)
+
+      output =
+        capture_io(fn -> assert catch_exit(Task.run(["--no-progress"])) == {:shutdown, 1} end)
+
       assert length(String.split(output, "test/api_test.exs:3")) == 2
       assert output =~ "FAIL"
-      assert capture_io(fn -> Task.Climb.run(["--limit", "1"]) end) =~ "test/api_test.exs:3"
+
+      assert capture_io(fn -> Task.Climb.run(["--no-progress", "--limit", "1"]) end) =~
+               "test/api_test.exs:3"
     end)
   end
 
@@ -558,7 +565,7 @@ defmodule Mix.Tasks.PlumblineTest do
             {[:solaris], "Needs a device", ~r/:on a list/}
           ] do
         skip.(platforms, reason)
-        assert_raise Mix.Error, message, fn -> Task.report(command) end
+        assert_raise Mix.Error, message, fn -> capture_io(fn -> Task.report(command) end) end
       end
 
       File.write!(
@@ -567,7 +574,7 @@ defmodule Mix.Tasks.PlumblineTest do
       )
 
       assert_raise Mix.Error, ~r/01_03_gone. It is not a numbered lesson/, fn ->
-        Task.report(command)
+        capture_io(fn -> Task.report(command) end)
       end
     end)
   end
@@ -575,31 +582,35 @@ defmodule Mix.Tasks.PlumblineTest do
   test "the assessment exit follows the verdict after printing one report", %{tmp_dir: dir} do
     File.cd!(dir, fn ->
       File.write!(".plumbline.exs", "[package_rules: [only: [:examples]]]")
-      assert capture_io(fn -> Task.run([]) end) =~ "PASS"
+      assert capture_io(fn -> Task.run(["--no-progress"]) end) =~ "PASS"
 
-      assert capture_io(fn -> Task.Climb.run([]) end) =~ "No gaps."
+      assert capture_io(fn -> Task.Climb.run(["--no-progress"]) end) =~ "No gaps."
 
       assert %{"passed" => true, "gaps" => []} =
-               capture_io(fn -> Task.Climb.run(["--compact"]) end) |> JSON.decode!()
+               capture_io(fn -> Task.Climb.run(["--no-progress", "--compact"]) end)
+               |> JSON.decode!()
 
       for {config, status} <- [{"[:reach]", "drift"}, {"[:mutation]", "unknown"}] do
         File.write!(".plumbline.exs", config)
 
         output =
           capture_io(fn ->
-            assert catch_exit(Task.run(["--agent"])) == {:shutdown, 1}
+            assert catch_exit(Task.run(["--no-progress", "--agent"])) == {:shutdown, 1}
           end)
 
         assert %{"passed" => false, "checks" => [%{"status" => ^status}]} = JSON.decode!(output)
 
-        assert capture_io(fn -> Task.Climb.run(["--agent"]) end) |> JSON.decode!() ==
+        assert capture_io(fn -> Task.Climb.run(["--no-progress", "--agent"]) end)
+               |> JSON.decode!() ==
                  JSON.decode!(output)
 
         compact =
-          capture_io(fn -> assert catch_exit(Task.run(["--compact"])) == {:shutdown, 1} end)
+          capture_io(fn ->
+            assert catch_exit(Task.run(["--no-progress", "--compact"])) == {:shutdown, 1}
+          end)
 
         assert %{"passed" => false, "gaps" => [%{"status" => ^status}]} = JSON.decode!(compact)
-        assert capture_io(fn -> Task.Climb.run([]) end) =~ "project."
+        assert capture_io(fn -> Task.Climb.run(["--no-progress"]) end) =~ "project."
       end
     end)
   end

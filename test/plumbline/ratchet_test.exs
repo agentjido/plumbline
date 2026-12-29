@@ -1,6 +1,5 @@
 defmodule Plumbline.RatchetTest do
   use ExUnit.Case
-  alias Mix.Tasks.Plumbline.Ratchet, as: Task
   alias Plumbline.{Config, Ratchet}
   alias Plumbline.Plugins.Mix.Test
 
@@ -326,175 +325,6 @@ defmodule Plumbline.RatchetTest do
     end
   end
 
-  describe "mix plumbline.ratchet" do
-    setup %{tmp_dir: dir} do
-      File.write!(Path.join(dir, "mix.exs"), """
-      defmodule RatchetFixture.MixProject do
-        use Mix.Project
-        def project, do: [app: :ratchet_fixture, version: "0.1.0"]
-      end
-      """)
-
-      git = fn args -> {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true) end
-      git.(["init", "--quiet", "--initial-branch=main"])
-      git.(["config", "user.email", "ratchet@example.com"])
-      git.(["config", "user.name", "Ratchet"])
-      git.(["config", "commit.gpgsign", "false"])
-      git.(["config", "core.hooksPath", ".git/hooks"])
-      %{git: git}
-    end
-
-    defp config(dir, source), do: File.write!(Path.join(dir, ".plumbline.exs"), source)
-
-    defp commit(git) do
-      git.(["add", "-A"])
-      git.(["commit", "--quiet", "-m", "base"])
-    end
-
-    defp ratchet(dir, args), do: with_shell(dir, fn -> Task.check(args) end)
-
-    defp with_shell(dir, run) do
-      shell = Mix.shell()
-      Mix.shell(Mix.Shell.Process)
-
-      try do
-        File.cd!(dir, run)
-      after
-        Mix.shell(shell)
-      end
-    end
-
-    @floor ~s|[{:test, []}, Plumbline.Plugins.Mix.Test.coverage(FLOOR)]|
-
-    test "the CLI reports the environment and rejects an unapproved default change", %{
-      tmp_dir: dir,
-      git: git
-    } do
-      File.mkdir_p!(Path.join(dir, "config"))
-      path = Path.join(dir, "config/config.exs")
-      File.write!(path, "import Config\nconfig :plumbline, default: :jido")
-      commit(git)
-
-      with_shell(dir, fn ->
-        Task.run(["--help"])
-        assert_received {:mix_shell, :info, ["Usage: mix plumbline.ratchet" <> help]}
-        assert help =~ "test environment"
-        assert_raise Mix.Error, ~r/Usage:/, fn -> Task.run([]) end
-        assert :ok = Task.run(~w(--base main))
-        assert_received {:mix_shell, :info, ["Ratchet passed"]}
-        File.write!(path, "import Config\nconfig :plumbline, default: :plumbline_default")
-        assert catch_exit(Task.run(~w(--base main))) == {:shutdown, 1}
-        assert_received {:mix_shell, :info, ["  ↓ check project.coverage removed"]}
-        assert_received {:mix_shell, :info, ["Ratchet failed"]}
-      end)
-    end
-
-    test "each side loads its application default, including imported settings", %{
-      tmp_dir: dir,
-      git: git
-    } do
-      File.mkdir_p!(Path.join(dir, "config"))
-
-      File.write!(
-        Path.join(dir, "config/config.exs"),
-        ~s|import Config\nimport_config "checks.exs"|
-      )
-
-      settings = Path.join(dir, "config/checks.exs")
-      File.write!(settings, "import Config\nconfig :plumbline, default: :jido")
-      commit(git)
-      File.write!(settings, "import Config\nconfig :plumbline, default: :plumbline_default")
-      commit(git)
-
-      result = ratchet(dir, base: "HEAD^", head: "HEAD")
-      refute result.passed
-      assert {:loosened, "check project.coverage removed"} in result.findings
-
-      config(dir, "[:jido]")
-      assert ratchet(dir, base: "HEAD^").findings == []
-
-      File.write!(settings, ~s|raise "unreadable config"|)
-
-      assert_raise Mix.Error, ~r/Cannot read the standard of head/, fn ->
-        ratchet(dir, base: "HEAD")
-      end
-    end
-
-    test "a dev ratchet reads the dev standard and test-only coverage ignores", %{
-      tmp_dir: dir,
-      git: git
-    } do
-      env = Mix.env()
-      previous = System.get_env("MIX_ENV")
-
-      on_exit(fn ->
-        Mix.env(env)
-        if previous, do: System.put_env("MIX_ENV", previous), else: System.delete_env("MIX_ENV")
-      end)
-
-      Mix.env(:dev)
-      System.put_env("MIX_ENV", "dev")
-
-      config(dir, "if Mix.env() == :dev, do: [jido: [coverage: 95]], else: [:test]")
-      commit(git)
-
-      File.write!(Path.join(dir, "mix.exs"), """
-      defmodule RatchetFixture.MixProject do
-        use Mix.Project
-        @ignored if Mix.env() == :test, do: [Generated], else: [DevOnly]
-        def project, do: [app: :ratchet_fixture, version: "0.1.0", test_coverage: [ignore_modules: @ignored]]
-      end
-      """)
-
-      config(dir, "if Mix.env() == :dev, do: [:jido], else: [:test]")
-      result = ratchet(dir, base: "main")
-      refute result.passed
-
-      assert result.findings == [
-               {:loosened, "check project.coverage: min 95 -> min 90"},
-               {:loosened, "ignore coverage Generated added"}
-             ]
-    end
-
-    test "compares the checkout with the base commit in separate BEAMs", %{tmp_dir: dir, git: git} do
-      config(dir, String.replace(@floor, "FLOOR", "90"))
-      commit(git)
-      config(dir, String.replace(@floor, "FLOOR", "85"))
-
-      refute ratchet(dir, base: "main", pr: 7).passed
-      assert_received {:mix_shell, :info, ["  ↓ check project.coverage: min 90 -> min 85"]}
-
-      File.mkdir_p!(Path.join(dir, "test/plumbline/approvals"))
-
-      File.write!(Path.join(dir, @path), """
-      reason: Coverage tooling moved; restore 90 in the next release.
-      change: check project.coverage: min 90 -> min 85
-      """)
-
-      assert ratchet(dir, base: "main", pr: 7).passed
-      assert_received {:mix_shell, :info, ["Ratchet passed"]}
-    end
-
-    test "a missing base fails closed", %{tmp_dir: dir, git: git} do
-      config(dir, String.replace(@floor, "FLOOR", "90"))
-      commit(git)
-
-      assert_raise Mix.Error, ~r/Cannot read origin\/main/, fn ->
-        ratchet(dir, base: "origin/main")
-      end
-    end
-
-    test "an unreadable base standard fails closed", %{tmp_dir: dir, git: git} do
-      config(dir, "[:no_such_check]")
-      commit(git)
-      config(dir, String.replace(@floor, "FLOOR", "90"))
-
-      assert_raise Mix.Error, ~r/Cannot read the standard of base main/, fn ->
-        ratchet(dir, base: "main")
-      end
-    end
-  end
-
   test "spec promotion protects passing cases, parameters and the original standard" do
     alias Plumbline.Plugins.LLM.Verification
 
@@ -523,5 +353,161 @@ defmodule Plumbline.RatchetTest do
 
     changed = %{head | standard: Map.put(base.standard, "checks", %{})}
     assert :standard_changed in Verification.issues(base, changed, "target", head)
+  end
+end
+
+defmodule Plumbline.RatchetTest.TaskTest do
+  # Each test runs the task in its own VM inside a separate Git repository.
+  use ExUnit.Case, async: true
+  @moduletag :tmp_dir
+  @path "test/plumbline/approvals/7.standard"
+  @floor ~s|[{:test, []}, Plumbline.Plugins.Mix.Test.coverage(FLOOR)]|
+  @libs Path.dirname(Mix.Project.app_path())
+
+  describe "mix plumbline.ratchet" do
+    setup %{tmp_dir: dir} do
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule RatchetFixture.MixProject do
+        use Mix.Project
+        def project, do: [app: :ratchet_fixture, version: "0.1.0"]
+      end
+      """)
+
+      git = fn args -> {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true) end
+      git.(["init", "--quiet", "--initial-branch=main"])
+      git.(["config", "user.email", "ratchet@example.com"])
+      git.(["config", "user.name", "Ratchet"])
+      git.(["config", "commit.gpgsign", "false"])
+      git.(["config", "core.hooksPath", ".git/hooks"])
+      %{git: git}
+    end
+
+    defp config(dir, source), do: File.write!(Path.join(dir, ".plumbline.exs"), source)
+
+    defp commit(git) do
+      git.(["add", "-A"])
+      git.(["commit", "--quiet", "-m", "base"])
+    end
+
+    # Like the task, the comparing VM never loads the fixture's own configuration.
+    defp ratchet(dir, args, mix_env \\ "test") do
+      env = [{"ERL_LIBS", @libs}, {"MIX_ENV", mix_env}]
+      code = "Mix.start(); Mix.Tasks.Plumbline.Ratchet.run(System.argv())"
+      opts = [cd: dir, env: env, stderr_to_stdout: true]
+      {output, status} = System.cmd("elixir", ["-e", code, "--" | args], opts)
+      {String.split(output, "\n"), status}
+    end
+
+    defp findings(lines), do: Enum.filter(lines, &String.starts_with?(&1, ["  ↑", "  ↓", "  !"]))
+
+    test "the CLI reports the environment and rejects an unapproved default change", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      File.mkdir_p!(Path.join(dir, "config"))
+      path = Path.join(dir, "config/config.exs")
+      File.write!(path, "import Config\nconfig :plumbline, default: :jido")
+      commit(git)
+
+      {help, 0} = ratchet(dir, ["--help"])
+      assert "Usage: mix plumbline.ratchet" <> _ = Enum.find(help, &(&1 =~ "Usage:"))
+      assert Enum.join(help, "\n") =~ "test environment"
+      assert {usage, 1} = ratchet(dir, [])
+      assert Enum.any?(usage, &(&1 =~ "Usage:"))
+      assert {lines, 0} = ratchet(dir, ~w(--base main))
+      assert "Ratchet passed" in lines
+      File.write!(path, "import Config\nconfig :plumbline, default: :plumbline_default")
+      assert {lines, 1} = ratchet(dir, ~w(--base main))
+      assert "  ↓ check project.coverage removed" in lines
+      assert "Ratchet failed" in lines
+    end
+
+    test "each side loads its application default, including imported settings", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      File.mkdir_p!(Path.join(dir, "config"))
+
+      File.write!(
+        Path.join(dir, "config/config.exs"),
+        ~s|import Config\nimport_config "checks.exs"|
+      )
+
+      settings = Path.join(dir, "config/checks.exs")
+      File.write!(settings, "import Config\nconfig :plumbline, default: :jido")
+      commit(git)
+      File.write!(settings, "import Config\nconfig :plumbline, default: :plumbline_default")
+      commit(git)
+
+      assert {lines, 1} = ratchet(dir, ~w(--base HEAD^ --head HEAD))
+      assert "  ↓ check project.coverage removed" in findings(lines)
+
+      config(dir, "[:jido]")
+      assert {lines, 0} = ratchet(dir, ~w(--base HEAD^))
+      assert findings(lines) == []
+      assert "  No change to the standard." in lines
+
+      File.write!(settings, ~s|raise "unreadable config"|)
+      assert {lines, 1} = ratchet(dir, ~w(--base HEAD))
+      assert Enum.any?(lines, &(&1 =~ "Cannot read the standard of head"))
+    end
+
+    test "a dev ratchet reads the dev standard and test-only coverage ignores", %{
+      tmp_dir: dir,
+      git: git
+    } do
+      config(dir, "if Mix.env() == :dev, do: [jido: [coverage: 95]], else: [:test]")
+      commit(git)
+
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule RatchetFixture.MixProject do
+        use Mix.Project
+        @ignored if Mix.env() == :test, do: [Generated], else: [DevOnly]
+        def project, do: [app: :ratchet_fixture, version: "0.1.0", test_coverage: [ignore_modules: @ignored]]
+      end
+      """)
+
+      config(dir, "if Mix.env() == :dev, do: [:jido], else: [:test]")
+      assert {lines, 1} = ratchet(dir, ~w(--base main), "dev")
+
+      assert findings(lines) == [
+               "  ↓ check project.coverage: min 95 -> min 90",
+               "  ↓ ignore coverage Generated added"
+             ]
+    end
+
+    test "compares the checkout with the base commit in separate BEAMs", %{tmp_dir: dir, git: git} do
+      config(dir, String.replace(@floor, "FLOOR", "90"))
+      commit(git)
+      config(dir, String.replace(@floor, "FLOOR", "85"))
+
+      assert {lines, 1} = ratchet(dir, ~w(--base main --pr 7))
+      assert "  ↓ check project.coverage: min 90 -> min 85" in lines
+
+      File.mkdir_p!(Path.join(dir, "test/plumbline/approvals"))
+
+      File.write!(Path.join(dir, @path), """
+      reason: Coverage tooling moved; restore 90 in the next release.
+      change: check project.coverage: min 90 -> min 85
+      """)
+
+      assert {lines, 0} = ratchet(dir, ~w(--base main --pr 7))
+      assert "Ratchet passed" in lines
+    end
+
+    test "a missing base fails closed", %{tmp_dir: dir, git: git} do
+      config(dir, String.replace(@floor, "FLOOR", "90"))
+      commit(git)
+      assert {lines, 1} = ratchet(dir, ~w(--base origin/main))
+      assert Enum.any?(lines, &(&1 =~ "Cannot read origin/main"))
+    end
+
+    test "an unreadable base standard fails closed", %{tmp_dir: dir, git: git} do
+      config(dir, "[:no_such_check]")
+      commit(git)
+      config(dir, String.replace(@floor, "FLOOR", "90"))
+      assert {lines, 1} = ratchet(dir, ~w(--base main))
+      assert Enum.any?(lines, &(&1 =~ "Cannot read the standard of base main"))
+    end
   end
 end

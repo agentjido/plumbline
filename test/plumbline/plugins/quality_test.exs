@@ -532,7 +532,11 @@ defmodule Plumbline.Plugins.QualityTest do
       assert check.(nil) =~ "mix compile"
     end)
 
-    Mix.Project.in_project(:umbrella_root, dir, [apps_path: "apps"], fn _ ->
+    # A separate directory keeps the fixture's mix.exs from loading twice.
+    umbrella = Path.join(dir, "umbrella")
+    File.mkdir!(umbrella)
+
+    Mix.Project.in_project(:umbrella_root, umbrella, [apps_path: "apps"], fn _ ->
       result = assess([:compile, package_rules: [only: [:module_groups]]])
       assert [%{status: :met}, groups] = result.results
       assert result.errors[groups.fact] =~ "each umbrella app"

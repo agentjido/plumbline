@@ -1,6 +1,7 @@
 defmodule Laws.VerdictTest do
   use ExUnit.Case
   use Lynx.Case
+  setup {TestHelper, :silence_io}
 
   alias Plumbline.{Assessment, Check, Standard}
 

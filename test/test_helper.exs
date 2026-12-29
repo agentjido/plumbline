@@ -32,6 +32,14 @@ defmodule TestHelper do
     {text <> "\n" <> encode(cases), code}
   end
 
+  # Lynx prints Lean's notes from the test process. Keep them out of passing runs.
+  # The device is linked to the test process and exits with it.
+  def silence_io(_context) do
+    {:ok, device} = StringIO.open("")
+    Process.group_leader(self(), device)
+    :ok
+  end
+
   def encode(cases),
     do: "PLUMBLINE_EXUNIT " <> JSON.encode!(%{total: length(cases), cases: cases})
 end

@@ -73,7 +73,7 @@ defmodule Plumbline.EvidenceTest do
       refute full["passed"]
       assert [_ | _] = get_in(full, ["checks", Access.at(1), "evidence", "findings"])
       assert JSON.decode!(File.read!(path))["report"] == full
-      human = capture_io(fn -> CLI.Climb.run(["--limit", "1"]) end)
+      human = capture_io(fn -> CLI.Climb.run(["--no-progress", "--limit", "1"]) end)
       assert human =~ "project.format"
       refute human =~ prompt
 
@@ -263,10 +263,17 @@ defmodule Plumbline.EvidenceTest do
       assert ["mix", "plumbline" | args] = usage["verify"]
 
       output =
-        capture_io(fn -> assert catch_exit(CLI.run(["--agent" | args])) == {:shutdown, 1} end)
+        capture_io(fn ->
+          assert catch_exit(CLI.run(["--no-progress", "--agent" | args])) == {:shutdown, 1}
+        end)
 
       assert [%{"fact" => "inventory.usage_rules"}] = JSON.decode!(output)["checks"]
-      human = capture_io(fn -> CLI.Climb.run(["--only", "inventory", "--limit", "1"]) end)
+
+      human =
+        capture_io(fn ->
+          CLI.Climb.run(["--no-progress", "--only", "inventory", "--limit", "1"])
+        end)
+
       assert human =~ "Verify with mix plumbline --only inventory.usage_rules"
       assert File.read!(path) == saved
       assert report(mode: :climb) == full

@@ -1,6 +1,7 @@
 defmodule Laws.MeasurementTest do
   use ExUnit.Case
   use Lynx.Case
+  setup {TestHelper, :silence_io}
   alias Plumbline.Measurement
 
   defp status(value, rule), do: Measurement.evaluate(value, rule).status

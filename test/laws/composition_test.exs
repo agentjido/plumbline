@@ -1,6 +1,7 @@
 defmodule Laws.CompositionTest do
   use ExUnit.Case
   use Lynx.Case
+  setup {TestHelper, :silence_io}
   alias Plumbline.{Check, Standard}
 
   defp compose(repairable) do

@@ -1,6 +1,7 @@
 defmodule Laws.ClimbTest do
   use ExUnit.Case
   use Lynx.Case
+  setup {TestHelper, :silence_io}
 
   alias Plumbline.Assessment
 

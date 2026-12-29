@@ -151,7 +151,7 @@ defmodule Plumbline.Plugins.MutationTest do
 
       assert [%{actual: 1, status: :drift, evidence: evidence}] = assess().results
       assert [%{results: [_, %{"exunit" => %{"status" => "detected"}}]}] = evidence.reports
-      report = capture_io(fn -> Climb.run(["--agent", "--limit", "1"]) end)
+      report = capture_io(fn -> Climb.run(["--no-progress", "--agent", "--limit", "1"]) end)
 
       assert [%{"next_step" => step, "verify" => ["mix", "plumbline.mutate", "sample"]}] =
                JSON.decode!(report)["gaps"]
@@ -160,13 +160,13 @@ defmodule Plumbline.Plugins.MutationTest do
       capture_io(fn -> Mutate.run_target("sample", fake("survived", "proof_rejected")) end)
       assert [%{status: :drift, evidence: %{output: message}}] = assess().results
       assert message =~ "survived exunit"
-      assert capture_io(fn -> Climb.run([]) end) =~ "survived exunit"
+      assert capture_io(fn -> Climb.run(["--no-progress"]) end) =~ "survived exunit"
       File.rm!(plan.report)
 
-      assert capture_io(fn -> Climb.run([]) end) =~
+      assert capture_io(fn -> Climb.run(["--no-progress"]) end) =~
                "mix plumbline.mutate sample"
 
-      assert capture_io(fn -> Climb.run(["--fresh"]) end) =~
+      assert capture_io(fn -> Climb.run(["--no-progress", "--fresh"]) end) =~
                "mix plumbline.mutate sample"
 
       refute File.exists?(plan.report)
@@ -177,7 +177,7 @@ defmodule Plumbline.Plugins.MutationTest do
     fixture(dir, fn plan ->
       refute Assessment.passed?(assess())
 
-      assert capture_io(fn -> Climb.run([]) end) =~
+      assert capture_io(fn -> Climb.run(["--no-progress"]) end) =~
                "mix plumbline.mutate sample"
 
       capture_io(fn -> Mutate.run_target("sample", fake("detected", "proof_rejected")) end)
@@ -971,7 +971,7 @@ defmodule Plumbline.Plugins.MutationTest do
              ] = report["survivors"]
 
       assert [%{status: :drift, actual: 3}] = assess().results
-      assert capture_io(fn -> Climb.run([]) end) =~ "i < j"
+      assert capture_io(fn -> Climb.run(["--no-progress"]) end) =~ "i < j"
 
       [base, mutant | rest] = report["results"]
 

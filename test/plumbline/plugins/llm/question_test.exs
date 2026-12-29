@@ -219,7 +219,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       assert first["line"] == 1
       assert climb(~w(--limit 1))["gaps"] == [first]
       assert climb(["--fresh"]) == report
-      human = capture_io(fn -> Climb.run([]) end)
+      human = capture_io(fn -> Climb.run(["--no-progress"]) end)
 
       for value <- [id, other, a["claim"], b["claim"], "README.md:1", a["verify"]],
           do: assert(human =~ value)
@@ -567,12 +567,15 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
         {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
       end
 
-      result = Llm.review_all([provider: "amp", live: "batch"], invoke)
+      {result, _} =
+        with_io(:stderr, fn -> Llm.review_all([provider: "amp", live: "batch"], invoke) end)
+
       for {name, _} <- JidoLLM.groups(), do: assert_received({:review, ^name})
       refute_received {:review, _}
       assert length(result.groups) == 3
       assert Enum.map(result.groups, &map_size(&1.reviews)) == [4, 4, 3]
-      assert length(agent(["--all", "--replay", result.directory])["groups"]) == 3
+      {replay, _} = with_io(:stderr, fn -> agent(["--all", "--replay", result.directory]) end)
+      assert length(replay["groups"]) == 3
       assert climb(["--compact"])["breakdown"]["reviews"]["met"] == 11
       assert_raise Mix.Error, fn -> Llm.run(~w(--all)) end
       assert_raise Mix.Error, fn -> Llm.run(~w(--all --provider fake)) end
@@ -591,22 +594,28 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       collect("jido_design", %{"reviews" => reviews})
       agent(~w(jido_design --replay saved))
 
-      result =
-        Llm.review_all([provider: "amp", live: "batch"], fn "amp-default", prompt ->
-          if String.starts_with?(prompt, "jido_design") do
-            {"", 1}
-          else
-            {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
-          end
+      {result, _} =
+        with_io(:stderr, fn ->
+          Llm.review_all([provider: "amp", live: "batch"], fn "amp-default", prompt ->
+            if String.starts_with?(prompt, "jido_design") do
+              {"", 1}
+            else
+              {JSON.encode!(%{is_error: false, result: JSON.encode!(%{reviews: reviews})}), 0}
+            end
+          end)
         end)
 
       assert [%{reviews: _}, %{error: true}, %{reviews: _}] = result.groups
       assert [%{"review_name" => "jido_design"}] = climb()["gaps"]
 
-      assert capture_io(fn ->
-               assert catch_exit(Llm.run(["--all", "--replay", result.directory])) ==
-                        {:shutdown, 1}
-             end) =~ "Incomplete review"
+      {output, _} =
+        with_io(:stderr, fn ->
+          capture_io(fn ->
+            assert catch_exit(Llm.run(["--all", "--replay", result.directory])) == {:shutdown, 1}
+          end)
+        end)
+
+      assert output =~ "Incomplete review"
 
       assert climb(["--compact"])["breakdown"]["reviews"]["unknown"] == 4
     end)
@@ -634,7 +643,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       assert related["finding_id"] != gap["finding_id"]
 
       for flags <- [[], ["--fresh"]] do
-        assert capture_io(fn -> Climb.run(flags) end) =~ related["finding_id"]
+        assert capture_io(fn -> Climb.run(["--no-progress" | flags]) end) =~ related["finding_id"]
       end
 
       assert [^gap] = climb(~w(--limit 1))["gaps"]
@@ -749,7 +758,7 @@ defmodule Plumbline.Plugins.LLM.QuestionTest do
       assert [%{"verification" => "human", "finding_status" => "confirmed", "verify" => []}, _] =
                climb()["gaps"]
 
-      human = capture_io(fn -> Climb.run([]) end)
+      human = capture_io(fn -> Climb.run(["--no-progress"]) end)
       assert human =~ "Human review required"
       assert human =~ "Independent check"
       assert human =~ "Reader could not find the API"
