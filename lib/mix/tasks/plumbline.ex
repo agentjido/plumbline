@@ -80,9 +80,14 @@ defmodule Mix.Tasks.Plumbline do
       if selector = opts[:only] do
         assess(project, Config.focus!(standard, selector), command, opts)
       else
-        Evidence.report(standard, opts[:mode] == :climb and !opts[:fresh], fn ->
-          assess(project, standard, command, opts)
-        end)
+        Evidence.report(
+          standard,
+          opts[:mode] == :climb and !opts[:fresh],
+          fn ->
+            assess(project, standard, command, opts)
+          end,
+          opts[:progress]
+        )
       end
 
     report =
@@ -194,6 +199,7 @@ defmodule Mix.Tasks.Plumbline do
   end
 
   defp progress(id, :start), do: IO.puts(:stderr, "Running #{id}")
+  defp progress(id, {:running, seconds}), do: IO.puts(:stderr, "Running #{id} · #{seconds}s")
   defp progress(id, ms), do: IO.puts(:stderr, "Finished #{id} in #{ms} ms")
 
   defp result(%{blocked_by: _} = row, _errors), do: row

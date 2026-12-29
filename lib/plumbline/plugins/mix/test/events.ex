@@ -63,7 +63,7 @@ defmodule Plumbline.Plugins.Mix.Test.Events do
   @spec clean(String.t()) :: String.t()
   def clean(output),
     do:
-      String.replace(output, ~r/^PLUMBLINE_(EXUNIT|LINES|FILES|ISOLATION) .*\R?/m, "")
+      String.replace(output, ~r/^PLUMBLINE_(EXUNIT|LINES|FILES|ISOLATION|PROGRESS) .*\R?/m, "")
       |> String.trim_trailing()
 
   @doc "Accept only one complete suite in which every case that ran has a distinct identity."

@@ -28,18 +28,36 @@ defmodule Plumbline.Evidence do
   Otherwise call `assess` and save the result, including failed checks.
   """
   @spec report(Plumbline.Standard.t(), boolean(), (-> map())) :: map()
-  def report(standard, reuse?, assess) do
+  @spec report(Plumbline.Standard.t(), boolean(), (-> map()), boolean() | nil) :: map()
+  def report(standard, reuse?, assess, progress \\ false) do
     path = Path.join(directory(), "assessment.json")
     key = fingerprint(standard)
     cached = if reuse? and is_binary(key), do: read(path, key)
 
-    cached || begin_assessment(path, key, standard, assess)
+    if progress && reuse? do
+      message =
+        cond do
+          cached -> "Reusing saved assessment."
+          is_nil(key) -> "Running a fresh assessment. Some inputs cannot be cached."
+          true -> "Running a fresh assessment. No matching report."
+        end
+
+      IO.puts(:stderr, message)
+    end
+
+    cached || begin_assessment(path, key, standard, assess, progress)
   end
 
-  defp begin_assessment(path, key, standard, assess) do
+  defp begin_assessment(path, key, standard, assess, progress) do
     report = assess.()
     # Never associate a result with inputs that changed while its commands ran.
     stable = if key && key == fingerprint(standard), do: key
+
+    if progress && is_nil(stable) do
+      reason = if key, do: "inputs changed during assessment", else: cache_reason(standard)
+      IO.puts(:stderr, "Climb will need a fresh assessment. #{reason}.")
+    end
+
     save(path, stable, report)
   end
 
@@ -70,14 +88,20 @@ defmodule Plumbline.Evidence do
            "summary" => %{"total" => total}
          } <- report,
          true <-
-           is_boolean(passed) and is_list(checks) and length(checks) == total and is_list(gaps),
+           is_boolean(passed) and is_list(checks) and is_list(gaps),
          true <- Enum.all?(checks, &match?(%{"id" => _, "status" => _, "evidence" => _}, &1)),
+         ^total <- Enum.count(checks, &(&1["review"] != true)),
+         true <- valid_reviews?(report, length(checks) - total),
          true <- Enum.all?(gaps, &valid_gap?/1) do
       report
     else
       _ -> nil
     end
   end
+
+  defp valid_reviews?(%{"breakdown" => %{"reviews" => %{"total" => n}}}, n), do: true
+  defp valid_reviews?(report, 0), do: not Map.has_key?(report, "breakdown")
+  defp valid_reviews?(_, _), do: false
 
   defp valid_gap?(%{"id" => _, "next_step" => _, "verify" => args, "prompt" => prompt} = gap) do
     valid = match?([_ | _], args) or (args == [] and gap["verification"] in ["human", "evidence"])
@@ -86,17 +110,40 @@ defmodule Plumbline.Evidence do
 
   defp valid_gap?(_), do: false
 
-  # Local inputs cannot establish freshness for GitHub or arbitrary providers.
+  defp cache_reason(standard) do
+    local = local_providers()
+
+    case Enum.find(standard.checks, &(not Config.local?(&1, local))) do
+      nil -> "An input could not be read"
+      check -> "Cannot establish local freshness for #{check.id}"
+    end
+  end
+
+  # This opt-in only permits report reuse. It does not authorize a provider in a live climb.
+  defp local_providers do
+    for provider <- Mix.Project.config()[:plumbline_cache] || [],
+        is_atom(provider),
+        do: inspect(provider)
+  end
+
   defp fingerprint(standard) do
-    if Enum.all?(standard.checks, &Config.local?/1) do
+    local = local_providers()
+
+    if Enum.all?(standard.checks, &Config.local?(&1, local)) do
       context =
         {File.cwd!(), Mix.Project.config()[:app], Mix.env(), Mix.target(), System.version(),
          System.otp_release(), toolchain_env()}
 
       files = file_hashes(standard)
 
-      {10, context, standard, files}
-      |> :erlang.term_to_binary()
+      providers =
+        for %{metadata: %{provider: {module, _}}} <- standard.checks,
+            inspect(module) in local,
+            uniq: true,
+            do: {module, module.module_info(:md5)}
+
+      {11, context, standard, providers, files}
+      |> :erlang.term_to_binary([:deterministic])
       |> :erlang.md5()
       |> Base.encode16()
     end
@@ -184,7 +231,7 @@ defmodule Plumbline.Evidence do
     evals = if evals == [], do: [], else: [findings() | evals]
 
     paths =
-      ~w(* {lib,src,config,test,features,priv,guides,docs,examples,bench,checks,.github}/**/*)
+      ~w(* {lib,src,config,test,features,priv,guides,docs,examples,bench,checks,tools,.github}/**/*)
       |> Enum.flat_map(&Path.wildcard(&1, match_dot: true))
 
     tests =

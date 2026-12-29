@@ -6,6 +6,14 @@ defmodule Plumbline.EvidenceTest do
 
   @moduletag :tmp_dir
 
+  defmodule LocalCommand do
+    @behaviour Plumbline.Plugin
+    @impl true
+    def check, do: Plumbline.Check.new!(:required, "proof", equals: 0)
+    @impl true
+    def command, do: Plumbline.Command.mix(["verify"], :test)
+  end
+
   defmodule Count do
     @behaviour Plumbline.Plugin
     @impl true
@@ -76,6 +84,11 @@ defmodule Plumbline.EvidenceTest do
       human = capture_io(fn -> CLI.Climb.run(["--no-progress", "--limit", "1"]) end)
       assert human =~ "project.format"
       refute human =~ prompt
+
+      assert capture_io(:stderr, fn ->
+               json = capture_io(fn -> CLI.Climb.run(["--agent", "--no-progress"]) end)
+               assert JSON.decode!(json) == full
+             end) == ""
 
       assert report(mode: :assess) == full
       assert_received :format
@@ -212,6 +225,87 @@ defmodule Plumbline.EvidenceTest do
     end)
   end
 
+  test "climb runs neither ExUnit nor a declared local command after assessment", %{tmp_dir: dir} do
+    project(dir, fn path ->
+      standard = Config.standard!("project", [:test, LocalCommand])
+
+      command = fn
+        "mix", ["test" | _], _ ->
+          send(self(), :suite)
+          TestHelper.output({"", 0})
+
+        "mix", ["verify"], _ ->
+          send(self(), :proof)
+          {"", 0}
+      end
+
+      run = fn opts ->
+        capture_io(fn ->
+          assert CLI.report(command, [agent: true, standard: standard] ++ opts)
+        end)
+        |> JSON.decode!()
+      end
+
+      for _ <- 1..2 do
+        log = capture_io(:stderr, fn -> run.(mode: :climb, progress: true) end)
+        assert log =~ "Cannot establish local freshness for project.proof"
+        assert_received :suite
+        assert_received :proof
+        assert is_nil(JSON.decode!(File.read!(path))["fingerprint"])
+      end
+
+      Mix.ProjectStack.merge_config(plumbline_cache: [LocalCommand])
+      refute Config.local?(List.last(standard.checks))
+      full = run.(mode: :assess)
+      assert_received :suite
+      assert_received :proof
+      saved = File.read!(path)
+      assert is_binary(JSON.decode!(saved)["fingerprint"])
+
+      assert capture_io(:stderr, fn ->
+               assert run.(mode: :climb, progress: true, limit: 1) == full
+             end) == "Reusing saved assessment.\n"
+
+      assert capture_io(:stderr, fn ->
+               assert run.(mode: :climb, progress: false) == full
+             end) == ""
+
+      refute_received :suite
+      refute_received :proof
+      assert File.read!(path) == saved
+
+      for file <- ~w(checks/proof.exs tools/verify.exs) do
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, "# changed")
+        assert run.(mode: :climb) == full
+        assert_received :suite
+        assert_received :proof
+      end
+
+      assert run.(mode: :climb, fresh: true) == full
+      assert_received :suite
+      assert_received :proof
+    end)
+  end
+
+  test "climb validates required checks and advisory reviews separately", %{tmp_dir: dir} do
+    project(dir, fn path ->
+      opts = [standard: Config.standard!("project", [:format, :jido_llm]), mode: :climb]
+      full = report(opts)
+      assert full["summary"]["total"] == 1
+      assert full["breakdown"]["reviews"]["total"] > 0
+      assert_received :format
+      assert report(opts) == full
+      refute_received :format
+
+      saved = JSON.decode!(File.read!(path))
+      invalid = put_in(saved, ["report", "breakdown", "reviews", "total"], 0)
+      File.write!(path, JSON.encode!(invalid))
+      assert report(opts) == full
+      assert_received :format
+    end)
+  end
+
   test "inputs that change during a check disable reuse of its result", %{tmp_dir: dir} do
     project(dir, fn path ->
       standard = Config.standard!("project", [:format])
@@ -231,7 +325,7 @@ defmodule Plumbline.EvidenceTest do
   end
 
   test "both the CLI flag and configured GitHub checks always read again", %{tmp_dir: dir} do
-    project(dir, fn _ ->
+    project(dir, [plumbline_cache: [Plumbline.Plugins.GitHub.Repository]], fn _ ->
       reader = fn "repos/org/pkg" ->
         send(self(), :read)
         {:error, :timeout}
