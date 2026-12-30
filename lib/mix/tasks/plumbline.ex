@@ -112,7 +112,7 @@ defmodule Mix.Tasks.Plumbline do
     report =
       if limit = opts[:limit], do: Map.update!(full, "gaps", &Enum.take(&1, limit)), else: full
 
-    print(if(opts[:compact], do: Map.delete(report, "checks"), else: report), opts)
+    print(if(opts[:compact], do: Map.delete(report, "checks"), else: report), standard, opts)
     report["passed"]
   end
 
@@ -149,7 +149,7 @@ defmodule Mix.Tasks.Plumbline do
     e in ArgumentError -> Mix.raise(Exception.message(e))
   end
 
-  defp print(report, opts) do
+  defp print(report, standard, opts) do
     cond do
       opts[:agent] || opts[:compact] ->
         IO.puts(JSON.encode!(report))
@@ -158,7 +158,7 @@ defmodule Mix.Tasks.Plumbline do
         print_gaps(report)
 
       true ->
-        human(report)
+        human(report, standard)
     end
   end
 
@@ -260,11 +260,15 @@ defmodule Mix.Tasks.Plumbline do
   defp detail(%{exit_code: code}), do: " (exit #{code})"
   defp detail(check), do: " (#{inspect(check.actual)})"
 
-  defp human(report) do
-    for check <- report["checks"] do
-      label =
-        if check[:command], do: check[:source] || Enum.join(check.command, " "), else: check.fact
+  defp default_label(check) do
+    if check[:command], do: check[:source] || Enum.join(check.command, " "), else: check.fact
+  end
 
+  defp human(report, standard) do
+    labels = Map.new(standard.checks, &{&1.id, &1.metadata[:label]})
+
+    for check <- report["checks"] do
+      label = labels[check.id] || default_label(check)
       label = if check[:review], do: "review · #{label}", else: label
 
       mark = %{met: "✓", drift: "✗", unknown: "?", skipped: "-"}[check.status]

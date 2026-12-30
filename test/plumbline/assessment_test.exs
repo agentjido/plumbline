@@ -43,6 +43,18 @@ defmodule Plumbline.AssessmentTest do
     refute Map.has_key?(row, :target)
   end
 
+  test "a label is a single line of text and does not change the rule" do
+    check = Check.new!(:required, "export", equals: 0, label: "Vérifier l’export")
+    assert check.rule == %{equals: 0}
+    assert check.id == "export"
+
+    for label <- [nil, 42, "", "   ", "one\ntwo", "one\rtwo", <<255>>] do
+      assert_raise ArgumentError, ~r/label/, fn ->
+        Check.new!("smoke", "export", equals: 0, label: label)
+      end
+    end
+  end
+
   test "reject malformed or ambiguous declarations before reading any facts" do
     for opts <- [
           [min: 1, min: 2],

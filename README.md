@@ -532,6 +532,17 @@ fails the `docs` requirement. See
 [Plumbline.Plugin](https://hexdocs.pm/plumbline/1.0.0-rc.4/Plumbline.Plugin.html)
 for the callbacks.
 
+For a long command such as `mix run -e` with an inline script, use
+`label:` in `check/0` to give the check a short name.
+
+```elixir
+def check, do: Check.new!(:required, "verified_export", equals: 0, label: "Verify export")
+```
+
+The text report shows `✓ Verify export` when the check passes. The label
+must be a nonblank string on one line. Omit it to keep the default display.
+The JSON report still includes the full command and its arguments.
+
 ### Measure several facts from one read
 
 An observer plugin reads once and supplies several facts. This one checks two
