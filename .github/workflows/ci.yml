@@ -44,13 +44,15 @@ jobs:
       # Restore only Lake outputs after Hex verifies the locked dependencies.
       # Mix still calls lake build for the library and runner on every fresh checkout.
       - name: Cache Lynx build
+        id: lynx
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/lynx/Lean/.lake/build
-          key: lynx-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'deps/lynx/Lean/**') }}
+          key: plumbline-lynx-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'deps/lynx/mix.exs', 'deps/lynx/Lean/**') }}
       # Fetching dependencies can clear Mix manifests. Restore them after deps.get.
       # Always compile Plumbline, run Lake and build native helpers on this runner.
       - name: Cache Mix dependencies and Dialyzer PLTs
+        id: mix
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -63,11 +65,25 @@ jobs:
             !_build/*/lib/file_system
             ~/.mix/dialyxir_*.plt
             _build/dev/dialyxir_*.plt*
-          key: mix-ubuntu-24.04-${{ runner.arch }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.exs', 'mix.lock', 'config/**') }}
+          key: plumbline-mix-ubuntu-24.04-${{ runner.arch }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.exs', 'mix.lock', 'config/**') }}
+      # Lynx is test-only. Build it while Dialyzer prepares its dev tables.
+      # Wait for both processes and keep the full checks below on every run.
+      - name: Build Lynx and Dialyzer tables in parallel on a cold start
+        if: steps.lynx.outputs.cache-hit != 'true' && steps.mix.outputs.cache-hit != 'true'
+        env:
+          LEAN_NUM_THREADS: "2"
+        run: |
+          MIX_ENV=test mix deps.compile lynx &
+          lynx_pid=$!
+          status=0
+          mix dialyzer --plt || status=$?
+          wait "$lynx_pid" || status=$?
+          exit "$status"
       - run: MIX_ENV=test mix compile --warnings-as-errors
       - run: mix plumbline
         # Two ExUnit groups can start Lean at once. Bound each runner's parallelism.
         env:
+          LYNX_CACHE: "0"
           LYNX_JOBS: "2"
           LEAN_NUM_THREADS: "2"
 
