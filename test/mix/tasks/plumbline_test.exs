@@ -2,6 +2,7 @@ defmodule Mix.Tasks.PlumblineTest do
   use ExUnit.Case
   import ExUnit.CaptureIO
   alias Mix.Tasks.Plumbline, as: Task
+  alias Plumbline.Check
   alias Plumbline.Plugins.Mix.Test
 
   @coverage ["run", "--no-start", "-e", "Plumbline.Plugins.Mix.Test.Coverage.run()"]
@@ -59,6 +60,56 @@ defmodule Mix.Tasks.PlumblineTest do
         end
       end
     end)
+  end
+
+  defmodule Export do
+    @behaviour Plumbline.Plugin
+
+    @impl true
+    def check, do: Check.new!(:required, "verified_export", equals: 0, label: "Verify export")
+
+    @impl true
+    def command,
+      do: Plumbline.Command.mix(["run", "--no-start", "-e", "build()\nverify()"], :prod)
+  end
+
+  test "a plugin label replaces the inline command only in the text report" do
+    opts = [standard: Plumbline.Config.standard!("project", [Export]), only: "verified_export"]
+    args = Export.command().args
+
+    for {result, passed?, expected} <- [
+          {{"", 0}, true, "✓ Verify export\nPASS"},
+          {{"bad export", 1}, false, "✗ Verify export (exit 1)\nbad export"},
+          {{:error, :enoent}, false, "? Verify export (unknown)\nCould not start command"}
+        ] do
+      command = fn "mix", ^args, options ->
+        assert {"MIX_ENV", "prod"} in options[:env]
+        result
+      end
+
+      text = capture_io(fn -> assert Task.report(command, opts) == passed? end)
+      assert text =~ expected
+      refute text =~ "mix run"
+      refute text =~ "build()"
+
+      json = capture_io(fn -> Task.report(command, [agent: true] ++ opts) end)
+      assert %{"passed" => ^passed?, "checks" => [row]} = JSON.decode!(json)
+      assert row["id"] == "project.verified_export"
+      assert row["command"] == ["mix" | args]
+      assert row["evidence"]["command"] == row["command"]
+      refute json =~ "Verify export"
+    end
+  end
+
+  test "a label overrides the source only for the named check sharing a fact" do
+    extra = Check.new!("suite", "test", equals: 0, label: "Run suite")
+    standard = Plumbline.Config.standard!("project", [:test, Test.coverage(90), extra])
+    command = fn "mix", @coverage, _ -> TestHelper.output({"PLUMBLINE_LINES 94 100", 0}) end
+
+    text = capture_io(fn -> assert Task.report(command, standard: standard) end)
+    assert text =~ "✓ mix test --cover"
+    assert text =~ "✓ coverage 94.0% (minimum 90%)"
+    assert text =~ "✓ Run suite"
   end
 
   test "the report explains a skipped check and climb selects its prerequisite" do

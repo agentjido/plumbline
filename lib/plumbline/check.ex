@@ -28,6 +28,8 @@ defmodule Plumbline.Check do
   Use `requires` for paths to earlier checks. `repairable` only enables a plan suggestion.
 
   Use `:required` to use the fact path as the check ID.
+  Set `:label` to a nonblank, single-line string to name the check in the
+  text report. The command and its arguments stay in the JSON evidence.
   """
   @spec new!(:required | String.t(), String.t(), keyword()) :: t()
   def new!(:required, fact, opts) when is_binary(fact), do: new!(fact, fact, opts)
@@ -42,11 +44,25 @@ defmodule Plumbline.Check do
     if Keyword.has_key?(opts, :required),
       do: raise(ArgumentError, "remove the :required option. Each configured check is required")
 
+    {label, opts} = Keyword.split(opts, [:label])
     {fields, rule} = Keyword.split(opts, [:severity, :unit, :requires, :repairable])
     rule = Map.new(rule)
     Measurement.validate!(rule)
-    check = struct!(__MODULE__, [id: id, fact: fact, rule: rule] ++ fields)
+
+    check =
+      struct!(__MODULE__, [id: id, fact: fact, rule: rule, metadata: metadata(label)] ++ fields)
+
     validate!(check)
+  end
+
+  defp metadata([]), do: %{}
+
+  defp metadata(label: label) do
+    unless is_binary(label) and String.valid?(label) and String.trim(label) != "" and
+             not Regex.match?(~r/\R/u, label),
+           do: raise(ArgumentError, "expected a nonblank, single-line label")
+
+    %{label: label}
   end
 
   defp validate!(check) do
