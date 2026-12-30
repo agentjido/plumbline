@@ -35,13 +35,41 @@ jobs:
         with:
           persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        id: beam
         with:
           otp-version: "29"
           elixir-version: "1.20.5"
       - run: bash .github/scripts/setup-lean.sh
       - run: mix deps.get --check-locked
+      # Restore only Lake outputs after Hex verifies the locked dependencies.
+      # Mix still calls lake build for the library and runner on every fresh checkout.
+      - name: Cache Lynx build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps/lynx/Lean/.lake/build
+          key: lynx-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'deps/lynx/Lean/**') }}
+      # Fetching dependencies can clear Mix manifests. Restore them after deps.get.
+      # Always compile Plumbline, run Lake and build native helpers on this runner.
+      - name: Cache Mix dependencies and Dialyzer PLTs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            _build/dev/lib/*
+            _build/test/lib/*
+            !_build/*/lib/plumbline
+            !_build/*/lib/lynx
+            !_build/*/lib/jido_harness
+            !_build/*/lib/arbor_rpc
+            !_build/*/lib/file_system
+            ~/.mix/dialyxir_*.plt
+            _build/dev/dialyxir_*.plt*
+          key: mix-ubuntu-24.04-${{ runner.arch }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.exs', 'mix.lock', 'config/**') }}
       - run: MIX_ENV=test mix compile --warnings-as-errors
       - run: mix plumbline
+        # Two ExUnit groups can start Lean at once. Bound each runner's parallelism.
+        env:
+          LYNX_JOBS: "2"
+          LEAN_NUM_THREADS: "2"
 
   consumer:
     name: Consumer / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}

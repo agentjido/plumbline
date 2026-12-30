@@ -1,5 +1,5 @@
 defmodule Laws.ClimbTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true, group: :lynx_b
   use Lynx.Case
   setup {TestHelper, :silence_io}
 

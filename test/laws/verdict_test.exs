@@ -1,5 +1,5 @@
 defmodule Laws.VerdictTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true, group: :lynx_a
   use Lynx.Case
   setup {TestHelper, :silence_io}
 
