@@ -25,6 +25,8 @@ jobs:
       elixir_version: "1.20.5"
       changelog_guard_mode: no_unreleased
       docs_command: mix docs --warnings-as-errors
+      # The shared quality workflow caches the project PLT in priv/plts.
+      dialyzer_command: PLUMBLINE_PLT_DIR=priv/plts mix dialyzer
 
   standard:
     name: Plumbline standard
@@ -47,10 +49,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/lynx/Lean/.lake/build
-          key: lynx-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'deps/lynx/Lean/**') }}
+          key: lynx-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'deps/lynx/mix.exs', 'deps/lynx/Lean/**') }}
       # Fetching dependencies can clear Mix manifests. Restore them after deps.get.
       # Always compile Plumbline, run Lake and build native helpers on this runner.
-      - name: Cache Mix dependencies and Dialyzer PLTs
+      - name: Cache Mix dependencies and core Dialyzer tables
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -62,12 +64,29 @@ jobs:
             !_build/*/lib/arbor_rpc
             !_build/*/lib/file_system
             ~/.mix/dialyxir_*.plt
-            _build/dev/dialyxir_*.plt*
           key: mix-ubuntu-24.04-${{ runner.arch }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.exs', 'mix.lock', 'config/**') }}
       - run: MIX_ENV=test mix compile --warnings-as-errors
+      # Match the pinned restore-mix-cache action. The shared Dialyzer job can
+      # finish building this table while the standard job compiles Lynx.
+      - name: Identify the installed runtime for the project PLT
+        id: plt
+        run: |
+          mkdir -p priv/plts
+          elixir -e '
+            path = Path.join([to_string(:code.root_dir()), "releases", System.otp_release(), "OTP_VERSION"])
+            otp = path |> File.read!() |> String.trim()
+            IO.puts("runtime=otp#{otp}-elixir#{System.version()}")
+          ' >> "$GITHUB_OUTPUT"
+      - name: Cache the project PLT across both Dialyzer checks
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: priv/plts
+          key: ${{ runner.os }}-plt-${{ steps.plt.outputs.runtime }}-${{ hashFiles('mix.lock', 'mix.exs') }}
       - run: mix plumbline
         # Two ExUnit groups can start Lean at once. Bound each runner's parallelism.
         env:
+          PLUMBLINE_PLT_DIR: priv/plts
+          LYNX_CACHE: "0"
           LYNX_JOBS: "2"
           LEAN_NUM_THREADS: "2"
 

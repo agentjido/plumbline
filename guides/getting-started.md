@@ -46,8 +46,14 @@ Excluding the `laws` tag does not remove this build requirement.
 The law modules use two ExUnit groups, `:lynx_a` and `:lynx_b`. Each group
 runs one module at a time. Put new law modules in one of these groups to
 keep at most two law modules running alongside other async tests. CI sets
-`LYNX_JOBS=2` and `LEAN_NUM_THREADS=2` for each runner. To repeat all
-proofs without the Lynx verification cache, run `LYNX_CACHE=0 mix test test/laws`.
+`LYNX_JOBS=2` and `LEAN_NUM_THREADS=2` for each runner. The standard
+job sets `LYNX_CACHE=0` to verify all proofs. To repeat them locally,
+run `LYNX_CACHE=0 mix test test/laws`.
+
+The shared Dialyzer job and the standard job set `PLUMBLINE_PLT_DIR` to
+`priv/plts` so they can reuse the same dependency table. Both jobs still
+run Dialyzer. If the table is missing, Dialyzer builds it. Leave this
+variable unset locally to use the default Mix build directory.
 
 ## Select checks
 

@@ -1,6 +1,9 @@
 # The directory Mix will write compiled artifacts to.
 /_build/
 
+# Project Dialyzer tables from the GitHub Actions cache.
+/priv/plts/dialyxir_*.plt*
+
 # If you run "mix test --cover", coverage assets end up here.
 /cover/
 
