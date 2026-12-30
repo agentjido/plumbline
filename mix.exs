@@ -34,6 +34,7 @@ defmodule Plumbline.MixProject do
         "test/plumbline/mutations/measurement.exs"
       ],
       dialyzer: [
+        plt_local_path: System.get_env("PLUMBLINE_PLT_DIR"),
         plt_add_apps: [
           :mix,
           :ex_unit,
