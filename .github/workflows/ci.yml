@@ -1,35 +1,136 @@
 name: CI
-
 on:
   pull_request:
   merge_group:
   push:
-    branches: [main]
+    branches: [main, '**']
 
+permissions: {}
+env:
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
-
-permissions:
-  actions: read
-  contents: read
 
 jobs:
   ci:
-    # Use the same quality jobs as Jido CI. Lynx needs Lake before test compilation.
-    uses: agentjido/github-actions/.github/workflows/elixir-quality.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c
+    name: Wake
+    permissions:
+      statuses: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      route: ${{ steps.route.outputs.route }}
+    steps:
+      - id: route
+        name: Select a runner before starting work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            echo 'route=hosted' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          route=hosted
+          key="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT ready $GITHUB_SHA"
+          target="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          for i in {1..16}; do
+            state=$(timeout 5s gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --arg key "$key" --arg target "$target" '
+                [.[] | select(.creator.id == 84222 and .context == "kiln/plumbline/ready" and
+                  .description == $key and .target_url == $target)][0].state // "wait"') || state=wait
+            if [[ "$state" == success ]]; then route=kiln; break; fi
+            sleep 2
+          done
+          echo "route=$route" >> "$GITHUB_OUTPUT"
+  kiln:
+    name: Kiln
+    needs: ci
+    if: needs.ci.outputs.route == 'kiln' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: agentjido/github-actions/.github/workflows/kiln-matrix.yml@b8093fffbb9523fd6d6c9a31a5026edf8c58daea
     with:
-      workflow_platform_repository: agentjido/github-actions
-      workflow_platform_ref: fa16d77ff51210b52c1c283e96875eb9d5ca668c
-      otp_version: "29"
-      elixir_version: "1.20.5"
-      changelog_guard_mode: no_unreleased
-      docs_command: mix docs --warnings-as-errors
-      # The shared quality workflow caches the project PLT in priv/plts.
-      dialyzer_command: PLUMBLINE_PLT_DIR=priv/plts mix dialyzer
+      checks: |-
+        [
+        {"role": "test-29-120", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-27-118", "otp": "27.3.4.21", "elixir": "1.18.6-otp-27", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-28-119", "otp": "28.5.0.11", "elixir": "1.19.7-otp-28", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-28-118", "otp": "28.5.0.11", "elixir": "1.18.6-otp-27", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "dialyzer", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mkdir -p priv/plts\nPLUMBLINE_PLT_DIR=priv/plts mix dialyzer"},
+        {"role": "quality", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "if [[ \"$GITHUB_EVENT_NAME\" == pull_request ]]; then\n  git fetch --no-tags --depth=2 origin \"$GITHUB_SHA\"\n  git diff HEAD^1 HEAD -- CHANGELOG.md > \"$RUNNER_TEMP/changelog.diff\"\n  if grep -qE '^\\+## \\[Unreleased\\]' \"$RUNNER_TEMP/changelog.diff\"; then\n    echo '::error::Do not add an Unreleased section. Releases generate these entries.'\n    exit 1\n  fi\nfi\nmix format --check-formatted\nmix deps.unlock --check-unused\nmix hex.audit\nmix credo --strict\nmix docs --warnings-as-errors\nHEX_API_KEY=dry-run mix hex.publish --dry-run --yes"}
+        ]
+
+  sandbox:
+    name: Sandbox
+    needs: ci
+    if: needs.ci.outputs.route == 'kiln' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+    uses: agentjido/github-actions/.github/workflows/kiln-matrix-sandbox.yml@b8093fffbb9523fd6d6c9a31a5026edf8c58daea
+    with:
+      checks: |-
+        [
+        {"role": "test-29-120", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-27-118", "otp": "27.3.4.21", "elixir": "1.18.6-otp-27", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-28-119", "otp": "28.5.0.11", "elixir": "1.19.7-otp-28", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "test-28-118", "otp": "28.5.0.11", "elixir": "1.18.6-otp-27", "env": "dev", "command": "unset MIX_ENV\nbash .github/scripts/check-consumer.sh"},
+        {"role": "dialyzer", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mkdir -p priv/plts\nPLUMBLINE_PLT_DIR=priv/plts mix dialyzer"},
+        {"role": "quality", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "if [[ \"$GITHUB_EVENT_NAME\" == pull_request ]]; then\n  git fetch --no-tags --depth=2 origin \"$GITHUB_SHA\"\n  git diff HEAD^1 HEAD -- CHANGELOG.md > \"$RUNNER_TEMP/changelog.diff\"\n  if grep -qE '^\\+## \\[Unreleased\\]' \"$RUNNER_TEMP/changelog.diff\"; then\n    echo '::error::Do not add an Unreleased section. Releases generate these entries.'\n    exit 1\n  fi\nfi\nmix format --check-formatted\nmix deps.unlock --check-unused\nmix hex.audit\nmix credo --strict\nmix docs --warnings-as-errors\nHEX_API_KEY=dry-run mix hex.publish --dry-run --yes"}
+        ]
+
+  hosted:
+    name: CI
+    needs: ci
+    if: "!cancelled() && needs.ci.outputs.route != 'kiln'"
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/hosted-required.yml
+
+  consumer:
+    name: Summary
+    permissions:
+      statuses: read
+    if: always()
+    needs: [ci, kiln, sandbox, hosted]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Require one successful route and verified cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUTE: ${{ needs.ci.outputs.route }}
+          MANAGED: ${{ needs.kiln.result }}
+          SANDBOX: ${{ needs.sandbox.result }}
+          HOSTED: ${{ needs.hosted.result }}
+        run: |
+          if [[ "$ROUTE" != kiln ]]; then
+            [[ "$HOSTED" == success && "$MANAGED" == skipped && "$SANDBOX" == skipped ]] || exit 1
+            echo 'Hosted CI passed' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$HOSTED" == skipped ]] || exit 1
+          key="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT cleanup $GITHUB_SHA"
+          target="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          for i in {1..40}; do
+            state=$(timeout 5s gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --arg key "$key" --arg target "$target" '
+                [.[] | select(.creator.id == 84222 and .context == "kiln/plumbline/cleanup" and
+                  .description == $key and .target_url == $target)][0].state // "wait"') || state=wait
+            case "$state" in
+              success) [[ "$MANAGED/$SANDBOX" == success/skipped || "$MANAGED/$SANDBOX" == skipped/success ]] || exit 1; echo 'All Kiln jobs passed and all runners and forks were removed.' >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              failure) exit 1 ;;
+            esac
+            sleep 3
+          done
+          exit 1
 
   standard:
     name: Plumbline standard
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -46,6 +147,7 @@ jobs:
       # Restore only Lake outputs after Hex verifies the locked dependencies.
       # Mix still calls lake build for the library and runner on every fresh checkout.
       - name: Cache Lynx build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/lynx/Lean/.lake/build
@@ -53,6 +155,7 @@ jobs:
       # Fetching dependencies can clear Mix manifests. Restore them after deps.get.
       # Always compile Plumbline, run Lake and build native helpers on this runner.
       - name: Cache Mix dependencies and core Dialyzer tables
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -78,6 +181,7 @@ jobs:
             IO.puts("runtime=otp#{otp}-elixir#{System.version()}")
           ' >> "$GITHUB_OUTPUT"
       - name: Cache the project PLT across both Dialyzer checks
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: priv/plts
@@ -89,28 +193,6 @@ jobs:
           LYNX_CACHE: "0"
           LYNX_JOBS: "2"
           LEAN_NUM_THREADS: "2"
-
-  consumer:
-    name: Consumer / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {elixir: "1.18", otp: "27"}
-          - {elixir: "1.18", otp: "28"}
-          - {elixir: "1.19", otp: "28"}
-          - {elixir: "1.20", otp: "29"}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
-        with:
-          otp-version: ${{ matrix.otp }}
-          elixir-version: ${{ matrix.elixir }}
-      - run: bash .github/scripts/check-consumer.sh
 
   gate:
     name: CI gate
