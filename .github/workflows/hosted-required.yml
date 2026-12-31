@@ -1,0 +1,41 @@
+name: Hosted required checks
+on:
+  workflow_call:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  ci:
+    # Use the same quality jobs as Jido CI. Lynx needs Lake before test compilation.
+    uses: agentjido/github-actions/.github/workflows/elixir-quality.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c
+    with:
+      workflow_platform_repository: agentjido/github-actions
+      workflow_platform_ref: fa16d77ff51210b52c1c283e96875eb9d5ca668c
+      otp_version: "29"
+      elixir_version: "1.20.5"
+      changelog_guard_mode: no_unreleased
+      docs_command: mix docs --warnings-as-errors
+      # The shared quality workflow caches the project PLT in priv/plts.
+      dialyzer_command: PLUMBLINE_PLT_DIR=priv/plts mix dialyzer
+
+  consumer:
+    name: Consumer / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {elixir: "1.18", otp: "27"}
+          - {elixir: "1.18", otp: "28"}
+          - {elixir: "1.19", otp: "28"}
+          - {elixir: "1.20", otp: "29"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+      - run: bash .github/scripts/check-consumer.sh
